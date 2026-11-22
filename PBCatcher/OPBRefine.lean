@@ -699,4 +699,219 @@ theorem WordAt.int {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w)
       obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.mp hv
       rw [hk, h2 n hn]
 
+/-! ### Literals -/
+
+theorem isVarStart_ascii {c : Char} (h : isVarStart c) : c.toNat < 128 := by
+  rcases Nat.lt_or_ge c.toNat 128 with h' | h'
+  · exact h'
+  · simp [isVarStart_high h'] at h
+
+theorem WordAt.nil {s : String} {a e : Nat} (h : WordAt s a e []) : e = a := by
+  obtain ⟨_, _, rfl⟩ := h; simp
+
+theorem WordAt.isVar_eq {s : String} {k e : Nat} {v : List Char} (h : WordAt s k e v) :
+    OPB.isVar s k e = OPBSpec.isVar v := by
+  cases v with
+  | nil =>
+    have := h.nil; subst this
+    simp [OPB.isVar, OPBSpec.isVar]; intro h; omega
+  | cons c vs =>
+    obtain ⟨r, hp⟩ := h.pos
+    have hs : startB (byteAt s k) = isVarStart c := hp.compat compat_start
+    show (decide (k + 2 ≤ e) && startB (byteAt s k) && OPB.allVarBytes s (k + 1) e) = _
+    rw [hs]
+    cases hc : isVarStart c
+    · cases vs <;> simp [OPBSpec.isVar, hc]
+    · have ha := isVarStart_ascii hc
+      have hw := h.cons
+      rw [bl_ascii ha] at hw
+      rw [hw.allVarBytes]
+      obtain ⟨post, _, he⟩ := h
+      simp [utf8Size_one ha] at he
+      cases vs with
+      | nil => simp at he; simp [OPBSpec.isVar]; omega
+      | cons d ds =>
+        have := Char.utf8Size_pos d
+        simp at he
+        simp [OPBSpec.isVar, hc]; omega
+
+theorem litOf?_tilde (v : List Char) :
+    litOf? ('~' :: v) = if isVar v then some (true, String.ofList v) else none := by
+  simp [litOf?]
+
+theorem litOf?_other {c : Char} (v : List Char) (h : c ≠ '~') :
+    litOf? (c :: v) = if isVar (c :: v) then some (false, String.ofList (c :: v)) else none := by
+  unfold litOf?; split <;> simp_all
+
+/-- The parser's literal test against `litOf?`: `~` decides the negation, the
+variable is the rest. -/
+theorem WordAt.lit {s : String} {a e : Nat} {l : List Char} (h : WordAt s a e l) :
+    OPB.isVar s (if byteAt s a == 126 then a + 1 else a) e = (litOf? l).isSome ∧
+    ∀ n x, litOf? l = some (n, x) → (byteAt s a == 126) = n ∧
+      ∃ v, x = String.ofList v ∧ isVar v ∧
+        WordAt s (if byteAt s a == 126 then a + 1 else a) e v := by
+  cases l with
+  | nil =>
+    have := h.nil; subst this
+    have hn : litOf? [] = none := by simp [litOf?, isVar]
+    rw [hn]
+    refine ⟨?_, fun n x hx => by simp at hx⟩
+    simp only [OPB.isVar, Option.isSome_none]
+    split <;> simp <;> intro h <;> omega
+  | cons c v =>
+    obtain ⟨r, hp⟩ := h.pos
+    have ht : (byteAt s a == 126) = (c.toNat == 126) := hp.byte_beq 126 (by decide)
+    by_cases hc : c.toNat = 126
+    · have hc' : c = '~' := (char_eq_iff _ _).mpr hc
+      subst hc'
+      have hw := h.cons
+      rw [bl_ascii (by decide)] at hw
+      have hb : (byteAt s a == 126) = true := by rw [ht]; rfl
+      simp only [hb, if_true]
+      rw [litOf?_tilde, hw.isVar_eq]
+      refine ⟨by split <;> simp_all, fun n x hx => ?_⟩
+      split at hx
+      · simp only [Option.some.injEq, Prod.mk.injEq] at hx
+        obtain ⟨rfl, rfl⟩ := hx
+        exact ⟨rfl, v, rfl, by assumption, hw⟩
+      · simp at hx
+    · have hc' : c ≠ '~' := fun h' => hc (by rw [h']; rfl)
+      have hb : (byteAt s a == 126) = false := by rw [ht]; simp [hc]
+      simp only [hb, Bool.false_eq_true, if_false]
+      rw [litOf?_other v hc', h.isVar_eq]
+      refine ⟨by split <;> simp_all, fun n x hx => ?_⟩
+      split at hx
+      · simp only [Option.some.injEq, Prod.mk.injEq] at hx
+        obtain ⟨rfl, rfl⟩ := hx
+        exact ⟨rfl, c :: v, rfl, by assumption, h⟩
+      · simp at hx
+
+theorem isVar_ascii : ∀ {v : List Char}, isVar v → ∀ c ∈ v, c.toNat < 128
+  | c :: d :: ds, h, x, hx => by
+    simp only [isVar, Bool.and_eq_true, List.all_eq_true] at h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact isVarStart_ascii h.1
+    · have := h.2 x hx
+      rcases Nat.lt_or_ge x.toNat 128 with h' | h'
+      · exact h'
+      · simp [isVarChar_high h'] at this
+
+/-- The parser's `x<N>` test and index against `xIndex?`. -/
+theorem WordAt.xvar {s : String} {k e : Nat} {v : List Char} (h : WordAt s k e v)
+    (hv : isVar v) :
+    OPB.isXVar s k e = (xIndex? (String.ofList v)).isSome ∧
+      ∀ i, xIndex? (String.ofList v) = some i → OPB.digitsVal s (k + 1) e 0 - 1 = i := by
+  match v, hv with
+  | c :: d :: ds, hv =>
+    have ha := isVar_ascii hv
+    have hc := ha c List.mem_cons_self
+    have hd := ha d (List.mem_cons_of_mem _ List.mem_cons_self)
+    obtain ⟨r, hp⟩ := h.pos
+    have h1 := h.cons
+    rw [bl_ascii hc] at h1
+    obtain ⟨r1, hp1⟩ := h1.pos
+    have h2 := h1.cons
+    rw [bl_ascii hd] at h2
+    have hbx : (byteAt s k == 120) = (c.toNat == 120) := hp.byte_beq 120 (by decide)
+    have hb1 := hp1.byteAt_ascii hd
+    have e1 : decide (d.toNat.toUInt8 ≥ 49) = decide ('1' ≤ d) := by
+      apply decide_eq_decide.mpr
+      show (49 : UInt8) ≤ d.toNat.toUInt8 ↔ '1'.val ≤ d.val
+      rw [UInt8.le_iff_toNat_le, UInt32.le_iff_toNat_le, ascii_toNat hd]; exact Iff.rfl
+    have e2 : decide (d.toNat.toUInt8 ≤ 57) = decide (d ≤ '9') := by
+      apply decide_eq_decide.mpr
+      show d.toNat.toUInt8 ≤ (57 : UInt8) ↔ d.val ≤ '9'.val
+      rw [UInt8.le_iff_toNat_le, UInt32.le_iff_toNat_le, ascii_toNat hd]; exact Iff.rfl
+    have hL : OPB.isXVar s k e =
+        ((c.toNat == 120) && (decide ('1' ≤ d) && (decide (d ≤ '9') && ds.all Char.isDigit))) := by
+      show (byteAt s k == 120 && decide (byteAt s (k + 1) ≥ 49) &&
+        decide (byteAt s (k + 1) ≤ 57) && OPB.allDigits s (k + 2) e) = _
+      rw [hbx, hb1, show k + 2 = k + 1 + 1 by omega, h2.allDigits, e1, e2]
+      simp only [Bool.and_assoc]
+    rw [hL]
+    by_cases hx : c = 'x'
+    · subst hx
+      have hxi : xIndex? (String.ofList ('x' :: d :: ds)) =
+          if (decide ('1' ≤ d) && decide (d ≤ '9')) = true then
+            (natOf? (d :: ds)).map (· - 1) else none := by
+        simp [xIndex?]
+      rw [hxi]
+      simp only [show ('x'.toNat == 120) = true from rfl, Bool.true_and]
+      by_cases hr : (decide ('1' ≤ d) && decide (d ≤ '9')) = true
+      · rw [if_pos hr]
+        have hr' := hr
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hr'
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hr ⊢
+        have hdig : d.isDigit := by
+          simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq]
+          exact ⟨Nat.le_trans (by decide) hr'.1, Nat.le_trans hr'.2 (by decide)⟩
+        by_cases hds : ds.all Char.isDigit
+        · rw [natOf?_some (List.cons_ne_nil _ _) (by simp [hdig, hds])]
+          refine ⟨by simp [hr', hds], fun i hi => ?_⟩
+          simp only [Option.map_some, Option.some.injEq] at hi
+          rw [← hi, h1.digitsVal (by simp [hdig, hds])]
+        · rw [natOf?_none (fun h' => hds (by simp_all))]
+          simp [hds]
+      · rw [if_neg hr]
+        simp only [Bool.not_eq_true] at hr
+        refine ⟨?_, fun i hi => by simp at hi⟩
+        simp only [Option.isSome_none, Bool.and_eq_false_iff]
+        simp only [Bool.and_eq_false_iff] at hr
+        rcases hr with hr | hr
+        · left; exact hr
+        · right; left; exact hr
+    · have hx' : (c.toNat == 120) = false := by
+        simp only [beq_eq_false_iff_ne]; intro h'; exact hx ((char_eq_iff _ _).mpr h')
+      have hxi : xIndex? (String.ofList (c :: d :: ds)) = none := by
+        unfold xIndex?
+        simp only [String.toList_ofList]
+        split
+        · rename_i heq; simp only [List.cons.injEq] at heq; exact absurd heq.1 hx
+        · rfl
+      rw [hx', hxi]
+      simp
+
+/-! ### Extracting the name -/
+
+theorem go₂_eq : ∀ (w post : List Char) (i : Nat),
+    String.Pos.Raw.extract.go₂ (w ++ post) ⟨i⟩ ⟨i + bl w⟩ = w
+  | [], post, i => by
+    cases post with
+    | nil => rfl
+    | cons c cs => simp [String.Pos.Raw.extract.go₂]
+  | c :: w, post, i => by
+    rw [List.cons_append, String.Pos.Raw.extract.go₂.eq_2]
+    have := Char.utf8Size_pos c
+    rw [if_neg (by simp only [bl_cons, String.Pos.Raw.mk.injEq]; omega)]
+    congr 1
+    have := go₂_eq w post (i + c.utf8Size)
+    rw [show i + bl (c :: w) = i + c.utf8Size + bl w by simp; omega]
+    exact this
+
+theorem go₁_eq : ∀ (pre rest : List Char) (i : Nat) (e : String.Pos.Raw), rest ≠ [] →
+    String.Pos.Raw.extract.go₁ (pre ++ rest) ⟨i⟩ ⟨i + bl pre⟩ e =
+      String.Pos.Raw.extract.go₂ rest ⟨i + bl pre⟩ e
+  | [], rest, i, e, h => by
+    obtain ⟨c, cs, rfl⟩ := List.exists_cons_of_ne_nil h
+    simp [String.Pos.Raw.extract.go₁]
+  | c :: pre, rest, i, e, h => by
+    rw [List.cons_append, String.Pos.Raw.extract.go₁.eq_2]
+    have := Char.utf8Size_pos c
+    rw [if_neg (by simp only [bl_cons, String.Pos.Raw.mk.injEq]; omega)]
+    have := go₁_eq pre rest (i + c.utf8Size) e h
+    rw [show i + bl (c :: pre) = i + c.utf8Size + bl pre by simp; omega]
+    exact this
+
+theorem WordAt.text {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w)
+    (hw : w ≠ []) : OPB.text s a e = String.ofList w := by
+  obtain ⟨post, ⟨pre, hs, hpre⟩, rfl⟩ := h
+  obtain ⟨c, cs, rfl⟩ := List.exists_cons_of_ne_nil hw
+  have := @bl_pos c cs
+  show (if a ≥ a + bl (c :: cs) then "" else
+    String.ofList (String.Pos.Raw.extract.go₁ s.toList 0 ⟨a⟩ ⟨a + bl (c :: cs)⟩)) = _
+  rw [if_neg (by omega), hs, ← hpre]
+  have := go₁_eq pre ((c :: cs) ++ post) 0 ⟨bl pre + bl (c :: cs)⟩ (by simp)
+  simp only [Nat.zero_add] at this
+  rw [show (0 : String.Pos.Raw) = ⟨0⟩ from rfl, this, go₂_eq]
+
 end PBCatcher.OPBRefine
