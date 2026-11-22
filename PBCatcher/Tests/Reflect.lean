@@ -500,6 +500,30 @@ veripb_reflect sat3_concl_before_output_bad
   "PBCatcher/Tests/data/concl/sat3.opb"
   "PBCatcher/Tests/data/concl/sat3_concl_before_output.pbp"
 
+-- Header: the formula line `f N ;` must follow the version line and occur
+-- nowhere else (CakePB rejects these three proofs too; VeriPB 3.0.2 accepts
+-- the first and the third and rejects the second, where N is not the
+-- current number of constraints). The proofs are php21_kernel.pbp without
+-- `f 3;`, with a second `f 3;` after the first `rup`, and with `f 3;` twice
+-- at the start.
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect php21_no_f_bad
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/concl/php21_no_f.pbp"
+
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect php21_f_late_bad
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/concl/php21_f_late.pbp"
+
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect php21_f_twice_bad
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/concl/php21_f_twice.pbp"
+
 /-! ## Solution logging (`soli`) and the optimization invariant
 
 The checker runs step by step, the verified `execStepsFuel` and the fast

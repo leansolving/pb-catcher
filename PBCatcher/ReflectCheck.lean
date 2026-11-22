@@ -406,7 +406,13 @@ discharge redundance goals. For a source `S = Σ s_l l ≥ A` and a target
 in `T` (weakened away) and `s_l - t_l` if it occurs with `t_l < s_l` and
 `t_l < B` (the excess, free by saturation), else `0`. The literals of `S`
 must be pairwise distinct (true for normalized constraints; checked, since
-a repeated literal would make the cost count a target coefficient twice). -/
+a repeated literal would make the cost count a target coefficient twice).
+For the verified normalizer the test is redundant: every caller passes
+`normalizeConstr D` or `rupNegate C`, whose literals are pairwise distinct by
+`normalizeConstr_nodup` and `rupNegate_nodup` (Reflect.lean). The normalizer
+that `@[implemented_by]` runs in its place, `normalizeConstrFast`, is proved
+equal to it (`NormRefine.normalizeConstrFast_eq`), so the test is redundant
+at runtime as well; it is kept as a defensive runtime guard. -/
 
 /-- Coefficient of the first occurrence of literal `l` in a term list. -/
 def coeffOf (l : Sat.PB.Literal) : List Sat.PB.Term → Option Nat

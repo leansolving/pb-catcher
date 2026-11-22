@@ -962,9 +962,8 @@ partial def parseStep (ctx : StepCtx) : ParseM ProofStep := do
   let keyword ← next
   match keyword with
   | "f" =>
-    let n ← parseNat
-    expectSemicolon
-    return .formulaSize n
+    -- read by `parseVeriPBProofWith` directly after the header (CakePB)
+    throw "the formula line 'f N ;' is allowed only directly after the header"
   | "pol" =>
     let ops ← parsePolOps
     expectSemicolon
@@ -1200,7 +1199,15 @@ def parseVeriPBProofWith (vt : VarTable) (input : String) :
     expect "proof"
     expect "version"
     expect "3.0"
-    let mut steps : Array ProofStep := #[]
+    -- the formula line `f N ;` must follow the header and occurs nowhere
+    -- else (CakePB; VeriPB 3.0.2 accepts a proof without it and further
+    -- `f` lines); it is the first step, `parseStep` rejects `f`
+    if (← peek) != "f" then
+      throw "expected the formula line 'f N ;' after the header"
+    let _ ← next
+    let n ← parseNat
+    expectSemicolon
+    let mut steps : Array ProofStep := #[.formulaSize n]
     while (← peek) != "end" do
       let step ← parseStep .top
       steps := steps.push step
@@ -1296,6 +1303,63 @@ def normFuel (nTerms : Nat) : Nat := 4 * nTerms + 1
 -- @[implemented_by], and by the fast reflection checker in ReflectFast.lean).
 -- Literal codes: `2*v` for `x_v`, `2*v+1` for `¬x_v`.
 
+/-- `while j < n && ls[j]! != x do j := j + 1`: the first position `≥ j`
+holding the code `x`, or a position `≥ n`. -/
+def normScanNe (ls : Array Nat) (n x : Nat) (j : Nat) : Nat :=
+  if h : (j < n && ls[j]! != x) = true then normScanNe ls n x (j + 1) else j
+termination_by n - j
+decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
+
+/-- Scan of `normalizeArraysGeneral` for the first position `i` whose first
+later complement `j` satisfies `min ≤ deg` (the loop
+`while i < n && found.isNone`). -/
+def normFindCompPair (cs ls : Array Nat) (n deg : Nat) (i : Nat)
+    (found : Option (Nat × Nat)) : Option (Nat × Nat) :=
+  if h : (i < n && found.isNone) = true then
+    let comp := ls[i]! ^^^ 1
+    let j := normScanNe ls n comp (i + 1)
+    let found := if j < n then (if min cs[i]! cs[j]! ≤ deg then some (i, j) else found)
+      else found
+    normFindCompPair cs ls n deg (i + 1) found
+  else found
+termination_by n - i
+decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
+
+/-- Scan of `normalizeArraysGeneral` for the first position with a later
+occurrence of the same literal code (the loop `while i2 < n && foundL.isNone`). -/
+def normFindLikePair (ls : Array Nat) (n : Nat) (i : Nat)
+    (found : Option (Nat × Nat)) : Option (Nat × Nat) :=
+  if h : (i < n && found.isNone) = true then
+    let l := ls[i]!
+    let j := normScanNe ls n l (i + 1)
+    let found := if j < n then some (i, j) else found
+    normFindLikePair ls n (i + 1) found
+  else found
+termination_by n - i
+decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
+
+/-- Main loop of `normalizeArraysGeneral` (the loop `while fuel > 0`). -/
+def normGeneralLoop (cs ls : Array Nat) (deg : Nat) : Nat → Array Nat × Array Nat × Nat
+  | 0 => (cs, ls, deg)
+  | fuel + 1 =>
+    let n := cs.size
+    match cs.findIdx? (· == 0) with
+    | some idx =>
+      normGeneralLoop (cs.eraseIdxIfInBounds idx) (ls.eraseIdxIfInBounds idx) deg fuel
+    | none =>
+      match normFindCompPair cs ls n deg 0 none with
+      | some (pi, pj) =>
+        let m := min cs[pi]! cs[pj]!
+        let cs := cs.set! pi (cs[pi]! - m)
+        let cs := cs.set! pj (cs[pj]! - m)
+        normGeneralLoop cs ls (deg - m) fuel
+      | none =>
+        match normFindLikePair ls n 0 none with
+        | some (qi, qj) =>
+          let cs := cs.set! qi (cs[qi]! + cs[qj]!)
+          normGeneralLoop (cs.eraseIdxIfInBounds qj) (ls.eraseIdxIfInBounds qj) deg fuel
+        | none => (cs, ls, deg)
+
 /-- General exact simulation of `normalizeConstr.go` on arrays with the same
 priorities (drop first zero; cancel the first complementary pair whose
 `min ≤ degree`; merge the first like-term pair) and O(n²) scans. Only used
@@ -1304,50 +1368,255 @@ is blocked by the degree guard (which can happen only for trivially
 satisfied constraints) or when the literal codes are too sparse for the
 scratch arrays; also called directly by `Tests/Normalize.lean`. -/
 def normalizeArraysGeneral (coeffs lits : Array Nat) (degree : Nat) :
-    Array Nat × Array Nat × Nat := Id.run do
-  let mut cs := coeffs
-  let mut ls := lits
-  let mut deg := degree
-  let mut fuel := 4 * cs.size + 1
-  while fuel > 0 do
-    fuel := fuel - 1
-    let n := cs.size
-    match cs.findIdx? (· == 0) with
-    | some idx =>
-      cs := cs.eraseIdxIfInBounds idx
-      ls := ls.eraseIdxIfInBounds idx
-    | none =>
-      let mut found : Option (Nat × Nat) := none
-      let mut i := 0
-      while i < n && found.isNone do
-        let comp := ls[i]! ^^^ 1
-        let mut j := i + 1
-        while j < n && ls[j]! != comp do j := j + 1
-        if j < n then
-          if min cs[i]! cs[j]! ≤ deg then found := some (i, j)
-        i := i + 1
-      match found with
-      | some (pi, pj) =>
-        let m := min cs[pi]! cs[pj]!
-        cs := cs.set! pi (cs[pi]! - m)
-        cs := cs.set! pj (cs[pj]! - m)
-        deg := deg - m
-      | none =>
-        let mut foundL : Option (Nat × Nat) := none
-        let mut i2 := 0
-        while i2 < n && foundL.isNone do
-          let l := ls[i2]!
-          let mut j := i2 + 1
-          while j < n && ls[j]! != l do j := j + 1
-          if j < n then foundL := some (i2, j)
-          i2 := i2 + 1
-        match foundL with
-        | some (qi, qj) =>
-          cs := cs.set! qi (cs[qi]! + cs[qj]!)
-          cs := cs.eraseIdxIfInBounds qj
-          ls := ls.eraseIdxIfInBounds qj
-        | none => fuel := 0
-  return (cs, ls, deg)
+    Array Nat × Array Nat × Nat :=
+  normGeneralLoop coeffs lits degree (4 * coeffs.size + 1)
+
+/-- Phase A of `normalizeArraysCore`: drop zero coefficients and find the
+largest literal code. -/
+def normPhaseA (coeffs lits : Array Nat) : Array Nat × Array Nat × Nat := Id.run do
+  let n0 := coeffs.size
+  let mut cs : Array Nat := Array.mkEmpty n0
+  let mut ls : Array Nat := Array.mkEmpty n0
+  let mut maxLit := 0
+  for k in [:n0] do
+    let a := coeffs[k]!
+    if a != 0 then
+      let l := lits[k]!
+      cs := cs.push a
+      ls := ls.push l
+      if l > maxLit then maxLit := l
+  return (cs, ls, maxLit)
+
+/-- Occurrence chains of `normalizeArraysCore`: `head[l]` = first position
+holding literal `l`, `nextSame[p]` = next position holding the same literal;
+`n` = none. Returns `(head, nextSame)`. -/
+def normChains (ls : Array Nat) (n L : Nat) : Array Nat × Array Nat := Id.run do
+  let mut head : Array Nat := Array.replicate L n
+  let mut nextSame : Array Nat := Array.replicate n n
+  for k in [:n] do
+    let p := n - 1 - k
+    let l := ls[p]!
+    nextSame := nextSame.set! p head[l]!
+    head := head.set! l p
+  return (head, nextSame)
+
+-- Loop lemmas for the termination argument of `normChainWalk`.
+
+theorem natArr_getElem!_eq (a : Array Nat) (k : Nat) : a[k]! = a[k]?.getD 0 := by
+  by_cases h : k < a.size
+  · simp [h]
+  · simp [h]
+
+theorem natArr_getElem!_set! (a : Array Nat) (i v j : Nat) :
+    (a.set! i v)[j]! = if i = j ∧ i < a.size then v else a[j]! := by
+  simp only [natArr_getElem!_eq, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+  by_cases h1 : i = j
+  · subst h1; by_cases h2 : i < a.size <;> simp [h2]
+  · simp [h1]
+
+theorem natArr_size_set! (a : Array Nat) (i v : Nat) : (a.set! i v).size = a.size := by
+  simp [Array.set!_eq_setIfInBounds]
+
+theorem natArr_getElem!_replicate (n v j : Nat) :
+    (Array.replicate n v)[j]! = if j < n then v else 0 := by
+  simp only [natArr_getElem!_eq, Array.getElem?_replicate]
+  split <;> rfl
+
+theorem normIte_pure_yield {β : Type} (c : Prop) [Decidable c] (a b : β) :
+    (if c then (pure (ForInStep.yield a) : Id (ForInStep β)) else pure (ForInStep.yield b)) =
+      pure (ForInStep.yield (if c then a else b)) := by
+  split <;> rfl
+
+private theorem normFoldl_inv {α β : Type} (P : β → Prop) (f : β → α → β) (L : List α) (b : β)
+    (h0 : P b) (h : ∀ b a, P b → P (f b a)) : P (L.foldl f b) := by
+  induction L generalizing b with
+  | nil => exact h0
+  | cons x _ ih => exact ih _ (h _ _ h0)
+
+theorem normFoldl_range'_inv {β : Type} (P : Nat → β → Prop) (f : β → Nat → β) (s m : Nat)
+    (b : β) (h0 : P s b) (h : ∀ k b, s ≤ k → k < s + m → P k b → P (k + 1) (f b k)) :
+    P (s + m) ((List.range' s m).foldl f b) := by
+  induction m generalizing s b with
+  | zero => simpa using h0
+  | succ m ih =>
+    rw [List.range'_succ, List.foldl_cons]
+    have := ih (s + 1) (f b s) (h s b (Nat.le_refl _) (by omega) h0)
+      (fun k b h1 h2 hk => h k b (by omega) (by omega) hk)
+    rwa [show s + 1 + m = s + (m + 1) by omega] at this
+
+private theorem normBound_of_mem {γ : Type} (k : Nat) {r : MProd γ (MProd (Array Nat) Nat)}
+    (h : ∀ x ∈ r.snd.fst, x ≤ r.snd.snd) : r.snd.fst[k]! ≤ r.snd.snd := by
+  rw [natArr_getElem!_eq]
+  cases hk : r.snd.fst[k]? with
+  | none => simp
+  | some x => exact h x (Array.mem_of_getElem? hk)
+
+/-- Every literal code kept by phase A is at most the returned maximum. -/
+theorem normPhaseA_maxLit (coeffs lits : Array Nat) (k : Nat) :
+    (normPhaseA coeffs lits).2.1[k]! ≤ (normPhaseA coeffs lits).2.2 := by
+  simp only [normPhaseA, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind]
+  simp only [normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Id.run_pure, Id.run_bind]
+  refine normBound_of_mem k (normFoldl_inv
+    (P := fun b : MProd (Array Nat) (MProd (Array Nat) Nat) => ∀ x ∈ b.snd.fst, x ≤ b.snd.snd)
+    _ _ _ (by simp [Array.mkEmpty]) ?_)
+  intro b a hb
+  split
+  · split
+    · intro x hx
+      dsimp only at hx ⊢
+      simp only [Array.mem_push] at hx
+      rcases hx with hx | hx
+      · have := hb x hx; omega
+      · omega
+    · intro x hx
+      dsimp only at hx ⊢
+      simp only [Array.mem_push] at hx
+      rcases hx with hx | hx
+      · exact hb x hx
+      · omega
+  · exact hb
+
+/-- The next-occurrence pointers of `normChains` point strictly forward
+(when every literal code is below `L`). -/
+theorem normChains_next (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L) :
+    ∀ p, p < n → p < (normChains ls n L).2[p]! := by
+  simp only [normChains, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
+    List.forIn_pure_yield_eq_foldl, Id.run_pure, Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
+  have H := normFoldl_range'_inv (fun k (r : MProd (Array Nat) (Array Nat)) =>
+      r.fst.size = L ∧ r.snd.size = n ∧ (∀ l, l < L → n - k ≤ r.fst[l]!) ∧
+        (∀ p, p < n → p < r.snd[p]!))
+    (fun r k => ⟨r.fst.set! ls[n - 1 - k]! (n - 1 - k),
+      r.snd.set! (n - 1 - k) r.fst[ls[n - 1 - k]!]!⟩)
+    0 n ⟨Array.replicate L n, Array.replicate n n⟩
+    (by
+      refine ⟨by simp, by simp, ?_, ?_⟩
+      · intro l hl; simp [hl]
+      · intro p hp; simp [hp])
+    (by
+      intro k r _ hk ⟨h1, h2, h3, h4⟩
+      dsimp only
+      refine ⟨by simp [h1], by simp [h2], ?_, ?_⟩
+      · intro l hl
+        rw [natArr_getElem!_set!]
+        split
+        · omega
+        · have := h3 l hl; omega
+      · intro p hp
+        rw [natArr_getElem!_set!]
+        split
+        · have := h3 _ (hL (n - 1 - k)); omega
+        · exact h4 p hp)
+  exact H.2.2.2
+
+/-- Chain walk of phase B (the loop
+`while j < n && (j < i || cs[j]! == 0) do j := nextSame[j]!`). -/
+def normChainWalk (cs nextSame : Array Nat) (n i : Nat)
+    (hns : ∀ p, p < n → p < nextSame[p]!) (j : Nat) : Nat :=
+  if _h : (j < n && (j < i || cs[j]! == 0)) = true then
+    normChainWalk cs nextSame n i hns nextSame[j]!
+  else j
+termination_by n - j
+decreasing_by
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at _h
+  have := hns j _h.1
+  omega
+
+private theorem normChainWalk_live (cs nextSame : Array Nat) (n i : Nat)
+    (hns : ∀ p, p < n → p < nextSame[p]!) (j : Nat) :
+    normChainWalk cs nextSame n i hns j < n →
+      i ≤ normChainWalk cs nextSame n i hns j ∧
+        cs[normChainWalk cs nextSame n i hns j]! ≠ 0 := by
+  induction j using normChainWalk.induct cs nextSame n i hns with
+  | case1 j h ih =>
+    rw [normChainWalk, dif_pos h]; exact ih
+  | case2 j h =>
+    rw [normChainWalk, dif_neg h]
+    intro hj
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq,
+      not_and, not_or] at h
+    have := h hj
+    omega
+
+private theorem list_sum_set (L : List Nat) (i v : Nat) (h : i < L.length) :
+    (L.set i v).sum + L[i] = L.sum + v := by
+  induction L generalizing i with
+  | nil => simp at h
+  | cons x xs ih =>
+    cases i with
+    | zero => simp; omega
+    | succ i =>
+      simp only [List.set_cons_succ, List.sum_cons, List.getElem_cons_succ]
+      have := ih i (by simp at h; omega)
+      omega
+
+theorem normCancel_sum_lt (cs : Array Nat) (i j : Nat) (hi : i < cs.size) (hj : j < cs.size)
+    (ha : cs[i]! ≠ 0) (hb : cs[j]! ≠ 0) :
+    ((cs.set! i (cs[i]! - min cs[i]! cs[j]!)).set! j
+      (cs[j]! - min cs[i]! cs[j]!)).toList.sum < cs.toList.sum := by
+  have hi' : cs[i]! = cs.toList[i] := by simp [hi]
+  have hj' : cs[j]! = cs.toList[j] := by simp [hj]
+  simp only [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds]
+  have h1 := list_sum_set cs.toList i (cs[i]! - min cs[i]! cs[j]!) (by simpa using hi)
+  have h2 := list_sum_set (cs.toList.set i (cs[i]! - min cs[i]! cs[j]!)) j
+    (cs[j]! - min cs[i]! cs[j]!) (by simpa using hj)
+  rw [List.getElem_set] at h2
+  split at h2
+  · subst j; omega
+  · rw [← hj'] at h2; rw [← hi'] at h1; omega
+
+/-- Phase B of `normalizeArraysCore`: sequential cancellation in one forward
+pass (the loop `while i < n && !blocked`). Returns the coefficients, the
+degree and the flag `blocked`. -/
+def normPhaseB (ls nextSame : Array Nat) (n : Nat) (hns : ∀ p, p < n → p < nextSame[p]!)
+    (cs head : Array Nat) (deg i : Nat) (hcs : cs.size = n) : Array Nat × Nat × Bool :=
+  if _ : i < n then
+    let a := cs[i]!
+    if ha : a == 0 then
+      normPhaseB ls nextSame n hns cs head deg (i + 1) hcs
+    else
+      let comp := ls[i]! ^^^ 1
+      -- first live occurrence of the complement after i; positions before i
+      -- and dead positions can be skipped permanently since i only grows
+      let j := normChainWalk cs nextSame n i hns head[comp]!
+      let head' := head.set! comp j
+      if hj : j ≥ n then
+        normPhaseB ls nextSame n hns cs head' deg (i + 1) hcs
+      else
+        let b := cs[j]!
+        let m := min a b
+        if m ≤ deg then
+          let cs1 := cs.set! i (a - m)
+          let cs2 := cs1.set! j (b - m)
+          normPhaseB ls nextSame n hns cs2 head' (deg - m) i (by simp [cs1, cs2, hcs])
+        else
+          (cs, deg, true)
+  else (cs, deg, false)
+termination_by cs.toList.sum + (n - i)
+decreasing_by
+  · omega
+  · omega
+  · have hl : i ≤ j ∧ cs[j]! ≠ 0 := normChainWalk_live cs nextSame n i hns _ (by omega)
+    exact Nat.add_lt_add_right
+      (normCancel_sum_lt cs i j (by omega) (by omega) (by simpa using ha) hl.2) (n - i)
+
+/-- Phase C of `normalizeArraysCore`: merge like terms into their first
+occurrence. -/
+def normPhaseC (cs ls : Array Nat) (n L : Nat) : Array Nat × Array Nat := Id.run do
+  let mut slot : Array Nat := Array.replicate L n
+  let mut outC : Array Nat := Array.mkEmpty n
+  let mut outL : Array Nat := Array.mkEmpty n
+  for p in [:n] do
+    let a := cs[p]!
+    if a != 0 then
+      let l := ls[p]!
+      let s := slot[l]!
+      if s == n then
+        slot := slot.set! l outC.size
+        outC := outC.push a
+        outL := outL.push l
+      else
+        outC := outC.set! s (outC[s]! + a)
+  return (outC, outL)
 
 /-- Exact simulation of `normalizeConstr` on parallel arrays (coefficients,
 literal codes), in O(n + maxLit) time where `maxLit` is the largest literal
@@ -1367,82 +1636,34 @@ like terms into their first occurrence, which is what the verified loop does
 once no cancellable pair remains. When the literal codes are sparse
 relative to the term count (`maxLit + 2 > n² + 8`), the O(n²) general
 algorithm is used directly instead of allocating the scratch arrays.
-Property-tested against a verbatim copy of `normalizeConstr`
+Proved equal to the verified normalizer (`NormRefine.normalizeArraysCore_eq`)
+and property-tested against a verbatim copy of `normalizeConstr`
 (`Tests/Normalize.lean`). -/
 def normalizeArraysCore (coeffs lits : Array Nat) (degree : Nat) :
-    Array Nat × Array Nat × Nat × Bool := Id.run do
-  let n0 := coeffs.size
-  -- Phase A: drop zeros, find the largest literal code
-  let mut cs : Array Nat := Array.mkEmpty n0
-  let mut ls : Array Nat := Array.mkEmpty n0
-  let mut maxLit := 0
-  for k in [:n0] do
-    let a := coeffs[k]!
-    if a != 0 then
-      let l := lits[k]!
-      cs := cs.push a
-      ls := ls.push l
-      if l > maxLit then maxLit := l
-  let n := cs.size
-  let L := maxLit + 2
-  if L > n * n + 8 then
-    let (cs', ls', d') := normalizeArraysGeneral cs ls degree
-    return (cs', ls', d', false)
-  -- Occurrence chains: head[l] = first position holding literal l,
-  -- nextSame[p] = next position holding the same literal; n = none.
-  let mut head : Array Nat := Array.replicate L n
-  let mut nextSame : Array Nat := Array.replicate n n
-  for k in [:n] do
-    let p := n - 1 - k
-    let l := ls[p]!
-    nextSame := nextSame.set! p head[l]!
-    head := head.set! l p
-  -- Phase B: sequential cancellation, one forward pass
-  let mut deg := degree
-  let mut i := 0
-  let mut blocked := false
-  while i < n && !blocked do
-    let a := cs[i]!
-    if a == 0 then
-      i := i + 1
+    Array Nat × Array Nat × Nat × Bool :=
+  match hA : normPhaseA coeffs lits with
+  | (cs, ls, maxLit) =>
+    let n := cs.size
+    let L := maxLit + 2
+    if L > n * n + 8 then
+      let (cs', ls', d') := normalizeArraysGeneral cs ls degree
+      (cs', ls', d', false)
     else
-      let comp := ls[i]! ^^^ 1
-      -- first live occurrence of the complement after i; positions before i
-      -- and dead positions can be skipped permanently since i only grows
-      let mut j := head[comp]!
-      while j < n && (j < i || cs[j]! == 0) do
-        j := nextSame[j]!
-      head := head.set! comp j
-      if j ≥ n then
-        i := i + 1
-      else
-        let b := cs[j]!
-        let m := min a b
-        if m ≤ deg then
-          cs := cs.set! i (a - m)
-          cs := cs.set! j (b - m)
-          deg := deg - m
-        else
-          blocked := true
-  if blocked then
-    let (cs', ls', d') := normalizeArraysGeneral cs ls deg
-    return (cs', ls', d', false)
-  -- Phase C: merge like terms into their first occurrence
-  let mut slot : Array Nat := Array.replicate L n
-  let mut outC : Array Nat := Array.mkEmpty n
-  let mut outL : Array Nat := Array.mkEmpty n
-  for p in [:n] do
-    let a := cs[p]!
-    if a != 0 then
-      let l := ls[p]!
-      let s := slot[l]!
-      if s == n then
-        slot := slot.set! l outC.size
-        outC := outC.push a
-        outL := outL.push l
-      else
-        outC := outC.set! s (outC[s]! + a)
-  return (outC, outL, deg, true)
+      match hC : normChains ls n L with
+      | (head, nextSame) =>
+        have hns : ∀ p, p < n → p < nextSame[p]! := by
+          have h := normChains_next ls n L (fun k => by
+            have := normPhaseA_maxLit coeffs lits k
+            rw [hA] at this; simp only at this; omega)
+          rw [hC] at h; exact h
+        match normPhaseB ls nextSame n hns cs head degree 0 rfl with
+        | (cs, deg, blocked) =>
+          if blocked then
+            let (cs', ls', d') := normalizeArraysGeneral cs ls deg
+            (cs', ls', d', false)
+          else
+            let (outC, outL) := normPhaseC cs ls n L
+            (outC, outL, deg, true)
 
 /-- `normalizeArraysCore` without the block flag. -/
 def normalizeArrays (coeffs lits : Array Nat) (degree : Nat) :
@@ -1460,7 +1681,7 @@ def normalizeArrays (coeffs lits : Array Nat) (degree : Nat) :
   if l % 2 == 0 then .pos (l / 2) else .neg (l / 2)
 
 -- Runtime implementation of `normalizeConstr` (exact, see `normalizeArrays`).
-private def normalizeConstrFast (c : Sat.PB.Constr) : Sat.PB.Constr :=
+def normalizeConstrFast (c : Sat.PB.Constr) : Sat.PB.Constr :=
   let ts := c.terms.toArray
   let (cs, ls, d) := normalizeArrays (ts.map (·.1)) (ts.map (litCode ·.2)) c.degree
   let terms := (List.range cs.size).map fun i => (cs[i]!, litOfCode ls[i]!)

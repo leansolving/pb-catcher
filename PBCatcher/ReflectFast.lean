@@ -10,14 +10,15 @@ import PBCatcher.ReflectCheck
 
 Runtime implementation of the verified reflection checker
 (`PBCatcher.Reflect.checkProofBool`, see `Reflect.lean`), installed via
-`@[implemented_by Fast.checkProofBoolFast]`. Nothing in this file is used
-by any proof.
+`@[implemented_by Fast.checkProofBoolFast]`.
 
-**Extensional equality is the trust requirement.** The `nativeEqTrue` axiom
+**Proved equal to the verified checker.** The `nativeEqTrue` axiom
 produced by `veripb_reflect` asserts that the *verified* `checkProofBool`
-returns `true`; the code here must therefore accept exactly the proofs the
-verified definition accepts. Every operation below mirrors its verified
-counterpart in `ReflectCheck.lean` step by step, including term order:
+returns `true`. The code here is proved equal to the verified definitions
+for every input by `StepRefine.checkProofBoolFast_eq`,
+`StepRefine.proofClaimFast?_eq` and `NormRefine.normalizeConstrFast_eq`
+(`StepRefine.lean`, `NormalizeRefine.lean`). Every operation below mirrors
+its verified counterpart in `ReflectCheck.lean` step by step, including term order:
 normalization happens at the same points, produces the same term order
 (`PBCatcher.normalizeArrays` is an exact simulation of `PBCatcher.normalizeConstr`),
 weakening normalizes and then removes every term of the variable, and RUP

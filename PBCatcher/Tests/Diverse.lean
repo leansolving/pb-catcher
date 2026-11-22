@@ -95,9 +95,10 @@ end PBCatcher.Tests.Diverse
 ## Normalization consistency tests
 
 These verify that `normalizeConstr` (which at runtime uses the
-HashMap-based `@[implemented_by]` fast path) produces the expected
-results matching the slow fuel-based definition. This guards the
-`@[implemented_by normalizeConstrFast]` trust.
+array-based `@[implemented_by]` fast path) produces the expected
+results matching the slow fuel-based definition. The fast path is proved
+equal to the definition (`NormRefine.normalizeConstrFast_eq`); these
+remain as regression tests.
 -/
 
 namespace PBCatcher.Tests.Normalization

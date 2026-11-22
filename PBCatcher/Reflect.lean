@@ -37,6 +37,10 @@ command.
 
 Using `native_decide` adds the Lean compiler to the trusted code base.
 This is the same trust model as Lean's built-in `bv_decide` tactic.
+The native evaluation runs the fast checker installed by `@[implemented_by]`;
+it is proved equal to the verified checker for every input by
+`StepRefine.checkProofBoolFast_eq`, `StepRefine.proofClaimFast?_eq` and
+`NormRefine.normalizeConstrFast_eq`.
 
 ## Main definitions
 
@@ -1200,6 +1204,214 @@ instance : LawfulBEq Sat.PB.Literal where
   rfl {a} := by
     cases a <;> simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] <;>
       exact decide_eq_true trivial
+
+/-! ### Normalized constraints have pairwise distinct literals -/
+
+/-- No like-term pair left: the literals are pairwise distinct. -/
+private theorem findLikeTermIdx_go_none_nodup :
+    ∀ (ts : List Sat.PB.Term) (i : Nat), PBCatcher.findLikeTermIdx.go i ts = none →
+      (ts.map Prod.snd).Nodup
+  | [], _, _ => List.nodup_nil
+  | (a, l) :: rest, i, h => by
+    simp only [PBCatcher.findLikeTermIdx.go] at h
+    cases hf : rest.findIdx? (fun (_, l') => l' == l) with
+    | some _ => rw [hf] at h; cases h
+    | none =>
+      rw [hf] at h
+      simp only [List.map_cons, List.nodup_cons]
+      refine ⟨?_, findLikeTermIdx_go_none_nodup rest (i + 1) h⟩
+      intro hmem
+      obtain ⟨t, ht, hteq⟩ := List.mem_map.mp hmem
+      have := List.findIdx?_eq_none_iff.mp hf t ht
+      simp [hteq] at this
+
+/-- A like-term pair found by `findLikeTermIdx` passes the guards of the
+merge step. -/
+private theorem findLikeTermIdx_go_some (terms : List Sat.PB.Term) :
+    ∀ (ts : List Sat.PB.Term) (i p q : Nat), ts = terms.drop i →
+      PBCatcher.findLikeTermIdx.go i ts = some (p, q) →
+      ∃ (hp : p < terms.length) (hq : q < terms.length),
+        p < q ∧ (terms[q].2 == terms[p].2) = true
+  | [], _, _, _, _, h => by simp [PBCatcher.findLikeTermIdx.go] at h
+  | (a, l) :: rest, i, p, q, hts, h => by
+    have hi : i < terms.length := by
+      have := congrArg List.length hts
+      simp only [List.length_cons, List.length_drop] at this; omega
+    have hti : terms[i] = (a, l) := by
+      have := congrArg (·[0]?) hts
+      simp only [List.getElem?_cons_zero, List.getElem?_drop, Nat.add_zero,
+        List.getElem?_eq_getElem hi, Option.some.injEq] at this
+      exact this.symm
+    have hrest : rest = terms.drop (i + 1) := by
+      have := congrArg List.tail hts; simpa using this
+    simp only [PBCatcher.findLikeTermIdx.go] at h
+    cases hf : rest.findIdx? (fun (_, l') => l' == l) with
+    | none => rw [hf] at h; exact findLikeTermIdx_go_some terms rest (i + 1) p q hrest h
+    | some off =>
+      rw [hf] at h
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hoff, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hf
+      have hq : i + 1 + off < terms.length := by
+        have := congrArg List.length hrest; simp only [List.length_drop] at this; omega
+      have htq : terms[i + 1 + off] = rest[off] := by
+        simp only [hrest, List.getElem_drop]
+      refine ⟨hi, hq, by omega, ?_⟩
+      rw [htq, hti]; exact hp
+
+/-- A complementary pair found by `findValidCompPairIdx` passes the guards
+of the cancellation step. -/
+private theorem findValidCompPairIdx_go_some (terms : List Sat.PB.Term) (degree : Nat) :
+    ∀ (ts : List Sat.PB.Term) (i p q : Nat), ts = terms.drop i →
+      PBCatcher.findValidCompPairIdx.go terms degree i ts = some (p, q) →
+      ∃ (hp : p < terms.length) (hq : q < terms.length),
+        p < q ∧ (terms[q].2 == terms[p].2.negate) = true ∧
+        min terms[p].1 terms[q].1 ≤ degree
+  | [], _, _, _, _, h => by simp [PBCatcher.findValidCompPairIdx.go] at h
+  | (a, l) :: rest, i, p, q, hts, h => by
+    have hi : i < terms.length := by
+      have := congrArg List.length hts
+      simp only [List.length_cons, List.length_drop] at this; omega
+    have hti : terms[i] = (a, l) := by
+      have := congrArg (·[0]?) hts
+      simp only [List.getElem?_cons_zero, List.getElem?_drop, Nat.add_zero,
+        List.getElem?_eq_getElem hi, Option.some.injEq] at this
+      exact this.symm
+    have hrest : rest = terms.drop (i + 1) := by
+      have := congrArg List.tail hts; simpa using this
+    simp only [PBCatcher.findValidCompPairIdx.go] at h
+    cases hf : rest.findIdx? (fun (_, l') => l' == l.negate) with
+    | none =>
+      rw [hf] at h; exact findValidCompPairIdx_go_some terms degree rest (i + 1) p q hrest h
+    | some off =>
+      rw [hf] at h
+      obtain ⟨hoff, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hf
+      have hq : i + 1 + off < terms.length := by
+        have := congrArg List.length hrest; simp only [List.length_drop] at this; omega
+      have htq : terms[i + 1 + off] = rest[off] := by
+        simp only [hrest, List.getElem_drop]
+      have hbang : terms[i + 1 + off]! = terms[i + 1 + off] := getElem!_pos terms _ hq
+      simp only [List.get!Internal_eq_getElem!, hbang] at h
+      split at h
+      · next hle =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        refine ⟨hi, hq, by omega, ?_, ?_⟩
+        · rw [htq, hti]; exact hp
+        · rw [hti]; exact hle
+      · exact findValidCompPairIdx_go_some terms degree rest (i + 1) p q hrest h
+
+private theorem findLikeTermIdx_some (terms : List Sat.PB.Term) (p q : Nat)
+    (h : PBCatcher.findLikeTermIdx terms = some (p, q)) :
+    ∃ (hp : p < terms.length) (hq : q < terms.length),
+      p < q ∧ (terms[q].2 == terms[p].2) = true :=
+  findLikeTermIdx_go_some terms terms 0 p q (by simp) h
+
+private theorem findValidCompPairIdx_some (terms : List Sat.PB.Term) (degree p q : Nat)
+    (h : PBCatcher.findValidCompPairIdx terms degree = some (p, q)) :
+    ∃ (hp : p < terms.length) (hq : q < terms.length),
+      p < q ∧ (terms[q].2 == terms[p].2.negate) = true ∧
+      min terms[p].1 terms[q].1 ≤ degree :=
+  findValidCompPairIdx_go_some terms degree terms 0 p q (by simp) h
+
+private theorem findZeroIdx_none_ne (ts : List Sat.PB.Term)
+    (h : PBCatcher.findZeroIdx ts = none) : ∀ t ∈ ts, t.1 ≠ 0 := by
+  intro t ht h0
+  unfold PBCatcher.findZeroIdx at h
+  have := List.findIdx?_eq_none_iff.mp h t ht
+  simp [h0] at this
+
+/-- The normalization loop returns pairwise distinct literals when its fuel
+covers the potential `2 · length + [no zero coefficient]`: removing a zero
+or merging a like-term pair shortens the list, and a cancellation (only
+without zero coefficients) creates a zero. -/
+private theorem go_nodup : ∀ (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat),
+    2 * terms.length + (if PBCatcher.findZeroIdx terms = none then 1 else 0) ≤ fuel →
+    ((PBCatcher.normalizeConstr.go fuel terms degree).terms.map Prod.snd).Nodup
+  | 0, terms, _, h => by
+    cases terms with
+    | nil => simp [PBCatcher.findZeroIdx] at h
+    | cons t ts => simp only [List.length_cons] at h; omega
+  | n + 1, terms, degree, h => by
+    simp only [PBCatcher.normalizeConstr.go]
+    cases hzero : PBCatcher.findZeroIdx terms with
+    | some idx =>
+      rw [hzero] at h
+      simp only [reduceCtorEq, if_false, Nat.add_zero] at h
+      have hidx : idx < terms.length := by
+        unfold PBCatcher.findZeroIdx at hzero
+        exact (List.findIdx?_eq_some_iff_getElem.mp hzero).1
+      apply go_nodup n
+      have hlen : (terms.take idx ++ terms.drop (idx + 1)).length = terms.length - 1 := by
+        simp only [List.length_append, List.length_take, List.length_drop]; omega
+      rw [hlen]; split <;> omega
+    | none =>
+      rw [hzero] at h
+      simp only [if_true] at h
+      cases hpair : PBCatcher.findValidCompPairIdx terms degree with
+      | some pair =>
+        obtain ⟨i, j⟩ := pair
+        obtain ⟨hi, hj, hij, hlit, hle⟩ := findValidCompPairIdx_some terms degree i j hpair
+        simp only [dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit, dif_pos hle]
+        apply go_nodup n
+        have hdecomp := list_two_point_decomp terms i j hi hj hij
+        have hlen := congrArg List.length hdecomp
+        have hz : PBCatcher.findZeroIdx (terms.take i ++
+            (terms[i].1 - min terms[i].1 terms[j].1, terms[i].2) ::
+              (terms.drop (i + 1)).take (j - i - 1) ++
+            (terms[j].1 - min terms[i].1 terms[j].1, terms[i].2.negate) ::
+              terms.drop (j + 1)) ≠ none := by
+          intro hnone
+          have h1 := findZeroIdx_none_ne _ hnone
+            (terms[i].1 - min terms[i].1 terms[j].1, terms[i].2) (by simp)
+          have h2 := findZeroIdx_none_ne _ hnone
+            (terms[j].1 - min terms[i].1 terms[j].1, terms[i].2.negate) (by simp)
+          simp only at h1 h2
+          omega
+        rw [if_neg hz]
+        simp only [List.length_append, List.length_cons] at hlen ⊢
+        omega
+      | none =>
+        cases hlike : PBCatcher.findLikeTermIdx terms with
+        | some pair =>
+          obtain ⟨i, j⟩ := pair
+          obtain ⟨hi, hj, hij, hlit⟩ := findLikeTermIdx_some terms i j hlike
+          simp only [dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit]
+          apply go_nodup n
+          have hdecomp := list_two_point_decomp terms i j hi hj hij
+          have hlen := congrArg List.length hdecomp
+          simp only [List.length_append, List.length_cons] at hlen ⊢
+          split <;> omega
+        | none => exact findLikeTermIdx_go_none_nodup terms 0 hlike
+
+/-- The verified normalizer returns pairwise distinct literals (a
+complementary pair `x`, `¬x` may remain when the degree guard blocks the
+cancellation). -/
+theorem normalizeConstr_nodup (c : Constr) :
+    ((PBCatcher.normalizeConstr c).terms.map Prod.snd).Nodup := by
+  unfold PBCatcher.normalizeConstr
+  apply go_nodup
+  simp only [PBCatcher.normFuel]; split <;> omega
+
+private theorem negate_terms_nodup : ∀ ts : List Sat.PB.Term, (ts.map Prod.snd).Nodup →
+    ((ts.map fun (a, l) => (a, l.negate)).map Prod.snd).Nodup
+  | [], _ => List.nodup_nil
+  | (a, l) :: rest, h => by
+    simp only [List.map_cons, List.nodup_cons] at h ⊢
+    refine ⟨?_, negate_terms_nodup rest h.2⟩
+    intro hmem
+    apply h.1
+    obtain ⟨t, ht, hteq⟩ := List.mem_map.mp hmem
+    obtain ⟨⟨b, l'⟩, ht', rfl⟩ := List.mem_map.mp ht
+    refine List.mem_map.mpr ⟨(b, l'), ht', ?_⟩
+    cases l <;> cases l' <;> simp_all [Sat.PB.Literal.negate]
+
+/-- The negated `rup` target has pairwise distinct literals. -/
+theorem rupNegate_nodup (c : Constr) : ((rupNegate c).terms.map Prod.snd).Nodup := by
+  have h := negate_terms_nodup _ (normalizeConstr_nodup c)
+  unfold rupNegate
+  dsimp only
+  split <;> exact h
 
 /-! ### Reverse normalization (for constrInDB soundness) -/
 

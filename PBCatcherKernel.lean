@@ -10,6 +10,12 @@ import PBCatcher.ReflectCheck
 import PBCatcher.ReflectFast
 import PBCatcher.Reflect
 import PBCatcher.Dominance
+import PBCatcher.ReflectFastRefine
+import PBCatcher.NormalizeRefine
+import PBCatcher.NormalizeFRefine
+import PBCatcher.FConstrRefine
+import PBCatcher.IndexRefine
+import PBCatcher.StepRefine
 
 -- Tests (kernel rules + reflection checker)
 import PBCatcher.Tests.Basic
