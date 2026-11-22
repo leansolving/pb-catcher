@@ -165,7 +165,7 @@ Independence numbers of Paley graphs, v0.4.0 on an Apple M2 (Lean 4.30.0):
 | 89 | 36,795 | 787 ms | 174 ms | 2.06 s |
 | 101 | 62,924 | 1.33 s | 0.29 s | 2.83 s |
 
-The end-to-end time includes about 0.7 s of Lean startup and, for Paley(101), 0.6 s for compiling the auxiliary definition that `nativeEqTrue` evaluates (the constraint array as a Lean term). The native VeriPB checker verifies the Paley(101) proof in 0.23 s.
+The end-to-end time includes about 0.7 s of Lean startup and, for Paley(101), 0.6 s for compiling the auxiliary definition that `nativeEqTrue` evaluates (the constraint array as a Lean term). The native VeriPB checker verifies the Paley(101) proof in 0.23 s. Certificates whose additions produce many blocked cancellations of complementary pairs are normalized by a routine that is cubic in the constraint length in the worst case.
 
 The paper reports 200 s for Paley(101) with v0.3.1. That figure was a benchmarking error: the script ran the checker in Lean's IR interpreter instead of the precompiled native code that `lake build` uses. Measured correctly, v0.3.1 took 9.3 s; v0.4.0 brings this to 2.8 s (checker 6.2 s to 1.3 s) through the array-based runtime checker and the byte-level parser. The paper's conclusion that PBLean is about 200x slower than VeriPB should read about 12x end-to-end, or 6x for the checker alone.
 

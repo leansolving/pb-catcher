@@ -26,7 +26,13 @@ on random constraints with duplicate literals, both polarities, zero
 coefficients and small degrees, which exercises the one-pass fast path, the
 blocked-pair fallback, and the interplay of cancellation and merging.
 `runSparse` does the same over a large variable range (indices below 10^6,
-up to 600 terms), where `normalizeArrays` renames the literal codes densely.
+up to 600 terms), where `normalizeArrays` renames the literal codes densely,
+and on variable indices spaced `2^32` and `2^40` apart.
+
+The sparse runs need the precompiled checker library. `lake build` loads it
+when it elaborates this file. Run by hand without
+`--load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib`, the file
+is interpreted and takes more than 15 minutes.
 -/
 
 namespace PBCatcher.Tests.Normalize
@@ -167,12 +173,22 @@ def randSparse (r : Rng) (nv maxLen maxRep zeroOdds : Nat) : Constr × Rng := Id
   let (d, r11) := r.below (if big == 0 then 4 else 10 * len + 1); r := r11
   return (⟨terms.toList, d⟩, r)
 
+/-- Multiply every variable index of `c` by `k` (spaced variable indices). -/
+def stretch (k : Nat) (c : Constr) : Constr :=
+  ⟨c.terms.map fun (a, l) =>
+    (a, match l with | .pos v => .pos (k * v) | .neg v => .neg (k * v)), c.degree⟩
+
 /-- `runTests` on `randSparse` constraints (the array normalizer only; the
-general fallback is quadratic in the length). -/
-def runSparse (seed : UInt64) (count nv maxLen maxRep zeroOdds : Nat) : IO Unit := do
+general fallback is cubic in the length in the worst case). With `stride`,
+the variable indices are multiplied by `stride` (before the hash of the
+renaming table mixed the high bits, indices spaced `2^32` apart all
+collided). -/
+def runSparse (seed : UInt64) (count nv maxLen maxRep zeroOdds : Nat) (stride : Nat := 1) :
+    IO Unit := do
   let mut r : Rng := ⟨seed⟩
   for _ in [:count] do
-    let (c, r') := randSparse r nv maxLen maxRep zeroOdds
+    let (c0, r') := randSparse r nv maxLen maxRep zeroOdds
+    let c := if stride == 1 then c0 else stretch stride c0
     r := r'
     let expected := normalizeConstrRef c
     let fast := viaArrays PBCatcher.normalizeArrays c
@@ -181,7 +197,7 @@ def runSparse (seed : UInt64) (count nv maxLen maxRep zeroOdds : Nat) : IO Unit 
         s!"normalizeArrays mismatch (sparse codes) on {repr c}: expected {repr expected}, \
           got {repr fast}"
   IO.println s!"normalizer exactness, sparse codes: seed {seed}, {count} random constraints \
-    of 1..{maxLen} terms over {nv} variables OK"
+    of 1..{maxLen} terms over {nv} variables (stride {stride}) OK"
 
 end PBCatcher.Tests.Normalize
 
@@ -200,3 +216,6 @@ open PBCatcher.Tests.Normalize in
   runSparse 8 5000 1000000 150 60 10
   runSparse 9 800 1000000 600 25 20
   runSparse 10 150 1000000 600 400 20
+  -- variable indices spaced 2^32 and 2^40 apart (hash table collisions)
+  runSparse 11 300 2000 300 60 10 (2 ^ 32)
+  runSparse 12 300 2000 300 60 10 (2 ^ 40)

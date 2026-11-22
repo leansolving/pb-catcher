@@ -1364,7 +1364,8 @@ def normGeneralLoop (cs ls : Array Nat) (deg : Nat) : Nat → Array Nat × Array
 
 /-- General exact simulation of `normalizeConstr.go` on arrays with the same
 priorities (drop first zero; cancel the first complementary pair whose
-`min ≤ degree`; merge the first like-term pair) and O(n²) scans. Used by
+`min ≤ degree`; merge the first like-term pair) and O(n²) scans per pass, at
+most `4n + 1` passes (cubic in the worst case). Used by
 `normalizeArraysCore` when its one-pass fast path meets a cancellation that
 is blocked by the degree guard (which can happen only for trivially
 satisfied constraints), for constraints with fewer than `normRenameMinLen`
@@ -1662,11 +1663,18 @@ def renCap (m c : Nat) : Nat → Nat
   | fuel + 1 => if c ≥ m then c else renCap m (2 * c) fuel
 
 /-- Home slot of the variable `v` in a table with mask `mask` (multiplicative
-hashing). The constant is the left factor: with `v * 2654435769`, definitional
-unfolding of `Nat.mul` recurses on the literal and elaboration of `renCodes`
-does not finish. -/
+hashing). The high bits of `v` are folded into the low ones first
+(`v ^^^ (v >>> 32)`): without this, the slot depends only on the low bits of
+`v`, and variables spaced `2^32` apart all collide. The constant is the left
+factor: with `v * 2654435769`, definitional unfolding of `Nat.mul` recurses
+on the literal and elaboration of `renCodes` does not finish.
+
+The results of `denseRename` are exact for any hash function, since the
+renaming is checked as it is applied (`renCodes`). The hash affects only the
+running time: a fixed hash can still be driven into long probe sequences by
+crafted variable indices. -/
 @[inline] def renHash (mask v : Nat) : Nat :=
-  ((2654435769 * v) >>> 16) &&& mask
+  ((2654435769 * (v ^^^ (v >>> 32))) >>> 16) &&& mask
 
 /-- Linear probing from slot `i`: the first slot holding `key1` (the variable
 plus one) or `0` (empty); `fuel` bounds the probes. -/
@@ -1751,8 +1759,10 @@ theorem denseRename_bound (ls ds inv : Array Nat) (h : denseRename ls = some (ds
   · cases h
 
 /-- A term count from which `normalizeArraysCore` renames sparse literal codes
-instead of running the general quadratic algorithm (below it the general
-algorithm is faster on constraints without repeated variables; measured). -/
+instead of running the general algorithm `normalizeArraysGeneral` (below it
+the general algorithm is faster on constraints without repeated variables;
+measured). The general algorithm takes O(n²) time per pass on `n` terms and
+at most `4n + 1` passes, so it is cubic in the worst case. -/
 def normRenameMinLen : Nat := 32
 
 /-- `true` iff the literal codes below `L` are dense enough for scratch
