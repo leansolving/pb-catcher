@@ -25,3 +25,5 @@ jobs:
           lake build
       - name: Axiom audit
         run: lake env lean scripts/Axioms.lean
+      - name: Axiom audit self-test (forged and wrapped native axioms are rejected)
+        run: lake env lean scripts/AxiomsNeg.lean

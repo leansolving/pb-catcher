@@ -1,12 +1,20 @@
 name = "PBCatcher"
 version = "0.7.1"
-defaultTargets = ["PBCatcher"]
+defaultTargets = ["PBCatcher", "PBCatcherAudit"]
 
 [[lean_lib]]
 name = "PBCatcherKernel"
 
 [[lean_lib]]
 name = "PBCatcher"
+
+# Classifier of native-evaluation axioms, shared by the axiom audit
+# scripts/Axioms.lean and its self-test scripts/AxiomsNeg.lean (imports only
+# Lean, owns no PBCatcher module).
+[[lean_lib]]
+name = "PBCatcherAudit"
+srcDir = "scripts"
+roots = ["AxiomAudit"]
 
 # Precompiled checker: exposes the closed module set of the reflection
 # checker as native code so the fast checker (Fast.checkProofBoolFast) that
