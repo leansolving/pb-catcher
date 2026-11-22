@@ -552,26 +552,24 @@ theorem normalizeArraysCore_blk (coeffs lits : Array Nat) (deg : Nat)
   split
   · exact normDense_blk cs ls deg (maxLit + 2) _ (fun k => by have := hmax k; omega)
   · split
+    · rename_i ds inv hR
+      have hB := denseRename_bound ls ds inv hR
+      obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
+      have hL1 : ∀ k : Nat, ds[k]! + 1 < 2 * ls.size + 3 := fun k => by have := hB k; omega
+      obtain ⟨e1, e2, -⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _ hL1
+        (by rw [hds]; exact hA1)
+      have hblk := normDense_blk cs ds deg (2 * ls.size + 3)
+        (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) hL1
+      obtain ⟨-, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
+      generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 hblk
+      obtain ⟨outC, outD, d', b⟩ := r
+      simp only at e1 e2 hblk ⊢
+      intro hbt
+      rw [decA_mapRen _ _ _ (Nat.le_of_eq e1)]
+      apply IsBlkL_ren _ _ hinj _ (hblk hbt)
+      rw [e2]
+      exact R_vars _ _ _ deg rfl hvars
     · intro h; simp at h
-    · split
-      · rename_i ds inv hR
-        have hB := denseRename_bound ls ds inv hR
-        obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
-        have hL1 : ∀ k : Nat, ds[k]! + 1 < 2 * ls.size + 3 := fun k => by have := hB k; omega
-        obtain ⟨e1, e2, -⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _ hL1
-          (by rw [hds]; exact hA1)
-        have hblk := normDense_blk cs ds deg (2 * ls.size + 3)
-          (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) hL1
-        obtain ⟨-, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
-        generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 hblk
-        obtain ⟨outC, outD, d', b⟩ := r
-        simp only at e1 e2 hblk ⊢
-        intro hbt
-        rw [decA_mapRen _ _ _ (Nat.le_of_eq e1)]
-        apply IsBlkL_ren _ _ hinj _ (hblk hbt)
-        rw [e2]
-        exact R_vars _ _ _ deg rfl hvars
-      · intro h; simp at h
 
 /-! ### Negation -/
 
@@ -1073,20 +1071,18 @@ theorem twoBlocks_eq (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
   show fromFConstr (normalizeTwoBlocksSparse c) = _
   unfold normalizeTwoBlocksSparse
   split
+  · rename_i ds inv hR
+    have hn : c.coeffs.size = c.lits.size := hwf
+    obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
+    obtain ⟨e, hinv, -⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
+    generalize normalizeTwoBlocksDense { c with lits := ds } = r at e hinv
+    have hwr : r.coeffs.size = r.lits.size := hinv.1
+    rw [normalizeConstr_eq_R, fromFConstr_dec c, hdec,
+      R_ren (fun k => inv[k]!) _ hinj _ _ c.degree rfl hvars, ← e, fromFConstr_dec,
+      fromFConstr_dec]
+    show (⟨decA r.coeffs (r.lits.map (renCode inv)), r.degree⟩ : Constr) = _
+    rw [decA_mapRen _ _ _ (Nat.le_of_eq hwr)]
   · exact normalizeGeneralF_eq c hwf
-  · split
-    · rename_i ds inv hR
-      have hn : c.coeffs.size = c.lits.size := hwf
-      obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
-      obtain ⟨e, hinv, -⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
-      generalize normalizeTwoBlocksDense { c with lits := ds } = r at e hinv
-      have hwr : r.coeffs.size = r.lits.size := hinv.1
-      rw [normalizeConstr_eq_R, fromFConstr_dec c, hdec,
-        R_ren (fun k => inv[k]!) _ hinj _ _ c.degree rfl hvars, ← e, fromFConstr_dec,
-        fromFConstr_dec]
-      show (⟨decA r.coeffs (r.lits.map (renCode inv)), r.degree⟩ : Constr) = _
-      rw [decA_mapRen _ _ _ (Nat.le_of_eq hwr)]
-    · exact normalizeGeneralF_eq c hwf
 
 theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
     (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
@@ -1096,23 +1092,21 @@ theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
   show FInv (normalizeTwoBlocksSparse c)
   unfold normalizeTwoBlocksSparse
   split
+  · rename_i ds inv hR
+    have hn : c.coeffs.size = c.lits.size := hwf
+    obtain ⟨-, hinj, -⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
+    obtain ⟨-, hinv, hvr⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
+    generalize normalizeTwoBlocksDense { c with lits := ds } = r at hinv hvr
+    have hwr : r.coeffs.size = r.lits.size := hinv.1
+    have hP : ∀ p, p < r.coeffs.size → ∃ q, q < c.lits.size ∧ ds[q]! / 2 = r.lits[p]! / 2 := by
+      intro p hp
+      have := hvr _ (List.getElem_mem (l := decA r.coeffs r.lits) (n := p) (by simpa using hp))
+      simpa [litOfCode_var] using this
+    refine ⟨by show r.coeffs.size = (r.lits.map _).size; simp [hwr], ?_⟩
+    exact SplitInv_transfer (c := r) rfl rfl
+      (fun s e he hb => BlockOn_renMap r inv _ hinj (by omega)
+        (fun p hp => hP p (by omega)) hb) hinv.2
   · exact normalizeGeneralF_inv c hwf
-  · split
-    · rename_i ds inv hR
-      have hn : c.coeffs.size = c.lits.size := hwf
-      obtain ⟨-, hinj, -⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
-      obtain ⟨-, hinv, hvr⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
-      generalize normalizeTwoBlocksDense { c with lits := ds } = r at hinv hvr
-      have hwr : r.coeffs.size = r.lits.size := hinv.1
-      have hP : ∀ p, p < r.coeffs.size → ∃ q, q < c.lits.size ∧ ds[q]! / 2 = r.lits[p]! / 2 := by
-        intro p hp
-        have := hvr _ (List.getElem_mem (l := decA r.coeffs r.lits) (n := p) (by simpa using hp))
-        simpa [litOfCode_var] using this
-      refine ⟨by show r.coeffs.size = (r.lits.map _).size; simp [hwr], ?_⟩
-      exact SplitInv_transfer (c := r) rfl rfl
-        (fun s e he hb => BlockOn_renMap r inv _ hinj (by omega)
-          (fun p hp => hP p (by omega)) hb) hinv.2
-    · exact normalizeGeneralF_inv c hwf
 
 /-- **Main theorem.** The fast-path normalizer on `FConstr` computes the
 verified normalizer, for well-formed input with a truthful block flag. -/

@@ -373,13 +373,11 @@ def normalizeTwoBlocksWith (sparse : Unit → FConstr) (c : FConstr) : FConstr :
 def normalizeTwoBlocksDense (c : FConstr) : FConstr :=
   normalizeTwoBlocksWith (fun _ => normalizeGeneralF c) c
 
-/-- Sparse fallback of `normalizeTwoBlocks`: from `PBCatcher.normRenameMinLen`
-terms on, `normalizeTwoBlocksDense` on densely renamed literal codes (the
-output codes are mapped back), so the time is linear in the number of terms;
-the general algorithm on shorter constraints. -/
+/-- Sparse fallback of `normalizeTwoBlocks`: `normalizeTwoBlocksDense` on
+densely renamed literal codes (the output codes are mapped back), so the time
+is linear in the number of terms plus the renaming (`PBCatcher.denseRename`). -/
 def normalizeTwoBlocksSparse (c : FConstr) : FConstr :=
-  if c.coeffs.size < PBCatcher.normRenameMinLen then normalizeGeneralF c
-  else match PBCatcher.denseRename c.lits with
+  match PBCatcher.denseRename c.lits with
     | some (ds, inv) =>
       let r := normalizeTwoBlocksDense { c with lits := ds }
       { r with lits := r.lits.map (PBCatcher.renCode inv) }
