@@ -1371,34 +1371,45 @@ def normalizeArraysGeneral (coeffs lits : Array Nat) (degree : Nat) :
     Array Nat × Array Nat × Nat :=
   normGeneralLoop coeffs lits degree (4 * coeffs.size + 1)
 
-/-- Phase A of `normalizeArraysCore`: drop zero coefficients and find the
-largest literal code. -/
-def normPhaseA (coeffs lits : Array Nat) : Array Nat × Array Nat × Nat := Id.run do
-  let n0 := coeffs.size
-  let mut cs : Array Nat := Array.mkEmpty n0
-  let mut ls : Array Nat := Array.mkEmpty n0
-  let mut maxLit := 0
-  for k in [:n0] do
+/-- Loop of `normPhaseA` from position `k` (the loop `for k in [:coeffs.size]`):
+append the terms with nonzero coefficient to `cs`, `ls` and track the largest
+literal code in `maxLit`. -/
+def normPhaseALoop (coeffs lits : Array Nat) (k : Nat) (cs ls : Array Nat) (maxLit : Nat) :
+    Array Nat × Array Nat × Nat :=
+  if _ : k < coeffs.size then
     let a := coeffs[k]!
     if a != 0 then
       let l := lits[k]!
-      cs := cs.push a
-      ls := ls.push l
-      if l > maxLit then maxLit := l
-  return (cs, ls, maxLit)
+      normPhaseALoop coeffs lits (k + 1) (cs.push a) (ls.push l)
+        (if l > maxLit then l else maxLit)
+    else
+      normPhaseALoop coeffs lits (k + 1) cs ls maxLit
+  else (cs, ls, maxLit)
+termination_by coeffs.size - k
+
+/-- Phase A of `normalizeArraysCore`: drop zero coefficients and find the
+largest literal code. -/
+def normPhaseA (coeffs lits : Array Nat) : Array Nat × Array Nat × Nat :=
+  normPhaseALoop coeffs lits 0 (Array.mkEmpty coeffs.size) (Array.mkEmpty coeffs.size) 0
+
+/-- Loop of `normChains` from step `k` (the loop `for k in [:n]`), which
+visits the positions `p = n - 1 - k` from right to left. -/
+def normChainsLoop (ls : Array Nat) (n k : Nat) (head nextSame : Array Nat) :
+    Array Nat × Array Nat :=
+  if _ : k < n then
+    let p := n - 1 - k
+    let l := ls[p]!
+    let nextSame := nextSame.set! p head[l]!
+    let head := head.set! l p
+    normChainsLoop ls n (k + 1) head nextSame
+  else (head, nextSame)
+termination_by n - k
 
 /-- Occurrence chains of `normalizeArraysCore`: `head[l]` = first position
 holding literal `l`, `nextSame[p]` = next position holding the same literal;
 `n` = none. Returns `(head, nextSame)`. -/
-def normChains (ls : Array Nat) (n L : Nat) : Array Nat × Array Nat := Id.run do
-  let mut head : Array Nat := Array.replicate L n
-  let mut nextSame : Array Nat := Array.replicate n n
-  for k in [:n] do
-    let p := n - 1 - k
-    let l := ls[p]!
-    nextSame := nextSame.set! p head[l]!
-    head := head.set! l p
-  return (head, nextSame)
+def normChains (ls : Array Nat) (n L : Nat) : Array Nat × Array Nat :=
+  normChainsLoop ls n 0 (Array.replicate L n) (Array.replicate n n)
 
 -- Loop lemmas for the termination argument of `normChainWalk`.
 
@@ -1422,91 +1433,70 @@ theorem natArr_getElem!_replicate (n v j : Nat) :
   simp only [natArr_getElem!_eq, Array.getElem?_replicate]
   split <;> rfl
 
-theorem normIte_pure_yield {β : Type} (c : Prop) [Decidable c] (a b : β) :
-    (if c then (pure (ForInStep.yield a) : Id (ForInStep β)) else pure (ForInStep.yield b)) =
-      pure (ForInStep.yield (if c then a else b)) := by
-  split <;> rfl
-
-private theorem normFoldl_inv {α β : Type} (P : β → Prop) (f : β → α → β) (L : List α) (b : β)
-    (h0 : P b) (h : ∀ b a, P b → P (f b a)) : P (L.foldl f b) := by
-  induction L generalizing b with
-  | nil => exact h0
-  | cons x _ ih => exact ih _ (h _ _ h0)
-
-theorem normFoldl_range'_inv {β : Type} (P : Nat → β → Prop) (f : β → Nat → β) (s m : Nat)
-    (b : β) (h0 : P s b) (h : ∀ k b, s ≤ k → k < s + m → P k b → P (k + 1) (f b k)) :
-    P (s + m) ((List.range' s m).foldl f b) := by
-  induction m generalizing s b with
-  | zero => simpa using h0
-  | succ m ih =>
-    rw [List.range'_succ, List.foldl_cons]
-    have := ih (s + 1) (f b s) (h s b (Nat.le_refl _) (by omega) h0)
-      (fun k b h1 h2 hk => h k b (by omega) (by omega) hk)
-    rwa [show s + 1 + m = s + (m + 1) by omega] at this
-
-private theorem normBound_of_mem {γ : Type} (k : Nat) {r : MProd γ (MProd (Array Nat) Nat)}
-    (h : ∀ x ∈ r.snd.fst, x ≤ r.snd.snd) : r.snd.fst[k]! ≤ r.snd.snd := by
+private theorem normBound_of_mem (a : Array Nat) (m k : Nat) (h : ∀ x ∈ a, x ≤ m) :
+    a[k]! ≤ m := by
   rw [natArr_getElem!_eq]
-  cases hk : r.snd.fst[k]? with
+  cases hk : a[k]? with
   | none => simp
   | some x => exact h x (Array.mem_of_getElem? hk)
 
+private theorem normPhaseALoop_maxLit (coeffs lits : Array Nat) (k : Nat) (cs ls : Array Nat)
+    (maxLit : Nat) (h : ∀ x ∈ ls, x ≤ maxLit) :
+    ∀ x ∈ (normPhaseALoop coeffs lits k cs ls maxLit).2.1,
+      x ≤ (normPhaseALoop coeffs lits k cs ls maxLit).2.2 := by
+  rw [normPhaseALoop]
+  by_cases hk : k < coeffs.size
+  · rw [dif_pos hk]
+    dsimp only
+    by_cases ha : (coeffs[k]! != 0) = true
+    · rw [if_pos ha]
+      apply normPhaseALoop_maxLit
+      intro x hx
+      rcases Array.mem_push.mp hx with hx | hx
+      · have := h x hx; split <;> omega
+      · split <;> omega
+    · rw [if_neg ha]
+      exact normPhaseALoop_maxLit coeffs lits (k + 1) cs ls maxLit h
+  · rw [dif_neg hk]
+    exact h
+termination_by coeffs.size - k
+
 /-- Every literal code kept by phase A is at most the returned maximum. -/
 theorem normPhaseA_maxLit (coeffs lits : Array Nat) (k : Nat) :
-    (normPhaseA coeffs lits).2.1[k]! ≤ (normPhaseA coeffs lits).2.2 := by
-  simp only [normPhaseA, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind]
-  simp only [normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Id.run_pure, Id.run_bind]
-  refine normBound_of_mem k (normFoldl_inv
-    (P := fun b : MProd (Array Nat) (MProd (Array Nat) Nat) => ∀ x ∈ b.snd.fst, x ≤ b.snd.snd)
-    _ _ _ (by simp [Array.mkEmpty]) ?_)
-  intro b a hb
-  split
-  · split
-    · intro x hx
-      dsimp only at hx ⊢
-      simp only [Array.mem_push] at hx
-      rcases hx with hx | hx
-      · have := hb x hx; omega
+    (normPhaseA coeffs lits).2.1[k]! ≤ (normPhaseA coeffs lits).2.2 :=
+  normBound_of_mem _ _ k
+    (normPhaseALoop_maxLit coeffs lits 0 _ _ 0 (by simp [Array.mkEmpty]))
+
+private theorem normChainsLoop_next (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L)
+    (k : Nat) (head nextSame : Array Nat) (h3 : ∀ l, l < L → n - k ≤ head[l]!)
+    (h4 : ∀ p, p < n → p < nextSame[p]!) :
+    ∀ p, p < n → p < (normChainsLoop ls n k head nextSame).2[p]! := by
+  rw [normChainsLoop]
+  by_cases hk : k < n
+  · rw [dif_pos hk]
+    dsimp only
+    apply normChainsLoop_next ls n L hL (k + 1)
+    · intro l hl
+      rw [natArr_getElem!_set!]
+      split
       · omega
-    · intro x hx
-      dsimp only at hx ⊢
-      simp only [Array.mem_push] at hx
-      rcases hx with hx | hx
-      · exact hb x hx
-      · omega
-  · exact hb
+      · have := h3 l hl; omega
+    · intro p hp
+      rw [natArr_getElem!_set!]
+      split
+      · have := h3 _ (hL (n - 1 - k)); omega
+      · exact h4 p hp
+  · rw [dif_neg hk]
+    exact h4
+termination_by n - k
 
 /-- The next-occurrence pointers of `normChains` point strictly forward
 (when every literal code is below `L`). -/
 theorem normChains_next (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L) :
-    ∀ p, p < n → p < (normChains ls n L).2[p]! := by
-  simp only [normChains, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
-    List.forIn_pure_yield_eq_foldl, Id.run_pure, Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
-  have H := normFoldl_range'_inv (fun k (r : MProd (Array Nat) (Array Nat)) =>
-      r.fst.size = L ∧ r.snd.size = n ∧ (∀ l, l < L → n - k ≤ r.fst[l]!) ∧
-        (∀ p, p < n → p < r.snd[p]!))
-    (fun r k => ⟨r.fst.set! ls[n - 1 - k]! (n - 1 - k),
-      r.snd.set! (n - 1 - k) r.fst[ls[n - 1 - k]!]!⟩)
-    0 n ⟨Array.replicate L n, Array.replicate n n⟩
-    (by
-      refine ⟨by simp, by simp, ?_, ?_⟩
-      · intro l hl; simp [hl]
-      · intro p hp; simp [hp])
-    (by
-      intro k r _ hk ⟨h1, h2, h3, h4⟩
-      dsimp only
-      refine ⟨by simp [h1], by simp [h2], ?_, ?_⟩
-      · intro l hl
-        rw [natArr_getElem!_set!]
-        split
-        · omega
-        · have := h3 l hl; omega
-      · intro p hp
-        rw [natArr_getElem!_set!]
-        split
-        · have := h3 _ (hL (n - 1 - k)); omega
-        · exact h4 p hp)
-  exact H.2.2.2
+    ∀ p, p < n → p < (normChains ls n L).2[p]! :=
+  normChainsLoop_next ls n L hL 0 _ _
+    (fun l hl => by simp [hl])
+    (fun p hp => by simp [hp])
 
 /-- Chain walk of phase B (the loop
 `while j < n && (j < i || cs[j]! == 0) do j := nextSame[j]!`). -/

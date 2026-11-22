@@ -549,9 +549,10 @@ def allCoreF (s : FBoolCheckState) : Bool :=
 
 /-- Mirrors `impliesSyntactic` on `fromFConstr S` and `fromFConstr T`: the
 target's literals are looked up in a hash map (first occurrence, as
-`coeffOf`), and the source's literals are checked for repetition with a hash
-set unless the source is flagged as a block (which has no repeated
-literal). -/
+`coeffOf`). Like `impliesSyntactic`, it does not test the source's literals
+for repetition: its only caller passes `normalizeFConstr S`, which decodes to
+`normalizeConstr` of a constraint (`normalizeFConstr_eq'`), whose literals
+are pairwise distinct (`normalizeConstr_nodup`). -/
 def impliesSyntacticF (S T : FConstr) : Bool := Id.run do
   let B := T.degree
   if B == 0 then return true
@@ -560,14 +561,9 @@ def impliesSyntacticF (S T : FConstr) : Bool := Id.run do
   for i in [:T.lits.size] do
     let l := T.lits[i]!
     if !tmap.contains l then tmap := tmap.insert l T.coeffs[i]!
-  let isBlk := S.split != 0 && S.split == S.coeffs.size
-  let mut seen : Std.HashSet Nat := {}
   let mut cost := 0
   for i in [:S.lits.size] do
     let l := S.lits[i]!
-    if !isBlk then
-      if seen.contains l then return false
-      seen := seen.insert l
     let sc := S.coeffs[i]!
     match tmap[l]? with
     | none => cost := cost + sc

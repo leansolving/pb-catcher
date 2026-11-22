@@ -1667,28 +1667,19 @@ theorem impCostSum_append_single (T : List Term) (B : Nat) (L : List Term) (s : 
     obtain ⟨a, l'⟩ := u
     simp only [List.cons_append, impCostSum, ih]; omega
 
-theorem nodup_of_block (S : FConstr) (hb : BlockOn S 0 S.coeffs.size) :
-    ((decA S.coeffs S.lits).map Prod.snd).Nodup := by
-  rw [List.Nodup, List.pairwise_iff_getElem]
-  intro i j hi hj hij
-  simp only [List.length_map, decA_length] at hi hj
-  simp only [List.getElem_map, decA_getElem]
-  exact litOfCode_ne_of (hb.2 i j (Nat.zero_le _) hij hj).1 ∘ Eq.symm
+private theorem forIn_id_eq_foldl {α β : Type} (L : List α) (b : β)
+    (f : α → β → Id (ForInStep β)) (g : β → α → β)
+    (h : ∀ a b, f a b = pure (ForInStep.yield (g b a))) :
+    forIn L b f = pure (L.foldl g b) := by
+  have hf : f = fun a b => pure (ForInStep.yield (g b a)) := funext fun a => funext (h a)
+  subst hf
+  exact List.forIn_pure_yield_eq_foldl ..
 
-theorem nodup_iff_codes (S : FConstr) :
-    ((decA S.coeffs S.lits).map Prod.snd).Nodup ↔
-      ∀ i j, i < j → j < S.coeffs.size → S.lits[i]! ≠ S.lits[j]! := by
-  rw [List.Nodup, List.pairwise_iff_getElem]
-  simp only [List.length_map, decA_length, List.getElem_map, decA_getElem]
-  constructor
-  · intro h i j hij hj e
-    exact h i j (by omega) hj hij (by rw [e])
-  · intro h i j hi hj hij e
-    exact h i j hij hj (litOfCode_inj e)
-
-theorem impliesSyntacticF_eq (S T : FConstr) (hS : FInv S) (hT : FWF T) :
+/-- The fast implication test equals the verified one. Neither tests the
+source's literals for repetition, so only the sizes of the arrays matter. -/
+theorem impliesSyntacticF_eq (S T : FConstr) (hS : FWF S) (hT : FWF T) :
     impliesSyntacticF S T = impliesSyntactic (fromFConstr S) (fromFConstr T) := by
-  have hSw : S.coeffs.size = S.lits.size := hS.1
+  have hSw : S.coeffs.size = S.lits.size := hS
   have hTw : T.coeffs.size = T.lits.size := hT
   unfold impliesSyntacticF impliesSyntactic
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
@@ -1755,110 +1746,38 @@ theorem impliesSyntacticF_eq (S T : FConstr) (hS : FInv S) (hT : FWF T) :
         intro k hk
         rw [take_succ_getElem SS k (by omega), hSk, impCostSum_append_single, HM]
         rfl
-      generalize hblk : (S.split != 0 && S.split == S.coeffs.size) = isBlk
-      generalize hr : forIn (m := Id) (List.range' 0 S.lits.size)
-        (⟨none, 0, ∅⟩ : MProd (Option Bool) (MProd Nat (Std.HashSet Nat))) _ = r
-      have H : (r.fst = some false ∧ ∃ i j, i < j ∧ j < S.lits.size ∧ S.lits[i]! = S.lits[j]!) ∨
-          (r.fst = none ∧ r.snd.fst = impCostSum TT T.degree (SS.take S.lits.size) ∧
-            ((!isBlk) = true → (∀ l, r.snd.snd.contains l = true ↔ ∃ i, i < S.lits.size ∧ S.lits[i]! = l) ∧
-              ∀ i j, i < j → j < S.lits.size → S.lits[i]! ≠ S.lits[j]!)) := by
-        rw [← hr]
-        refine forIn_range'_done0 (fun k (r : MProd (Option Bool) (MProd Nat (Std.HashSet Nat))) =>
-          r.fst = none ∧ r.snd.fst = impCostSum TT T.degree (SS.take k) ∧
-            ((!isBlk) = true → (∀ l, r.snd.snd.contains l = true ↔ ∃ i, i < k ∧ S.lits[i]! = l) ∧
-              ∀ i j, i < j → j < k → S.lits[i]! ≠ S.lits[j]!))
-          (fun d => d.fst = some false ∧ ∃ i j, i < j ∧ j < S.lits.size ∧ S.lits[i]! = S.lits[j]!)
-          _ _ _ ⟨rfl, by simp [impCostSum], fun _ => ⟨fun l => by simp, fun i j _ hj => absurd hj (by omega)⟩⟩ ?_
-        intro k r hk ⟨g0, g1, g2⟩
-        dsimp only
-        split
-        · rename_i hnb
-          obtain ⟨g3, g4⟩ := g2 hnb
-          split
-          · rename_i hc
-            obtain ⟨i, hi, e⟩ := (g3 _).1 hc
-            left; exact ⟨_, rfl, rfl, i, k, hi, hk, e⟩
-          · rename_i hc
-            have hnew : ∀ i, i < k → S.lits[i]! ≠ S.lits[k]! := fun i hi e =>
-              hc ((g3 _).2 ⟨i, hi, e⟩)
-            have hseen : ∀ l, (r.snd.snd.insert S.lits[k]!).contains l = true ↔
-                ∃ i, i < k + 1 ∧ S.lits[i]! = l := by
-              intro l
-              rw [Std.HashSet.contains_insert, Bool.or_eq_true, g3, beq_iff_eq]
-              constructor
-              · rintro (e | ⟨i, hi, e⟩)
-                · exact ⟨k, by omega, e⟩
-                · exact ⟨i, by omega, e⟩
-              · rintro ⟨i, hi, e⟩
-                by_cases hik : i = k
-                · subst hik; exact Or.inl e
-                · exact Or.inr ⟨i, by omega, e⟩
-            have hnd : ∀ i j, i < j → j < k + 1 → S.lits[i]! ≠ S.lits[j]! := by
-              intro i j hij hj
-              by_cases hjk : j = k
-              · subst hjk; exact hnew i hij
-              · exact g4 i j hij (by omega)
-            right
-            rw [hcost k hk]
-            cases htm : tmap[S.lits[k]!]? with
-            | none =>
-              refine ⟨_, rfl, rfl, by simp only; rw [g1], fun _ => ⟨hseen, hnd⟩⟩
-            | some t =>
-              refine ⟨_, rfl, ?_⟩
-              by_cases ht : t < S.coeffs[k]! ∧ t < T.degree
-              · simp only [ht, decide_true, Bool.and_self, if_true, and_self]
-                exact ⟨by simp, by rw [g1], fun _ => ⟨hseen, hnd⟩⟩
-              · have ht' : (decide (t < S.coeffs[k]!) && decide (t < T.degree)) = false := by
-                  simpa using ht
-                simp only [ht', ht, if_false, Bool.false_eq_true]
-                exact ⟨by simp, by rw [g1]; simp, fun _ => ⟨hseen, hnd⟩⟩
-        · rename_i hnb
-          right
-          rw [hcost k hk]
-          cases htm : tmap[S.lits[k]!]? with
-          | none =>
-            exact ⟨_, rfl, rfl, by simp only; rw [g1], fun h => absurd h hnb⟩
+      let g : Nat → Nat → Nat := fun r i => match tmap[S.lits[i]!]? with
+        | none => r + S.coeffs[i]!
+        | some t => if t < S.coeffs[i]! ∧ t < T.degree then r + (S.coeffs[i]! - t) else r
+      rw [forIn_id_eq_foldl _ _ _ g (by
+        intro i r
+        simp only [g]
+        cases tmap[S.lits[i]!]? with
+        | none => rfl
+        | some t => simp)]
+      have H := normFoldl_range'_inv (fun k (b : Nat) => b = impCostSum TT T.degree (SS.take k))
+        g 0 S.lits.size 0 (by simp [impCostSum])
+        (by
+          intro k b _ hk hb
+          simp only [g] at hb ⊢
+          rw [hcost k (by omega), hb]
+          cases tmap[S.lits[k]!]? with
+          | none => rfl
           | some t =>
-            refine ⟨_, rfl, ?_⟩
+            dsimp only
             by_cases ht : t < S.coeffs[k]! ∧ t < T.degree
-            · simp only [ht, decide_true, Bool.and_self, if_true, and_self]
-              exact ⟨by simp, by rw [g1], fun h => absurd h hnb⟩
-            · have ht' : (decide (t < S.coeffs[k]!) && decide (t < T.degree)) = false := by
-                simpa using ht
-              simp only [ht', ht, if_false, Bool.false_eq_true]
-              exact ⟨by simp, by rw [g1]; simp, fun h => absurd h hnb⟩
-      have hlits : litsNodup (fromFConstr S) = decide ((decA S.coeffs S.lits).map Prod.snd).Nodup := by
-        unfold litsNodup; rw [hSS, hSS']
+            · rw [if_pos ht, if_pos ht]
+            · rw [if_neg ht, if_neg ht, Nat.add_zero])
+      simp only [Nat.zero_add] at H
       rw [List.take_of_length_le (by omega)] at H
-      rcases H with ⟨hd, i, j, hij, hj, e⟩ | ⟨hn, hc, hnb⟩
-      · obtain ⟨f0, f1⟩ := r
-        simp only at hd; subst hd
-        have : litsNodup (fromFConstr S) = false := by
-          rw [hlits, decide_eq_false_iff_not, nodup_iff_codes]
-          intro h; exact h i j hij (by omega) e
-        rw [this]; rfl
-      · obtain ⟨f0, f1⟩ := r
-        simp only at hn hc hnb; subst hn
-        have : litsNodup (fromFConstr S) = true := by
-          rw [hlits, decide_eq_true_iff]
-          cases hb : isBlk
-          · rw [nodup_iff_codes, hSw]; exact (hnb (by simp [hb])).2
-          · have hb' : S.split = S.coeffs.size ∧ S.split ≠ 0 := by
-              rw [← hblk] at hb; simp at hb; omega
-            apply nodup_of_block
-            rcases hS.2 with h' | h' | h'
-            · omega
-            · exact h'.2
-            · omega
-        rw [this, Bool.true_and]
-        show decide (T.degree + f1.fst ≤ S.degree) = _
-        rw [hc]
+      show decide (T.degree + List.foldl g 0 (List.range' 0 S.lits.size) ≤ S.degree) = _
+      rw [H]
 
 /-- The `ia` test of the step loop. -/
 theorem impliesSyntacticF_ia (S : FConstr) (hS : FInv S) (T0 : Constr) :
     impliesSyntacticF (normalizeFConstr S) (normalizeFConstr (toFConstr T0)) =
       impliesSyntactic (normalizeConstr (fromFConstr S)) (normalizeConstr T0) := by
-  rw [impliesSyntacticF_eq _ _ (normalizeFConstr_inv S hS)
+  rw [impliesSyntacticF_eq _ _ (normalizeFConstr_inv S hS).1
     (normalizeFConstr_inv _ (toFConstr_inv T0)).1, normalizeFConstr_eq' S hS,
     normalizeFConstr_toFConstr]
 

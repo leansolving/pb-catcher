@@ -42,6 +42,22 @@ open Sat.PB (Term)
 
 /-! ### Basic list lemmas -/
 
+theorem normIte_pure_yield {β : Type} (c : Prop) [Decidable c] (a b : β) :
+    (if c then (pure (ForInStep.yield a) : Id (ForInStep β)) else pure (ForInStep.yield b)) =
+      pure (ForInStep.yield (if c then a else b)) := by
+  split <;> rfl
+
+theorem normFoldl_range'_inv {β : Type} (P : Nat → β → Prop) (f : β → Nat → β) (s m : Nat)
+    (b : β) (h0 : P s b) (h : ∀ k b, s ≤ k → k < s + m → P k b → P (k + 1) (f b k)) :
+    P (s + m) ((List.range' s m).foldl f b) := by
+  induction m generalizing s b with
+  | zero => simpa using h0
+  | succ m ih =>
+    rw [List.range'_succ, List.foldl_cons]
+    have := ih (s + 1) (f b s) (h s b (Nat.le_refl _) (by omega) h0)
+      (fun k b h1 h2 hk => h k b (by omega) (by omega) hk)
+    rwa [show s + 1 + m = s + (m + 1) by omega] at this
+
 theorem set_two {α : Type} (A B C : List α) (a b x y : α) :
     ((A ++ a :: B ++ b :: C).set A.length x).set (A.length + 1 + B.length) y =
       A ++ x :: B ++ y :: C := by
@@ -755,49 +771,43 @@ theorem decA_push (cs ls : Array Nat) (a l : Nat) (hs : cs.size = ls.size) :
       rw [natArr_getElem!_eq, natArr_getElem!_eq, Array.getElem?_push, Array.getElem?_push]
       simp [hs]
 
-theorem phaseA_spec (coeffs lits : Array Nat) (hs : coeffs.size = lits.size) :
+private theorem phaseALoop_spec (coeffs lits : Array Nat) (k : Nat) (cs ls : Array Nat)
+    (mx : Nat) (h1 : cs.size = ls.size)
+    (h2 : decA cs ls = ((decA coeffs lits).take k).filter lv) :
+    (normPhaseALoop coeffs lits k cs ls mx).1.size =
+        (normPhaseALoop coeffs lits k cs ls mx).2.1.size ∧
+      decA (normPhaseALoop coeffs lits k cs ls mx).1 (normPhaseALoop coeffs lits k cs ls mx).2.1 =
+        (decA coeffs lits).filter lv := by
+  rw [normPhaseALoop]
+  by_cases hk : k < coeffs.size
+  · rw [dif_pos hk]
+    dsimp only
+    have htake : (decA coeffs lits).take (k + 1) =
+        (decA coeffs lits).take k ++ [(coeffs[k]!, litOfCode lits[k]!)] := by
+      rw [List.take_add_one, List.getElem?_eq_getElem (by simp only [decA_length]; omega)]
+      simp
+    by_cases ha : (coeffs[k]! != 0) = true
+    · rw [if_pos ha]
+      have ha' : coeffs[k]! ≠ 0 := by simpa using ha
+      apply phaseALoop_spec coeffs lits (k + 1)
+      · simp [h1]
+      · rw [decA_push _ _ _ _ h1, h2, htake, List.filter_append]
+        simp [lv, ha']
+    · rw [if_neg ha]
+      have ha' : coeffs[k]! = 0 := by simpa using ha
+      apply phaseALoop_spec coeffs lits (k + 1) cs ls mx h1
+      rw [h2, htake, List.filter_append]
+      simp [lv, ha']
+  · rw [dif_neg hk]
+    refine ⟨h1, ?_⟩
+    rw [h2, List.take_of_length_le (by simp only [decA_length]; omega)]
+termination_by coeffs.size - k
+
+theorem phaseA_spec (coeffs lits : Array Nat) (_hs : coeffs.size = lits.size) :
     (normPhaseA coeffs lits).1.size = (normPhaseA coeffs lits).2.1.size ∧
     decA (normPhaseA coeffs lits).1 (normPhaseA coeffs lits).2.1 =
-      (decA coeffs lits).filter lv := by
-  simp only [normPhaseA, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind]
-  simp only [normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Id.run_pure, Id.run_bind,
-    Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
-  have H := normFoldl_range'_inv (fun k (b : MProd (Array Nat) (MProd (Array Nat) Nat)) =>
-      b.fst.size = b.snd.fst.size ∧ decA b.fst b.snd.fst = ((decA coeffs lits).take k).filter lv)
-    (fun b a => if (coeffs[a]! != 0) = true then
-      if lits[a]! > b.snd.snd then ⟨b.fst.push coeffs[a]!, b.snd.fst.push lits[a]!, lits[a]!⟩
-      else ⟨b.fst.push coeffs[a]!, b.snd.fst.push lits[a]!, b.snd.snd⟩
-      else ⟨b.fst, b.snd.fst, b.snd.snd⟩)
-    0 coeffs.size ⟨Array.mkEmpty coeffs.size, Array.mkEmpty coeffs.size, 0⟩
-    (by simp [Array.mkEmpty, decA])
-    (by
-      intro k b _ hk ⟨h1, h2⟩
-      have htake : (decA coeffs lits).take (k + 1) =
-          (decA coeffs lits).take k ++ [(coeffs[k]!, litOfCode lits[k]!)] := by
-        rw [List.take_add_one, List.getElem?_eq_getElem (by simp; omega)]
-        simp
-      rw [htake, List.filter_append]
-      dsimp only
-      split
-      · rename_i ha
-        have ha' : coeffs[k]! ≠ 0 := by simpa using ha
-        split
-        · refine ⟨by simp [h1], ?_⟩
-          dsimp only
-          rw [decA_push _ _ _ _ h1, h2]
-          simp [lv, ha']
-        · refine ⟨by simp [h1], ?_⟩
-          dsimp only
-          rw [decA_push _ _ _ _ h1, h2]
-          simp [lv, ha']
-      · rename_i ha
-        have ha' : coeffs[k]! = 0 := by simpa using ha
-        refine ⟨h1, ?_⟩
-        rw [h2]
-        simp [lv, ha'])
-  simp only [Nat.zero_add] at H
-  rw [List.take_of_length_le (by simp)] at H
-  exact H
+      (decA coeffs lits).filter lv :=
+  phaseALoop_spec coeffs lits 0 _ _ 0 (by simp [Array.mkEmpty]) (by simp [Array.mkEmpty, decA])
 
 /-! ### Ranks: positions of live terms in the zero-free list -/
 
@@ -1454,12 +1464,12 @@ theorem phaseC_spec (cs ls : Array Nat) (n L : Nat) (hcs : cs.size = n)
 /-! ### Occurrence chains -/
 
 /-- Invariant of the `normChains` loop after `k` steps (positions `≥ n - k` done). -/
-def ChInv (ls : Array Nat) (n L k : Nat) (r : MProd (Array Nat) (Array Nat)) : Prop :=
-  r.fst.size = L ∧ r.snd.size = n ∧
-  (∀ l, l < L → n - k ≤ r.fst[l]! ∧ r.fst[l]! ≤ n ∧ (r.fst[l]! < n → ls[r.fst[l]!]! = l) ∧
-    ∀ q, n - k ≤ q → q < r.fst[l]! → ls[q]! ≠ l) ∧
-  (∀ p, n - k ≤ p → p < n → p < r.snd[p]! ∧ r.snd[p]! ≤ n ∧
-    (r.snd[p]! < n → ls[r.snd[p]!]! = ls[p]!) ∧ ∀ q, p < q → q < r.snd[p]! → ls[q]! ≠ ls[p]!)
+def ChInv (ls : Array Nat) (n L k : Nat) (head nextSame : Array Nat) : Prop :=
+  head.size = L ∧ nextSame.size = n ∧
+  (∀ l, l < L → n - k ≤ head[l]! ∧ head[l]! ≤ n ∧ (head[l]! < n → ls[head[l]!]! = l) ∧
+    ∀ q, n - k ≤ q → q < head[l]! → ls[q]! ≠ l) ∧
+  (∀ p, n - k ≤ p → p < n → p < nextSame[p]! ∧ nextSame[p]! ≤ n ∧
+    (nextSame[p]! < n → ls[nextSame[p]!]! = ls[p]!) ∧ ∀ q, p < q → q < nextSame[p]! → ls[q]! ≠ ls[p]!)
 
 /-- `nextSame[p]` is the next occurrence of the literal at `p`. -/
 def NSpec (ls nextSame : Array Nat) (n : Nat) : Prop :=
@@ -1472,51 +1482,57 @@ def HSpec (ls head : Array Nat) (n L : Nat) : Prop :=
   head.size = L ∧ ∀ l, l < L → head[l]! ≤ n ∧ (head[l]! < n → ls[head[l]!]! = l) ∧
     ∀ q, q < head[l]! → ls[q]! ≠ l
 
+private theorem chainsLoop_spec (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L)
+    (k : Nat) (head nextSame : Array Nat) (hk : k ≤ n) (hinv : ChInv ls n L k head nextSame) :
+    ChInv ls n L n (normChainsLoop ls n k head nextSame).1
+      (normChainsLoop ls n k head nextSame).2 := by
+  rw [normChainsLoop]
+  by_cases hkn : k < n
+  · rw [dif_pos hkn]
+    dsimp only
+    apply chainsLoop_spec ls n L hL (k + 1) _ _ (by omega)
+    obtain ⟨h1, h2, h3, h4⟩ := hinv
+    have hlL := hL (n - 1 - k)
+    obtain ⟨g1, g2, g3, g4⟩ := h3 _ hlL
+    refine ⟨by simp [h1], by simp [h2], ?_, ?_⟩
+    · intro l hl
+      rw [natArr_getElem!_set!]
+      split
+      · rename_i he
+        obtain ⟨rfl, -⟩ := he
+        refine ⟨by omega, by omega, fun _ => rfl, fun q hq1 hq2 => by omega⟩
+      · rename_i he
+        have hne : ls[n - 1 - k]! ≠ l := fun e => he ⟨e, by omega⟩
+        obtain ⟨f1, f2, f3, f4⟩ := h3 l hl
+        refine ⟨by omega, f2, f3, fun q hq1 hq2 => ?_⟩
+        by_cases hq : q = n - 1 - k
+        · subst hq; exact hne
+        · exact f4 q (by omega) hq2
+    · intro p hp1 hp2
+      rw [natArr_getElem!_set!]
+      split
+      · rename_i he
+        obtain ⟨rfl, -⟩ := he
+        refine ⟨by omega, g2, g3, fun q hq1 hq2 => g4 q (by omega) hq2⟩
+      · rename_i he
+        have hne : n - 1 - k ≠ p := fun e => he ⟨e, by omega⟩
+        exact h4 p (by omega) hp2
+  · rw [dif_neg hkn]
+    have : k = n := by omega
+    subst this
+    exact hinv
+termination_by n - k
+
 theorem chains_spec (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L) :
     HSpec ls (normChains ls n L).1 n L ∧ NSpec ls (normChains ls n L).2 n := by
-  simp only [normChains, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
-    List.forIn_pure_yield_eq_foldl, Id.run_pure, Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
-  have H := normFoldl_range'_inv (ChInv ls n L)
-    (fun r k => ⟨r.fst.set! ls[n - 1 - k]! (n - 1 - k),
-      r.snd.set! (n - 1 - k) r.fst[ls[n - 1 - k]!]!⟩)
-    0 n ⟨Array.replicate L n, Array.replicate n n⟩
+  have H := chainsLoop_spec ls n L hL 0 (Array.replicate L n) (Array.replicate n n)
+    (Nat.zero_le _)
     (by
       refine ⟨by simp, by simp, ?_, ?_⟩
       · intro l hl
         simp only [natArr_getElem!_replicate, hl, if_true]
         refine ⟨by omega, Nat.le_refl _, by omega, fun q h1 h2 => by omega⟩
       · intro p h1 h2; omega)
-    (by
-      intro k r _ hk ⟨h1, h2, h3, h4⟩
-      rw [Nat.zero_add] at hk
-      have hlL := hL (n - 1 - k)
-      obtain ⟨g1, g2, g3, g4⟩ := h3 _ hlL
-      refine ⟨by simp [h1], by simp [h2], ?_, ?_⟩
-      · intro l hl
-        dsimp only
-        rw [natArr_getElem!_set!]
-        split
-        · rename_i he
-          obtain ⟨rfl, -⟩ := he
-          refine ⟨by omega, by omega, fun _ => rfl, fun q hq1 hq2 => by omega⟩
-        · rename_i he
-          have hne : ls[n - 1 - k]! ≠ l := fun e => he ⟨e, by omega⟩
-          obtain ⟨f1, f2, f3, f4⟩ := h3 l hl
-          refine ⟨by omega, f2, f3, fun q hq1 hq2 => ?_⟩
-          by_cases hq : q = n - 1 - k
-          · subst hq; exact hne
-          · exact f4 q (by omega) hq2
-      · intro p hp1 hp2
-        dsimp only
-        rw [natArr_getElem!_set!]
-        split
-        · rename_i he
-          obtain ⟨rfl, -⟩ := he
-          refine ⟨by omega, g2, g3, fun q hq1 hq2 => g4 q (by omega) hq2⟩
-        · rename_i he
-          have hne : n - 1 - k ≠ p := fun e => he ⟨e, by omega⟩
-          exact h4 p (by omega) hp2)
-  simp only [Nat.zero_add] at H
   obtain ⟨h1, -, h3, h4⟩ := H
   refine ⟨⟨h1, fun l hl => ?_⟩, fun p hp => h4 p (by omega) hp⟩
   obtain ⟨-, f2, f3, f4⟩ := h3 l hl

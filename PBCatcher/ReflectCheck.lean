@@ -405,14 +405,16 @@ discharge redundance goals. For a source `S = Σ s_l l ≥ A` and a target
 `B + Σ_{l ∈ S} cost(l) ≤ A`, where `cost(l) = s_l` if `l` does not occur
 in `T` (weakened away) and `s_l - t_l` if it occurs with `t_l < s_l` and
 `t_l < B` (the excess, free by saturation), else `0`. The literals of `S`
-must be pairwise distinct (true for normalized constraints; checked, since
-a repeated literal would make the cost count a target coefficient twice).
-For the verified normalizer the test is redundant: every caller passes
-`normalizeConstr D` or `rupNegate C`, whose literals are pairwise distinct by
-`normalizeConstr_nodup` and `rupNegate_nodup` (Reflect.lean). The normalizer
-that `@[implemented_by]` runs in its place, `normalizeConstrFast`, is proved
-equal to it (`NormRefine.normalizeConstrFast_eq`), so the test is redundant
-at runtime as well; it is kept as a defensive runtime guard. -/
+must be pairwise distinct, since a repeated literal would make the cost
+count a target coefficient twice. This is not tested at runtime: every
+caller passes `normalizeConstr D` or `rupNegate C` as the source, whose
+literals are pairwise distinct by `normalizeConstr_nodup` and
+`rupNegate_nodup` (Reflect.lean), and `impliesSyntactic_sound` takes the
+property as a hypothesis. `impliesSyntactic_eq_checked` (Reflect.lean)
+records that the earlier version with the test agrees on these sources. The
+normalizer that `@[implemented_by]` runs in place of `normalizeConstr`,
+`normalizeConstrFast`, is proved equal to it
+(`NormRefine.normalizeConstrFast_eq`). -/
 
 /-- Coefficient of the first occurrence of literal `l` in a term list. -/
 def coeffOf (l : Sat.PB.Literal) : List Sat.PB.Term → Option Nat
@@ -431,13 +433,10 @@ def impCostSum (T : List Sat.PB.Term) (B : Nat) : List Sat.PB.Term → Nat
   | [] => 0
   | (s, l) :: rest => impCost T B s l + impCostSum T B rest
 
-/-- The literals of a constraint are pairwise distinct. -/
-def litsNodup (c : Constr) : Bool := decide (c.terms.map Prod.snd).Nodup
-
 /-- Syntactic implication `S ⊢ T` (VeriPB `implies`, CakePB `imp`). -/
 def impliesSyntactic (S T : Constr) : Bool :=
   T.degree == 0 || decide (S.coeffSum < S.degree) ||
-    (litsNodup S && decide (T.degree + impCostSum T.terms T.degree S.terms ≤ S.degree))
+    decide (T.degree + impCostSum T.terms T.degree S.terms ≤ S.degree)
 
 /-- Negation of a normalized constraint for insertion into a subproof: the
 negation if the constraint is satisfiable by its coefficients, else the

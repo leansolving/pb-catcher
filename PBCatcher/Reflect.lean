@@ -1413,6 +1413,22 @@ theorem rupNegate_nodup (c : Constr) : ((rupNegate c).terms.map Prod.snd).Nodup 
   dsimp only
   split <;> exact h
 
+/-- `impliesSyntactic` no longer tests at runtime that the literals of the
+source are pairwise distinct (the earlier `litsNodup S` conjunct). On the
+sources every caller passes, `normalizeConstr c` and `rupNegate c`, the
+version with the test returns the same result. -/
+theorem impliesSyntactic_eq_checked (c T : Constr) :
+    (∀ S, (S = PBCatcher.normalizeConstr c ∨ S = rupNegate c) →
+      impliesSyntactic S T = (T.degree == 0 || decide (S.coeffSum < S.degree) ||
+        (decide (S.terms.map Prod.snd).Nodup &&
+          decide (T.degree + impCostSum T.terms T.degree S.terms ≤ S.degree)))) := by
+  intro S hS
+  have hnd : (S.terms.map Prod.snd).Nodup := by
+    rcases hS with rfl | rfl
+    · exact normalizeConstr_nodup c
+    · exact rupNegate_nodup c
+  simp only [impliesSyntactic, hnd, decide_true, Bool.true_and]
+
 /-! ### Reverse normalization (for constrInDB soundness) -/
 
 private theorem cancel_pair_sat_rev (v : Valuation) (pre mid post : List Sat.PB.Term)
@@ -2246,12 +2262,14 @@ private theorem evalSum_le_cost (v : Valuation) (T : List Sat.PB.Term) (B : Nat)
           · rw [if_neg (fun h => hts h.1)]; omega
     omega
 
-/-- Soundness of the syntactic implication check. -/
+/-- Soundness of the syntactic implication check, for a source with pairwise
+distinct literals (`normalizeConstr_nodup`, `rupNegate_nodup`). -/
 theorem impliesSyntactic_sound (S T : Constr) (v : Valuation)
-    (h : impliesSyntactic S T = true) (hS : S.sat v) : T.sat v := by
+    (h : impliesSyntactic S T = true) (hS : S.sat v)
+    (hnd : (S.terms.map Prod.snd).Nodup) : T.sat v := by
   unfold impliesSyntactic at h
-  simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  rcases h with (h0 | hc) | ⟨hnd, hle⟩
+  simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  rcases h with (h0 | hc) | hle
   · simp [Constr.sat, h0]
   · exact absurd hS (contra_unsat S v hc)
   · apply Classical.byContradiction
@@ -2261,10 +2279,8 @@ theorem impliesSyntactic_sound (S T : Constr) (v : Valuation)
     have hT : ∀ l t, coeffOf l T.terms = some t → Sat.PB.evalLit v l = 1 →
         t < T.degree := fun l t hc hl =>
       Nat.lt_of_le_of_lt (coeffOf_le_evalSum v l T.terms t hc hl) hlt
-    have hnd' : (S.terms.map Prod.snd).Nodup := by
-      simpa [litsNodup] using hnd
     have h1 := evalSum_le_cost v T.terms T.degree hT S.terms
-    have h2 := tsum_coeffOf_le v S.terms hnd' T.terms
+    have h2 := tsum_coeffOf_le v S.terms hnd T.terms
     omega
 
 /-- A falsified constraint satisfies its `negTriv`. -/
@@ -2400,6 +2416,7 @@ theorem dbGoalCovered_sound (subst : List (Nat × Sat.PB.SubstVal))
     (proved : List (String × Constr)) (D : Constr) (w : Valuation)
     (h : dbGoalCovered subst nC goalDb proved D = true)
     (hdb : DBSatBy goalDb w) (hD : D.sat w) (hnC : nC.sat w)
+    (hnCnd : (nC.terms.map Prod.snd).Nodup)
     (hp : ∀ p ∈ proved, p.2.sat w) :
     D.sat (Sat.PB.applyValuation subst w) := by
   unfold dbGoalCovered at h
@@ -2410,7 +2427,8 @@ theorem dbGoalCovered_sound (subst : List (Nat × Sat.PB.SubstVal))
   rcases h with ((((htr | himp) | hnimp) | hmatch) | hin)
   · exact trivialByPair_sat _ w htr
   · exact impliesSyntactic_sound _ _ w himp (normalize_sat D w hD)
-  · exact impliesSyntactic_sound _ _ w hnimp hnC
+      (normalizeConstr_nodup D)
+  · exact impliesSyntactic_sound _ _ w hnimp hnC hnCnd
   · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hmatch
     simp only [Bool.and_eq_true] at hpc
     exact constrMatchNorm_sat _ _ w hpc.2 (hp p hpm)
@@ -2555,14 +2573,14 @@ theorem checkRedundance_sound
           · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hpr
             simp only [Bool.and_eq_true] at hpc
             exact constrMatchNorm_sat _ _ w hpc.2 (hproved p hpm)
-          · exact impliesSyntactic_sound _ _ w himp hnC
+          · exact impliesSyntactic_sound _ _ w himp hnC (rupNegate_nodup C)
         · intro id D hget
           have hmem : (id, D) ∈ goalDb.toList := by
             rw [Std.HashMap.get?_eq_getElem?] at hget
             exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hget
           have hcov := List.all_eq_true.mp hall (id, D) hmem
           exact dbGoalCovered_sound subst _ lookupDb proved D w hcov
-            (hlook w hw) (hgoal w hw id D hget) hnC hproved
+            (hlook w hw) (hgoal w hw id D hget) hnC (rupNegate_nodup C) hproved
         · rcases h2 with hna | (htr | hpr) | himp
           · show Sat.PB.evalSum _ st0.curObj ≤ _
             rw [Sat.PB.evalSum_applyValuation_noSubst subst w _ hna]
@@ -2573,7 +2591,7 @@ theorem checkRedundance_sound
             exact objGoalConstr_sound subst _ w
               (constrMatchNorm_sat _ _ w hpc.2 (hproved p hpm))
           · exact objGoalConstr_sound subst _ w
-              (impliesSyntactic_sound _ _ w himp hnC)
+              (impliesSyntactic_sound _ _ w himp hnC (rupNegate_nodup C))
       · rw [if_neg hok] at h; cases h
 
 /-- A redundance check closed by `qed : cid` is an implication proof: the
@@ -3388,6 +3406,7 @@ theorem execStepsFuel_implied : ∀ (fuel : Nat)
                 exact impliesSyntactic_sound _ _ v himp
                   (normalize_sat S v (hv pid S
                     (by rwa [Std.HashMap.get?_eq_getElem?])))
+                  (normalizeConstr_nodup S)
               · rw [if_neg himp] at hsteps; simp at hsteps
       | pbc constr innerSteps resultId =>
         by_cases hany : innerSteps.any innerStepForbidden = true
@@ -4247,7 +4266,8 @@ theorem provGeqOk_ctx {sp : PBCatcher.ScopeKind → Option (List Constr)}
 theorem domHashCovered_sound (nC : Constr)
     (proved : List (String × Constr × Option PBCatcher.ScopeKind)) (gid : String)
     (G : Constr) (v : Valuation) (h : domHashCovered nC proved gid G = true)
-    (hnC : nC.sat v) (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
+    (hnC : nC.sat v) (hnCnd : (nC.terms.map Prod.snd).Nodup)
+    (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
     G.sat v := by
   unfold domHashCovered at h
   simp only [Bool.or_eq_true] at h
@@ -4256,11 +4276,12 @@ theorem domHashCovered_sound (nC : Constr)
   · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hpr
     simp only [Bool.and_eq_true] at hpc
     exact constrMatchNorm_sat _ _ v hpc.2 (hp p hpm hpc.1.2)
-  · exact impliesSyntactic_sound _ _ v himp hnC
+  · exact impliesSyntactic_sound _ _ v himp hnC hnCnd
 
 theorem domOrderGoalsCovered_sound (nC : Constr)
     (proved : List (String × Constr × Option PBCatcher.ScopeKind)) (v : Valuation)
-    (hnC : nC.sat v) (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
+    (hnC : nC.sat v) (hnCnd : (nC.terms.map Prod.snd).Nodup)
+    (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
     ∀ (j : Nat) (gs : List Constr), domOrderGoalsCovered nC proved j gs = true →
       ∀ G ∈ gs, G.sat v
   | _, [], _ => by simp
@@ -4268,8 +4289,8 @@ theorem domOrderGoalsCovered_sound (nC : Constr)
     simp only [domOrderGoalsCovered, Bool.and_eq_true] at h
     intro G' hG'
     rcases List.mem_cons.mp hG' with rfl | hG'
-    · exact domHashCovered_sound nC proved _ _ v h.1 hnC hp
-    · exact domOrderGoalsCovered_sound nC proved v hnC hp (j + 1) gs h.2 G' hG'
+    · exact domHashCovered_sound nC proved _ _ v h.1 hnC hnCnd hp
+    · exact domOrderGoalsCovered_sound nC proved v hnC hnCnd hp (j + 1) gs h.2 G' hG'
 
 /-- A covered core goal of a `dom` step holds after applying the witness. -/
 theorem dbGoalCoveredDom_sound (subst : List (Nat × Sat.PB.SubstVal))
@@ -4277,6 +4298,7 @@ theorem dbGoalCoveredDom_sound (subst : List (Nat × Sat.PB.SubstVal))
     (proved : List (String × Constr × Option PBCatcher.ScopeKind)) (D : Constr)
     (w : Valuation) (h : dbGoalCoveredDom subst nC goalDb lookupDb proved D = true)
     (hdb : DBSatBy lookupDb w) (hD : D.sat w) (hnC : nC.sat w)
+    (hnCnd : (nC.terms.map Prod.snd).Nodup)
     (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat w) :
     D.sat (Sat.PB.applyValuation subst w) := by
   unfold dbGoalCoveredDom at h
@@ -4287,7 +4309,8 @@ theorem dbGoalCoveredDom_sound (subst : List (Nat × Sat.PB.SubstVal))
   rcases h with ((((htr | himp) | hnimp) | hmatch) | hin)
   · exact trivialByPair_sat _ w htr
   · exact impliesSyntactic_sound _ _ w himp (normalize_sat D w hD)
-  · exact impliesSyntactic_sound _ _ w hnimp hnC
+      (normalizeConstr_nodup D)
+  · exact impliesSyntactic_sound _ _ w hnimp hnC hnCnd
   · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hmatch
     simp only [Bool.and_eq_true] at hpc
     exact constrMatchNorm_sat _ _ w hpc.2 (hp p hpm hpc.1.1)
@@ -4498,7 +4521,8 @@ theorem checkDominance_sound
             have hcov := List.all_eq_true.mp hcore (id, D') hmemt
             exact Sat.PB.applySubstConstr_sound subst _ ρ'
               (dbGoalCoveredDom_sound subst _ _ st0.db proved D' ρ' hcov hdbρ
-                (hdb' _ (mem_coreList_dbList hD)) hnC' (hleq ρ' hG hS)))
+                (hdb' _ (mem_coreList_dbList hD)) hnC' (rupNegate_nodup C)
+                (hleq ρ' hG hS)))
           ρ hGρ
         have g1 : ∀ d ∈ coreList st0.db st0.coreIds,
             d.sat (Sat.PB.applyValuation subst ρ) := fun d hd =>
@@ -4508,7 +4532,7 @@ theorem checkDominance_sound
           hgood.wf hgood.vars hgood.isSpec hz hzaux himg hGaux
           (fun ρ' hG hS d hd => by
             have := domOrderGoalsCovered_sound (rupNegate C) proved ρ'
-              (List.forall_mem_cons.mp hG).1 (hleq ρ' hG hS) 1 _ hord
+              (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG hS) 1 _ hord
             exact normalize_sat_rev _ ρ' (this _ (List.mem_map.mpr ⟨d, hd, rfl⟩)))
           ρ hGρ
         -- g3: the strict goal
@@ -4545,7 +4569,7 @@ theorem checkDominance_sound
                 rw [List.mem_singleton] at hmem
                 subst hmem
                 have := domHashCovered_sound _ proved _ _ ρ' hcov
-                  (List.forall_mem_cons.mp hG).1 (hleq ρ' hG hS)
+                  (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG hS)
                 rw [objGoalConstr_eq] at this
                 exact normalize_sat_rev _ ρ' this)
               ρ hGρ _ (List.mem_singleton_self _)
@@ -4871,7 +4895,7 @@ theorem checkRedOrder_sound
             rw [List.mem_singleton] at hmem
             subst hmem
             have hg1 := domHashCovered_sound _ proved _ _ ρ' h1 (List.forall_mem_cons.mp hG).1
-              (hleq ρ' hG hS)
+              (rupNegate_nodup C) (hleq ρ' hG hS)
             exact Sat.PB.applySubstConstr_sound subst _ ρ'
               (normalize_sat C _ (substGoal_sat subst C ρ' hg1)))
           _ (List.mem_singleton_self _)
@@ -4894,7 +4918,7 @@ theorem checkRedOrder_sound
               exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmemt
             exact Sat.PB.applySubstConstr_sound subst _ ρ'
               (dbGoalCovered_sound subst _ lookupDb (leqProved proved) D' ρ' hcov
-                (hlook ρ' hdbρ) (hgoal ρ' hdbρ id D' hget) hnC'
+                (hlook ρ' hdbρ) (hgoal ρ' hdbρ id D' hget) hnC' (rupNegate_nodup C)
                 (leqProved_sat (hleq ρ' hG hS))))
         intro id D hget
         exact Sat.PB.applySubstConstr_sat_rev subst D w
@@ -4916,7 +4940,7 @@ theorem checkRedOrder_sound
               rw [List.mem_singleton] at hmem
               subst hmem
               have := domHashCovered_sound _ proved _ _ ρ' hcov
-                (List.forall_mem_cons.mp hG).1 (hleq ρ' hG hS)
+                (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG hS)
               rw [objGoalConstr_eq] at this
               exact normalize_sat_rev _ ρ' this)
             _ (List.mem_singleton_self _)
@@ -4937,7 +4961,8 @@ theorem checkRedOrder_sound
             hgood.wf hgood.vars hgood.isSpec hz hzaux (fun l _ => himg' l.var) hGaux
             (fun ρ' hG hS d hd => by
               have := domOrderGoalsCovered_sound (rupNegate C) proved ρ'
-                (List.forall_mem_cons.mp hG).1 (hleq ρ' hG (fun _ => hS)) 2 _ hordc
+                (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG (fun _ => hS))
+                2 _ hordc
               exact normalize_sat_rev _ ρ' (this _ (List.mem_map.mpr ⟨d, hd, rfl⟩)))
             w hGw
     · cases h
@@ -5490,6 +5515,7 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
               exact impliesSyntactic_sound _ _ v himp
                 (normalize_sat S v (hdb pid S
                   (by rwa [Std.HashMap.get?_eq_getElem?])))
+                (normalizeConstr_nodup S)
             · rw [if_neg himp] at hsteps; simp at hsteps
     | pbc constr innerSteps resultId =>
       by_cases hany : innerSteps.any innerStepForbidden = true
@@ -6058,7 +6084,7 @@ theorem StateInv_lower {s : BoolCheckState} (hinv : StateInv s)
   · obtain ⟨w, hw, hle⟩ := hinv.1 v hv himp
     have hDw : D.sat w := hw id D (by rw [Std.HashMap.get?_eq_getElem?]; exact hD)
     have hT := normalize_sat_rev _ w
-      (impliesSyntactic_sound _ _ w himpl (normalize_sat D w hDw))
+      (impliesSyntactic_sound _ _ w himpl (normalize_sat D w hDw) (normalizeConstr_nodup D))
     simp only [lowerBoundConstr, Constr.sat] at hT
     simp only [opbVal, objVal] at hle ⊢
     have := Int.self_le_toNat (l - s.curOffset)
