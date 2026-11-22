@@ -2166,13 +2166,13 @@ theorem decA_mapRen (cs ds inv : Array Nat) (hs : cs.size ≤ ds.size) :
 
 /-- Specification of `renCodes`: every produced code is the image of the
 original code under one function of its variable and maps back to it. -/
-private theorem renCodes_spec (ls inv : Array Nat) (m : Std.HashMap Nat Nat) (B : Nat)
+private theorem renCodes_spec (ls inv : Array Nat) (keys vals : Array Nat) (mask : Nat) (B : Nat)
     (k : Nat) (acc ds : Array Nat) (hk : k ≤ ls.size) (hacc : acc.size = k)
-    (hP : ∀ p, p < k → acc[p]! = 2 * m.getD (ls[p]! / 2) 0 + ls[p]! % 2 ∧
+    (hP : ∀ p, p < k → acc[p]! = 2 * renLookup keys vals mask (ls[p]! / 2) + ls[p]! % 2 ∧
       renCode inv acc[p]! = ls[p]!)
-    (h : renCodes ls inv m B k acc = some ds) :
+    (h : renCodes ls inv keys vals mask B k acc = some ds) :
     ds.size = ls.size ∧ ∀ p, p < ls.size →
-      ds[p]! = 2 * m.getD (ls[p]! / 2) 0 + ls[p]! % 2 ∧ renCode inv ds[p]! = ls[p]! := by
+      ds[p]! = 2 * renLookup keys vals mask (ls[p]! / 2) + ls[p]! % 2 ∧ renCode inv ds[p]! = ls[p]! := by
   rw [renCodes] at h
   by_cases hk' : k < ls.size
   · rw [dif_pos hk'] at h
@@ -2180,7 +2180,7 @@ private theorem renCodes_spec (ls inv : Array Nat) (m : Std.HashMap Nat Nat) (B 
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
-      apply renCodes_spec ls inv m B (k + 1) _ ds (by omega) (by simp [hacc]) _ h
+      apply renCodes_spec ls inv keys vals mask B (k + 1) _ ds (by omega) (by simp [hacc]) _ h
       intro p hp
       rw [natArr_getElem!_push]
       by_cases hpk : p = k
@@ -2202,7 +2202,7 @@ theorem denseRename_spec (ls ds inv : Array Nat) (h : denseRename ls = some (ds,
   split at h
   · rename_i ds' hds
     cases h
-    obtain ⟨h1, h2⟩ := renCodes_spec ls _ _ _ 0 _ _ (Nat.zero_le _) (by simp)
+    obtain ⟨h1, h2⟩ := renCodes_spec ls _ _ _ _ _ 0 _ _ (Nat.zero_le _) (by simp)
       (fun p hp => absurd hp (Nat.not_lt_zero _)) hds
     refine ⟨h1, fun p hp => (h2 p hp).2, fun p q hp hq e => ?_⟩
     rw [(h2 p hp).1, (h2 q hq).1, e]

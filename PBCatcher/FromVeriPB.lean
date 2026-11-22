@@ -1646,52 +1646,86 @@ def normDense (cs ls : Array Nat) (degree L : Nat) (hL : ∀ k : Nat, ls[k]! < L
 (same polarities) and the table `inv` of original variables, so that
 `renCode inv ds[p] = ls[p]`. Every renamed code is below `2 * ls.size + 2`,
 so the linear-time paths run with scratch arrays of size O(n) whatever the
-range of the original codes. The renaming is checked as it is applied
-(`renCodes`); nothing about the hash map is assumed by the proofs. -/
+range of the original codes. The variable numbers are kept in an
+open-addressing hash table (two arrays of a power-of-two size at least
+`2 * ls.size`, linear probing). The renaming is checked as it is applied
+(`renCodes`); nothing about the table is assumed by the proofs. -/
 
 /-- Original literal code of the renamed code `d` under the variable table `inv`. -/
 @[inline] def renCode (inv : Array Nat) (d : Nat) : Nat := 2 * inv[d / 2]! + d % 2
 
+/-- Smallest power of two `c ≥ 16` with `c ≥ m` (`fuel` doublings at most). -/
+def renCap (m c : Nat) : Nat → Nat
+  | 0 => c
+  | fuel + 1 => if c ≥ m then c else renCap m (2 * c) fuel
+
+/-- Home slot of the variable `v` in a table with mask `mask` (multiplicative
+hashing). The constant is the left factor: with `v * 2654435769`, definitional
+unfolding of `Nat.mul` recurses on the literal and elaboration of `renCodes`
+does not finish. -/
+@[inline] def renHash (mask v : Nat) : Nat :=
+  ((2654435769 * v) >>> 16) &&& mask
+
+/-- Linear probing from slot `i`: the first slot holding `key1` (the variable
+plus one) or `0` (empty); `fuel` bounds the probes. -/
+def renProbe (keys : Array Nat) (mask key1 : Nat) : Nat → Nat → Nat
+  | i, 0 => i
+  | i, fuel + 1 =>
+    let k := keys[i]!
+    if k == key1 || k == 0 then i else renProbe keys mask key1 ((i + 1) &&& mask) fuel
+
+/-- Number of the variable `v` in the table (`0` if absent). -/
+@[inline] def renLookup (keys vals : Array Nat) (mask v : Nat) : Nat :=
+  let s := renProbe keys mask (v + 1) (renHash mask v) (mask + 1)
+  if keys[s]! == v + 1 then vals[s]! else 0
+
 /-- First pass of `denseRename` from position `k`: give every new variable
 the next number. -/
-def renCollect (ls : Array Nat) (k : Nat) (m : Std.HashMap Nat Nat) (inv : Array Nat) :
-    Std.HashMap Nat Nat × Array Nat :=
+def renCollect (ls : Array Nat) (mask : Nat) (k : Nat) (keys vals inv : Array Nat) :
+    Array Nat × Array Nat × Array Nat :=
   if _ : k < ls.size then
     let v := ls[k]! / 2
-    let (had, m') := m.containsThenInsertIfNew v inv.size
-    renCollect ls (k + 1) m' (if had then inv else inv.push v)
-  else (m, inv)
+    let s := renProbe keys mask (v + 1) (renHash mask v) (mask + 1)
+    if keys[s]! == 0 then
+      renCollect ls mask (k + 1) (keys.set! s (v + 1)) (vals.set! s inv.size) (inv.push v)
+    else
+      renCollect ls mask (k + 1) keys vals inv
+  else (keys, vals, inv)
 termination_by ls.size - k
 
 /-- Second pass of `denseRename` from position `k`: the renamed code of each
 position, checked to be below `B` and to map back to the original code;
 `none` if a check fails (which the first pass rules out). -/
-def renCodes (ls inv : Array Nat) (m : Std.HashMap Nat Nat) (B k : Nat) (acc : Array Nat) :
+def renCodes (ls inv keys vals : Array Nat) (mask B k : Nat) (acc : Array Nat) :
     Option (Array Nat) :=
   if _ : k < ls.size then
     let l := ls[k]!
-    let d := 2 * m.getD (l / 2) 0 + l % 2
-    if d < B && renCode inv d == l then renCodes ls inv m B (k + 1) (acc.push d) else none
+    let d := 2 * renLookup keys vals mask (l / 2) + l % 2
+    if d < B && renCode inv d == l then renCodes ls inv keys vals mask B (k + 1) (acc.push d)
+    else none
   else some acc
 termination_by ls.size - k
 
 /-- Dense renaming of the literal codes `ls` (see above): `some (ds, inv)`. -/
 def denseRename (ls : Array Nat) : Option (Array Nat × Array Nat) :=
-  let (m, inv) := renCollect ls 0 (Std.HashMap.emptyWithCapacity ls.size) (Array.mkEmpty ls.size)
-  match renCodes ls inv m (2 * ls.size + 2) 0 (Array.mkEmpty ls.size) with
+  let cap := renCap (2 * ls.size) 16 64
+  let mask := cap - 1
+  let (keys, vals, inv) := renCollect ls mask 0 (Array.replicate cap 0) (Array.replicate cap 0)
+    (Array.mkEmpty ls.size)
+  match renCodes ls inv keys vals mask (2 * ls.size + 2) 0 (Array.mkEmpty ls.size) with
   | some ds => some (ds, inv)
   | none => none
 
-private theorem renCodes_bound (ls inv : Array Nat) (m : Std.HashMap Nat Nat) (B : Nat)
+private theorem renCodes_bound (ls inv keys vals : Array Nat) (mask B : Nat)
     (k : Nat) (acc ds : Array Nat) (hacc : ∀ j : Nat, acc[j]! < B)
-    (h : renCodes ls inv m B k acc = some ds) : ∀ j : Nat, ds[j]! < B := by
+    (h : renCodes ls inv keys vals mask B k acc = some ds) : ∀ j : Nat, ds[j]! < B := by
   rw [renCodes] at h
   by_cases hk : k < ls.size
   · rw [dif_pos hk] at h
     dsimp only at h
     split at h
     · rename_i hc
-      apply renCodes_bound ls inv m B (k + 1) _ ds _ h
+      apply renCodes_bound ls inv keys vals mask B (k + 1) _ ds _ h
       intro j
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
       rw [natArr_getElem!_eq, Array.getElem?_push]
@@ -1711,16 +1745,18 @@ theorem denseRename_bound (ls ds inv : Array Nat) (h : denseRename ls = some (ds
   split at h
   · rename_i ds' hds
     cases h
-    exact renCodes_bound ls _ _ _ 0 _ _ (fun j => by simp) hds
+    exact renCodes_bound ls _ _ _ _ _ 0 _ _ (fun j => by simp) hds
   · cases h
 
 /-- A term count from which `normalizeArraysCore` renames sparse literal codes
-instead of running the general quadratic algorithm. -/
-def normRenameMinLen : Nat := 8
+instead of running the general quadratic algorithm (below it the general
+algorithm is faster on constraints without repeated variables; measured). -/
+def normRenameMinLen : Nat := 32
 
-/-- `true` iff the literal codes below `L` are dense enough for the
-scratch arrays of size `L` (no renaming). -/
-@[inline] def normDenseOk (n L : Nat) : Bool := L ≤ 16 * n + 256
+/-- `true` iff the literal codes below `L` are dense enough for scratch
+arrays of size `L` in a constraint with `n` terms (no renaming): `L` at most
+`n² + 8` (as before the renaming existed) and at most `16 n + 256`. -/
+@[inline] def normDenseOk (n L : Nat) : Bool := L ≤ n * n + 8 && L ≤ 16 * n + 256
 
 /-- Exact simulation of `normalizeConstr` on parallel arrays (coefficients,
 literal codes). Returns the normalized arrays and degree, in the same term
@@ -1732,7 +1768,7 @@ Phase A drops zero coefficients and finds the largest literal code. When
 the codes are dense (`normDenseOk`), `normDense` runs on the arrays
 directly; otherwise, for at least `normRenameMinLen` terms, it runs on the
 densely renamed codes (`denseRename`) and the output codes are mapped back,
-so the time is linear in the number of terms (plus the hash map) whatever
+so the time is linear in the number of terms (plus the hash table) whatever
 the variable range. Short sparse constraints use `normalizeArraysGeneral`.
 Proved equal to the verified normalizer (`NormRefine.normalizeArraysCore_eq`)
 and property-tested against a verbatim copy of `normalizeConstr`
