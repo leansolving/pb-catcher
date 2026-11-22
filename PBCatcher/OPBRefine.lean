@@ -1073,4 +1073,287 @@ theorem WordAt.trimCR : ∀ (n : Nat) {s : String} {a e : Nat} {p : List Char}, 
 termination_by n => n
 decreasing_by simp at hn; omega
 
+/-! ## §C Tokens -/
+
+/-- The relation of `readTok`'s code. -/
+def relOf (k : Nat) : Rel := if k == 0 then .ge else if k == 1 then .le else .eq
+
+/-- Reading tokens with `readTok` from byte `i` gives the tokens `ts`, then the
+end of the line at `p`. -/
+inductive Reads (s : String) : Nat → List Token → Nat → Prop
+  | eol {i p : Nat} : OPB.readTok s i = .eol p → Reads s i [] p
+  | semi {i j p : Nat} {ts : List Token} : OPB.readTok s i = .semi j → Reads s j ts p →
+      Reads s i (.semi :: ts) p
+  | word {i a e j p : Nat} {w : List Char} {ts : List Token} : OPB.readTok s i = .word a e j →
+      WordAt s a e w → w ≠ [] → Reads s j ts p → Reads s i (.word w :: ts) p
+  | rel0 {i k ra e j p : Nat} {ts : List Token} : OPB.readTok s i = .rel k ra e j → ra = e →
+      Reads s j ts p → Reads s i (.rel (relOf k) :: ts) p
+  | rel1 {i k ra e j p : Nat} {w : List Char} {ts : List Token} :
+      OPB.readTok s i = .rel k ra e j → WordAt s ra e w → w ≠ [] → Reads s j ts p →
+      Reads s i (.rel (relOf k) :: .word w :: ts) p
+
+/-- The line `l` starts at byte `i` and ends at the end of the text or at an LF. -/
+def LineAt (s : String) (i : Nat) (l : List Char) : Prop :=
+  ∃ rest, Pos s i (l ++ rest) ∧ (∀ x, rest.head? = some x → x = '\n') ∧ '\n' ∉ l
+
+theorem classify_ge (w : List Char) :
+    classify ('>' :: '=' :: w) = .rel .ge :: (if w.isEmpty then [] else [.word w]) := by
+  simp [classify]
+
+theorem classify_le (w : List Char) :
+    classify ('<' :: '=' :: w) = .rel .le :: (if w.isEmpty then [] else [.word w]) := by
+  simp [classify]
+
+theorem classify_eq (w : List Char) :
+    classify ('=' :: w) = .rel .eq :: (if w.isEmpty then [] else [.word w]) := by
+  simp [classify]
+
+theorem classify_word (c : Char) (q : List Char) (h1 : ¬ (c = '>' ∧ q.head? = some '='))
+    (h2 : ¬ (c = '<' ∧ q.head? = some '=')) (h3 : c ≠ '=') :
+    classify (c :: q) = [.word (c :: q)] := by
+  unfold classify; split <;> simp_all
+
+theorem dropEndCR_cons {c : Char} (hc : c ≠ '\r') (q : List Char) :
+    dropEndCR (c :: q) = c :: dropEndCR q := by
+  unfold dropEndCR
+  rw [List.reverse_cons, List.dropWhile_append]
+  split
+  · rename_i h
+    simp only [List.isEmpty_iff] at h
+    rw [h]; simp [List.dropWhile_cons, hc]
+  · simp
+
+theorem dropEndCR_suffix (p : List Char) : ∃ t, p = dropEndCR p ++ t := by
+  refine ⟨(p.reverse.takeWhile (· == '\r')).reverse, ?_⟩
+  have := List.takeWhile_append_dropWhile (p := (· == '\r')) (l := p.reverse)
+  unfold dropEndCR
+  rw [← List.reverse_append, this, List.reverse_reverse]
+
+/-- `readTok` after its blanks. -/
+def readTokAt (s : String) (i : Nat) : OPB.Tok :=
+  if i < s.utf8ByteSize then
+    let b := byteAt s i
+    if b == 10 then .eol i
+    else if b == 59 then .semi (i + 1)
+    else
+      let j := OPB.pieceEnd s (i + 1)
+      let e := OPB.trimCR s i j
+      if (b == 62 || b == 60) && i + 1 < e && byteAt s (i + 1) == 61 then
+        .rel (if b == 62 then 0 else 1) (i + 2) e j
+      else if b == 61 then .rel 2 (i + 1) e j
+      else .word i e j
+  else .eol i
+
+theorem readTok_eq (s : String) (i : Nat) : OPB.readTok s i = readTokAt s (OPB.skipWs s i) := rfl
+
+theorem dropWhile_head_ne {p : Char → Bool} {l : List Char} {c : Char} {r : List Char}
+    (h : l.dropWhile p = c :: r) : p c = false := by
+  have := List.head_dropWhile_not p (l := l) (by rw [h]; simp)
+  simpa [h] using this
+
+theorem mem_of_dropWhile {p : Char → Bool} {l : List Char} {c : Char} {r : List Char}
+    (h : l.dropWhile p = c :: r) : ∀ x ∈ c :: r, x ∈ l := fun x hx =>
+  (List.dropWhile_suffix p).subset (by rw [h]; exact hx)
+
+/-- **Tokens of a line**: from the start of a line, `readTok` reads the
+specification tokens of the line, then the end of the line. -/
+theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.length = n →
+    LineAt s i l → Reads s i (tokens l) (i + bl l)
+  | n, s, i, l, hn, ⟨rest, hp, hrest, hlf⟩ => by
+    have hstopB : ∀ x, rest.head? = some x → isBlank x = false := fun x hx => by
+      rw [hrest x hx]; rfl
+    have hstopS : ∀ x, rest.head? = some x → (!isSep x) = false := fun x hx => by
+      rw [hrest x hx]; rfl
+    obtain ⟨hsk, hpsk⟩ := hp.skipWs
+    rw [takeWhile_append_stop hstopB] at hsk
+    rw [dropWhile_append_stop hstopB] at hpsk
+    have hl := List.takeWhile_append_dropWhile (p := isBlank) (l := l)
+    rw [tokens]
+    split
+    · rename_i hd
+      rw [hd, List.nil_append] at hpsk
+      have hb : l.takeWhile isBlank = l := by rw [hd, List.append_nil] at hl; exact hl
+      rw [hb] at hsk
+      apply Reads.eol
+      rw [readTok_eq, hsk]
+      rw [hsk] at hpsk
+      cases rest with
+      | nil =>
+        simp only [readTokAt, hpsk.nil, Nat.lt_irrefl, if_false]
+      | cons x r' =>
+        have hx : x = '\n' := hrest x rfl
+        subst hx
+        have h10 : (byteAt s (i + bl l) == 10) = true := by
+          rw [hpsk.byte_beq 10 (by decide)]; rfl
+        simp only [readTokAt, hpsk.lt, if_true, h10]
+    · rename_i c r hd
+      have hcb : isBlank c = false := dropWhile_head_ne hd
+      have hmem := mem_of_dropWhile hd
+      have hclf : c ≠ '\n' := fun h' => hlf (h' ▸ hmem c List.mem_cons_self)
+      have hrlf : '\n' ∉ r := fun h' => hlf (hmem _ (List.mem_cons_of_mem _ h'))
+      rw [hd] at hpsk hl
+      generalize hbdef : l.takeWhile isBlank = b at hsk hl
+      have hpos : Pos s (i + bl b) (c :: (r ++ rest)) := by rw [← hsk]; simpa using hpsk
+      have h10 : (byteAt s (i + bl b) == 10) = false := by
+        rw [hpos.byte_beq 10 (by decide)]
+        simp only [beq_eq_false_iff_ne]; intro h'; exact hclf ((char_eq_iff _ _).mpr h')
+      have h59 : (byteAt s (i + bl b) == 59) = (c == ';') := by
+        rw [hpos.byte_beq 59 (by decide)]
+        apply Bool.eq_iff_iff.mpr; simp only [beq_iff_eq, char_eq_iff]; exact Iff.rfl
+      have hbl : bl l = bl b + bl (c :: r) := by rw [← hl, bl_append]
+      have hlen : r.length < n := by
+        rw [← hn, ← hl, List.length_append, List.length_cons]; omega
+      split
+      · -- `;`
+        rename_i hsemi
+        have hc : c = ';' := by simpa using hsemi
+        subst hc
+        have hp1 : Pos s (i + bl b + 1) (r ++ rest) := by
+          have := Pos.cons hpos; rwa [bl_ascii (by decide)] at this
+        have ih := reads_tokens r.length rfl ⟨rest, hp1, hrest, hrlf⟩
+        refine Reads.semi ?_ (by rw [hbl]; simpa [bl_ascii, Nat.add_assoc] using ih)
+        rw [readTok_eq, hsk]
+        simp only [readTokAt, hpos.lt, if_true, h10, h59, Bool.false_eq_true, if_false]
+        rfl
+      · -- a piece
+        rename_i hsemi
+        have hcsemi : c ≠ ';' := by simpa using hsemi
+        have hcsep : isSep c = false := by
+          simp only [isBlank, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hcb
+          simp only [isSep, Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+          exact ⟨⟨⟨hcb.1.1, hcb.1.2⟩, hcsemi⟩, hclf⟩
+        have hcr : c ≠ '\r' := by
+          simp only [isBlank, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hcb; exact hcb.2
+        generalize hi' : i + bl b = i' at hpos h10 h59
+        obtain ⟨piece, hpiece⟩ : ∃ p, p = c :: r.takeWhile (!isSep ·) := ⟨_, rfl⟩
+        obtain ⟨r2, hr2⟩ : ∃ p, p = r.dropWhile (!isSep ·) := ⟨_, rfl⟩
+        have hr : r = r.takeWhile (!isSep ·) ++ r2 := by
+          rw [hr2]; exact (List.takeWhile_append_dropWhile).symm
+        have hj : OPB.pieceEnd s (i' + 1) = i' + bl piece := by
+          rw [hpos.pieceEnd hcsep, takeWhile_append_stop hstopS, hpiece]
+        have hpp : Pos s i' (piece ++ (r2 ++ rest)) := by
+          have := hpos; rw [hr] at this; simpa [hpiece] using this
+        have hw : WordAt s i' (i' + bl piece) piece := ⟨r2 ++ rest, hpp, rfl⟩
+        have he := WordAt.trimCR _ rfl hw
+        obtain ⟨q, hq⟩ : ∃ p, p = dropEndCR (r.takeWhile (!isSep ·)) := ⟨_, rfl⟩
+        have hp' : dropEndCR piece = c :: q := by rw [hpiece, hq]; exact dropEndCR_cons hcr _
+        rw [hp'] at he
+        have hw' : WordAt s i' (i' + bl (c :: q)) (c :: q) := by
+          obtain ⟨t, ht⟩ := dropEndCR_suffix piece
+          rw [hp'] at ht
+          refine ⟨t ++ (r2 ++ rest), ?_, rfl⟩
+          have := hpp; rw [ht] at this; simpa using this
+        have hl2 : LineAt s (i' + bl piece) r2 :=
+          ⟨rest, Pos.append hpp, hrest, fun h' => hrlf (hr ▸ List.mem_append_right _ h')⟩
+        have hlen2 : r2.length < n := by
+          have := (List.dropWhile_suffix (p := (!isSep ·)) (l := r)).length_le
+          rw [← hr2] at this; omega
+        have ih := reads_tokens r2.length rfl hl2
+        have hend : i' + bl piece + bl r2 = i + bl l := by
+          have hblr : bl r = bl (r.takeWhile (!isSep ·)) + bl r2 := by rw [← bl_append, ← hr]
+          rw [← hi', hbl, hpiece]; simp only [bl_cons]; omega
+        rw [hend] at ih
+        have hrt : OPB.readTok s i = (let b := byteAt s i'
+            if (b == 62 || b == 60) && i' + 1 < i' + bl (c :: q) && byteAt s (i' + 1) == 61 then
+              OPB.Tok.rel (if b == 62 then 0 else 1) (i' + 2) (i' + bl (c :: q)) (i' + bl piece)
+            else if b == 61 then .rel 2 (i' + 1) (i' + bl (c :: q)) (i' + bl piece)
+            else .word i' (i' + bl (c :: q)) (i' + bl piece)) := by
+          rw [readTok_eq, hsk, hi']
+          simp only [readTokAt, hpos.lt, if_true, h10, h59, hsemi, Bool.false_eq_true, if_false,
+            hj, he]
+        have h62 : (byteAt s i' == 62) = (c.toNat == 62) := hpos.byte_beq 62 (by decide)
+        have h60 : (byteAt s i' == 60) = (c.toNat == 60) := hpos.byte_beq 60 (by decide)
+        have h61 : (byteAt s i' == 61) = (c.toNat == 61) := hpos.byte_beq 61 (by decide)
+        rw [← hpiece, hp', ← hr2]
+        by_cases c62 : c.toNat = 62 ∨ c.toNat = 60
+        · have hca : c.toNat < 128 := by omega
+          have hw1 := hw'.cons
+          rw [bl_ascii hca] at hw1
+          have hge : (c.toNat == 62 || c.toNat == 60) = true := by
+            rcases c62 with h | h <;> simp [h]
+          by_cases hq1 : ∃ w, q = '=' :: w
+          · obtain ⟨w, rfl⟩ := hq1
+            obtain ⟨r3, hp3⟩ := hw1.pos
+            have hb61 : (byteAt s (i' + 1) == 61) = true := by
+              rw [hp3.byte_beq 61 (by decide)]; rfl
+            have hlt : i' + 1 < i' + bl (c :: '=' :: w) := by
+              have := Char.utf8Size_pos '='; simp [utf8Size_one hca]; omega
+            have hw2 := hw1.cons
+            rw [bl_ascii (by decide), show i' + 1 + 1 = i' + 2 by omega] at hw2
+            have hrt' : OPB.readTok s i = .rel (if c.toNat == 62 then 0 else 1) (i' + 2)
+                (i' + bl (c :: '=' :: w)) (i' + bl piece) := by
+              rw [hrt]; simp only [h62, h60, hge, hlt, decide_true, Bool.true_and, hb61, if_true]
+            have hcls : classify (c :: '=' :: w) =
+                .rel (relOf (if c.toNat == 62 then 0 else 1)) ::
+                  (if w.isEmpty then [] else [.word w]) := by
+              rcases c62 with h | h
+              · have : c = '>' := (char_eq_iff _ _).mpr h
+                subst this; rw [classify_ge]; rfl
+              · have : c = '<' := (char_eq_iff _ _).mpr h
+                subst this; rw [classify_le]; rfl
+            rw [hcls]
+            cases w with
+            | nil =>
+              exact Reads.rel0 hrt' (by simp [utf8Size_one hca, utf8Size_one (show '='.toNat < 128 by decide)]) ih
+            | cons x xs =>
+              exact Reads.rel1 hrt' (by simpa [utf8Size_one hca, Nat.add_assoc] using hw2)
+                (List.cons_ne_nil _ _) ih
+          · have hno : ¬ ((byteAt s (i' + 1) == 61) = true ∧ i' + 1 < i' + bl (c :: q)) := by
+              rintro ⟨h1, h2⟩
+              cases q with
+              | nil => simp [utf8Size_one hca] at h2
+              | cons x xs =>
+                obtain ⟨r3, hp3⟩ := hw1.pos
+                rw [hp3.byte_beq 61 (by decide)] at h1
+                simp only [beq_iff_eq] at h1
+                exact hq1 ⟨xs, by rw [show x = '=' from (char_eq_iff _ _).mpr h1]⟩
+            have hrt' : OPB.readTok s i = .word i' (i' + bl (c :: q)) (i' + bl piece) := by
+              rw [hrt]
+              have h61' : (c.toNat == 61) = false := by
+                rcases c62 with h | h <;> simp [h]
+              simp only [h62, h60, hge, h61, h61', Bool.true_and, Bool.false_eq_true, if_false]
+              rw [if_neg (by
+                intro h'; simp only [Bool.and_eq_true, decide_eq_true_eq] at h'
+                exact hno ⟨h'.2, h'.1⟩)]
+            have hcls : classify (c :: q) = [.word (c :: q)] := by
+              apply classify_word
+              · rintro ⟨-, h2⟩
+                cases q with
+                | nil => simp at h2
+                | cons x xs => simp at h2; exact hq1 ⟨xs, by rw [h2]⟩
+              · rintro ⟨-, h2⟩
+                cases q with
+                | nil => simp at h2
+                | cons x xs => simp at h2; exact hq1 ⟨xs, by rw [h2]⟩
+              · intro h'; rw [h'] at c62; simp at c62
+            rw [hcls]
+            exact Reads.word hrt' hw' (List.cons_ne_nil _ _) ih
+        · have hge : (c.toNat == 62 || c.toNat == 60) = false := by
+            simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]; omega
+          by_cases c61 : c.toNat = 61
+          · have hc : c = '=' := (char_eq_iff _ _).mpr c61
+            subst hc
+            have hrt' : OPB.readTok s i = .rel 2 (i' + 1) (i' + bl ('=' :: q)) (i' + bl piece) := by
+              rw [hrt]; simp only [h62, h60, hge, h61, c61, Bool.false_and, Bool.false_eq_true,
+                if_false]; rfl
+            have hw1 := hw'.cons
+            rw [bl_ascii (by decide)] at hw1
+            rw [classify_eq]
+            cases q with
+            | nil => exact Reads.rel0 hrt' (by simp [utf8Size_one (show '='.toNat < 128 by decide)]) ih
+            | cons x xs =>
+              exact Reads.rel1 hrt' (by simpa [Nat.add_assoc] using hw1) (List.cons_ne_nil _ _) ih
+          · have hrt' : OPB.readTok s i = .word i' (i' + bl (c :: q)) (i' + bl piece) := by
+              rw [hrt]
+              simp only [h62, h60, hge, h61, show (c.toNat == 61) = false by simp [c61],
+                Bool.false_and, Bool.false_eq_true, if_false]
+            have hcls : classify (c :: q) = [.word (c :: q)] := by
+              apply classify_word
+              · rintro ⟨h1, -⟩; rw [h1] at c62; simp at c62
+              · rintro ⟨h1, -⟩; rw [h1] at c62; simp at c62
+              · intro h'; rw [h'] at c61; simp at c61
+            rw [hcls]
+            exact Reads.word hrt' hw' (List.cons_ne_nil _ _) ih
+termination_by n => n
+
 end PBCatcher.OPBRefine
