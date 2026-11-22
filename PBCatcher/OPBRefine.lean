@@ -1356,4 +1356,154 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
             exact Reads.word hrt' hw' (List.cons_ne_nil _ _) ih
 termination_by n => n
 
+/-- The position after a token. -/
+def nextOf : OPB.Tok → Option Nat
+  | .eol _ => none
+  | .semi j => some j
+  | .word _ _ j => some j
+  | .rel _ _ _ j => some j
+
+theorem readTokAt_next (s : String) (i : Nat) :
+    ∀ j, nextOf (readTokAt s i) = some j → i < j ∧ j ≤ s.utf8ByteSize := by
+  intro j hj
+  have hpe : ∀ x, x ≤ s.utf8ByteSize →
+      x ≤ OPB.pieceEnd s x ∧ OPB.pieceEnd s x ≤ s.utf8ByteSize := by
+    intro x hx
+    rw [pieceEnd_eq]
+    have := (List.takeWhile_prefix (fun b => !sepB b) (l := (bytes s.toList).drop x)).length_le
+    rw [List.length_drop, ← utf8ByteSize_eq] at this
+    omega
+  unfold readTokAt at hj
+  split at hj
+  · rename_i hlt
+    have := hpe (i + 1) (by omega)
+    simp only at hj
+    repeat' (split at hj)
+    all_goals (simp only [nextOf, Option.some.injEq, reduceCtorEq] at hj; try omega)
+  · simp [nextOf] at hj
+
+/-- `readTok` moves forward and stays inside the text. -/
+theorem readTok_next {s : String} {i : Nat} {t : OPB.Tok} (h : OPB.readTok s i = t) {j : Nat}
+    (hj : nextOf t = some j) : i < j ∧ j ≤ s.utf8ByteSize := by
+  rw [readTok_eq] at h
+  have := readTokAt_next s _ j (by rw [h]; exact hj)
+  have : i ≤ OPB.skipWs s i := by rw [skipWs_eq]; omega
+  omega
+
+/-- Agreement of a parser result with a specification result: both fail, or
+both succeed with related values. -/
+def Agree {α β : Type} (r : Except String α) (o : Option β) (R : α → β → Prop) : Prop :=
+  match r, o with
+  | .ok a, some b => R a b
+  | .error _, none => True
+  | _, _ => False
+
+theorem endStmt_reads {s : String} {i p : Nat} {ts : List Token} (h : Reads s i ts p) :
+    Agree (OPB.endStmt s i) (if ts = [.semi] then some () else none) (fun p' _ => p' = p) := by
+  cases h with
+  | eol h1 => simp [OPB.endStmt, h1, Agree]
+  | semi h1 h2 =>
+    rename_i j ts
+    cases h2 with
+    | eol h3 => simp [OPB.endStmt, h1, h3, Agree]
+    | semi h3 _ => simp [OPB.endStmt, h1, h3, Agree]
+    | word h3 _ _ _ => simp [OPB.endStmt, h1, h3, Agree]
+    | rel0 h3 _ _ => simp [OPB.endStmt, h1, h3, Agree]
+    | rel1 h3 _ _ _ => simp [OPB.endStmt, h1, h3, Agree]
+  | word h1 _ _ _ => simp [OPB.endStmt, h1, Agree]
+  | rel0 h1 _ _ => simp [OPB.endStmt, h1, Agree]
+  | rel1 h1 _ _ _ => simp [OPB.endStmt, h1, Agree]
+
+/-! ## §D Statements -/
+
+/-- The term cache holds only correct entries. -/
+def CacheOK (tc : Array Sat.PB.Term) : Prop :=
+  ∀ k (hk : k < tc.size), tc[k].1 = 1 →
+    tc[k] = (1, if k % 2 = 0 then .pos (k / 2) else .neg (k / 2))
+
+theorem mkTerm_idx {tc : Array Sat.PB.Term} (h : CacheOK tc) (c k : Nat) (l : Sat.PB.Literal)
+    (hl : l = if k % 2 = 0 then .pos (k / 2) else .neg (k / 2)) :
+    (let t := tc.getD k OPB.noTerm
+     if t.1 == 1 then (if c == 1 then t else (c, t.2)) else (c, l)) = (c, l) := by
+  simp only [Array.getD_eq_getD_getElem?]
+  by_cases hk : k < tc.size
+  · rw [Array.getElem?_eq_getElem hk, Option.getD_some]
+    by_cases h1 : tc[k].1 = 1
+    · rw [h k hk h1, ← hl]
+      by_cases hc : c = 1
+      · subst hc; simp
+      · simp [hc]
+    · simp [h1]
+  · rw [Array.getElem?_eq_none (by omega), Option.getD_none]
+    simp [OPB.noTerm]
+
+theorem mkTerm_eq {tc : Array Sat.PB.Term} (h : CacheOK tc) (c v : Nat) (negLit : Bool) :
+    OPB.mkTerm tc c v negLit = (c, if negLit then .neg v else .pos v) := by
+  unfold OPB.mkTerm
+  cases negLit with
+  | false =>
+    simp only [Bool.false_eq_true, if_false, Nat.add_zero]
+    exact mkTerm_idx h c (2 * v) _ (by simp [show 2 * v % 2 = 0 by omega])
+  | true =>
+    simp only [if_true]
+    exact mkTerm_idx h c (2 * v + 1) _
+      (by simp [show (2 * v + 1) % 2 = 1 by omega, show (2 * v + 1) / 2 = v by omega])
+
+theorem cacheOK_fill {tc : Array Sat.PB.Term} (h : CacheOK tc) (v cap : Nat) :
+    CacheOK (OPB.fillCache tc v cap) := by
+  unfold OPB.fillCache
+  split
+  · have hmid : CacheOK (if 2 * v + 1 < tc.size then tc else tc ++ Array.replicate
+        (max (2 * v + 2) (min cap (2 * tc.size)) - tc.size) OPB.noTerm) := by
+      split
+      · exact h
+      · intro k hk h1
+        by_cases hk4 : k < tc.size
+        · rw [Array.getElem_append_left hk4] at h1 ⊢; exact h k hk4 h1
+        · rw [Array.getElem_append_right (by omega)] at h1; simp [OPB.noTerm] at h1
+    generalize (if 2 * v + 1 < tc.size then tc else tc ++ Array.replicate
+        (max (2 * v + 2) (min cap (2 * tc.size)) - tc.size) OPB.noTerm) = tc' at hmid ⊢
+    intro k hk h1
+    simp only [Array.set!_eq_setIfInBounds, Array.size_setIfInBounds] at hk h1 ⊢
+    rw [Array.getElem_setIfInBounds (by simpa using hk)] at h1 ⊢
+    by_cases hk2 : 2 * v + 1 = k
+    · subst hk2
+      simp [show (2 * v + 1) % 2 = 1 by omega, show (2 * v + 1) / 2 = v by omega]
+    · rw [if_neg hk2] at h1 ⊢
+      rw [Array.getElem_setIfInBounds (by simpa using hk)] at h1 ⊢
+      by_cases hk3 : 2 * v = k
+      · subst hk3
+        simp [show 2 * v % 2 = 0 by omega]
+      · rw [if_neg hk3] at h1 ⊢
+        exact hmid k _ h1
+  · exact h
+
+theorem geTerm_eq {tc : Array Sat.PB.Term} (h : CacheOK tc) (cap : Nat) (neg : Bool) (c : Nat)
+    (negLit : Bool) (v : Nat) :
+    (OPB.geTerm tc cap neg c negLit v).1 =
+      (c, if negLit != (neg && c != 0) then .neg v else .pos v) ∧
+    CacheOK (OPB.geTerm tc cap neg c negLit v).2 := by
+  unfold OPB.geTerm
+  have hc : CacheOK (if (tc.getD (2 * v) OPB.noTerm).1 == 1 then tc else OPB.fillCache tc v cap) := by
+    split
+    · exact h
+    · exact cacheOK_fill h v cap
+  exact ⟨mkTerm_eq hc _ _ _, hc⟩
+
+/-- `≥`-form term to `≤`-form term. -/
+def flipT (t : Sat.PB.Term) : Sat.PB.Term := if t.1 = 0 then t else (t.1, t.2.negate)
+
+theorem revFlip_eq {tc : Array Sat.PB.Term} (h : CacheOK tc) :
+    ∀ (l out : List Sat.PB.Term), OPB.revFlip tc l out = (l.map flipT).reverse ++ out
+  | [], out => rfl
+  | (c, lit) :: l, out => by
+    rw [OPB.revFlip, revFlip_eq h l]
+    simp only [List.map_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
+    congr 2
+    unfold flipT
+    by_cases hc : c = 0
+    · simp [hc]
+    · simp only [hc, beq_iff_eq, if_false]
+      cases lit <;> simp [mkTerm_eq h, Sat.PB.Literal.negate]
+
 end PBCatcher.OPBRefine
