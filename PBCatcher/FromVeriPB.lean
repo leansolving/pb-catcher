@@ -1364,11 +1364,13 @@ def normGeneralLoop (cs ls : Array Nat) (deg : Nat) : Nat → Array Nat × Array
 
 /-- General exact simulation of `normalizeConstr.go` on arrays with the same
 priorities (drop first zero; cancel the first complementary pair whose
-`min ≤ degree`; merge the first like-term pair) and O(n²) scans. Only used
-by `normalizeArrays` when its one-pass fast path meets a cancellation that
+`min ≤ degree`; merge the first like-term pair) and O(n²) scans. Used by
+`normalizeArraysCore` when its one-pass fast path meets a cancellation that
 is blocked by the degree guard (which can happen only for trivially
-satisfied constraints) or when the literal codes are too sparse for the
-scratch arrays; also called directly by `Tests/Normalize.lean`. -/
+satisfied constraints), for constraints with fewer than `normRenameMinLen`
+terms and sparse literal codes, and if the check of the dense renaming
+fails (which the renaming rules out); also called directly by
+`Tests/Normalize.lean`. -/
 def normalizeArraysGeneral (coeffs lits : Array Nat) (degree : Nat) :
     Array Nat × Array Nat × Nat :=
   normGeneralLoop coeffs lits degree (4 * coeffs.size + 1)

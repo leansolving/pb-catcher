@@ -25,6 +25,8 @@ This test compares `normalizeArrays` and its general fallback
 on random constraints with duplicate literals, both polarities, zero
 coefficients and small degrees, which exercises the one-pass fast path, the
 blocked-pair fallback, and the interplay of cancellation and merging.
+`runSparse` does the same over a large variable range (indices below 10^6,
+up to 600 terms), where `normalizeArrays` renames the literal codes densely.
 -/
 
 namespace PBCatcher.Tests.Normalize

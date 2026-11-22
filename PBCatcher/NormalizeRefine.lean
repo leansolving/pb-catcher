@@ -29,6 +29,10 @@ Structure of the proof:
    while unblocked, keeps `R` and ends without live complementary pairs;
    phase C then computes the merge of like terms into their first occurrence,
    which is what the verified loop does from there.
+4. `R` commutes with a renaming of the variables that is injective on the
+   variables that occur (`R_ren`), so running phases B and C on densely
+   renamed literal codes (`denseRename`) and mapping the output back gives
+   the same result (`normalizeArraysCore_eq`, renaming branch).
 -/
 
 namespace PBCatcher.NormRefine
