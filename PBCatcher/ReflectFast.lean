@@ -465,13 +465,21 @@ def varBoundF (hs : Array FConstr) : Nat := Id.run do
 @[inline] def asgnGet (asgn : ByteArray) (v : Nat) : UInt8 :=
   if h : v < asgn.size then asgn[v] else 0
 
+/-- Zero-filled byte array of size `n`, by doubling: `O(log n)` block copies
+(`ByteArray.append` is a `memcpy`) instead of `n` single-byte pushes. -/
+def zeroBytes (n : Nat) : ByteArray :=
+  if n = 0 then ByteArray.empty
+  else
+    let h := zeroBytes (n / 2)
+    if n % 2 = 0 then h ++ h else (h ++ h).push 0
+termination_by n
+decreasing_by omega
+
 /-- One unit-propagation pass over `hs` in order from the empty assignment
 of `n` variables: `true` iff it reaches a conflict (mirrors
 `(propagateRound (Array.replicate n none) false hs).isNone`). -/
 def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
-  let mut asgn : ByteArray := ByteArray.emptyWithCapacity n
-  for _ in [:n] do
-    asgn := asgn.push 0
+  let mut asgn : ByteArray := zeroBytes n
   for c in hs do
     let k := c.lits.size
     -- pass 1: active sum (literals not false) and the largest coefficient

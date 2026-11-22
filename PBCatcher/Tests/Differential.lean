@@ -791,3 +791,45 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   claimBoth "longwit_bounds_bad" opb
     (footerProof (n - 1) s!"conclusion BOUNDS 0 : 1 {v} :{pathWitness n true}") none
   IO.println s!"long witnesses ({n} literals): proofClaim? = proofClaimFast? on 6 proofs"
+
+/-! ### `rup` with a large variable index
+
+`rupConflictF` allocates its zero-filled assignment of size `varBoundF hs`
+by doubling (`zeroBytes`). Generated instance with largest variable
+`x100000` and four constraints: `x1`, `x1 → x_n`, `x_n → x_{n-1}`,
+`¬x_{n-1}`; 200 repeated `rup` steps over the largest variables, then the
+contradiction. Two controls must be rejected at the `rup` step: a target
+that unit propagation does not reach, and one whose hints miss a needed
+constraint. -/
+
+namespace PBCatcher.Tests.Differential
+
+open PBCatcher.Reflect
+
+def bigVarOPB (n : Nat) : String :=
+  s!"* #variable= {n} #constraint= 4\n1 x1 >= 1 ;\n1 ~x1 1 x{n} >= 1 ;\n\
+    1 ~x{n} 1 x{n - 1} >= 1 ;\n1 ~x{n - 1} >= 1 ;\n"
+
+def bigVarProof (n reps : Nat) : String := Id.run do
+  let mut s := "pseudo-Boolean proof version 3.0\nf 4 ;\n"
+  for _ in [:reps] do
+    s := s ++ s!"rup 1 x{n} >= 1 : ~ 1 2 ;\n"
+  let a := 5 + reps
+  s := s ++ s!"rup 1 x{n} 1 x{n - 1} >= 2 : 1 2 3 ~ ;\nrup >= 1 : {a} 4 ;\n"
+  s := s ++ s!"output NONE ;\nconclusion UNSAT : {a + 1} ;\nend pseudo-Boolean proof ;\n"
+  return s
+
+end PBCatcher.Tests.Differential
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  let n := 100000
+  let opb := bigVarOPB n
+  claimBoth "bigvar_rup" opb (bigVarProof n 200) (some .unsat)
+  let bad1 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n} >= 1 : ~ 1 2 ;\n\
+    rup 1 ~x{n} >= 1 : ~ 1 2 ;\noutput NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
+  discard <| runOneClaimStr "bigvar_rup_unreached" opb bad1 (expectReject := some 2)
+  let bad2 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n - 1} >= 1 : ~ 1 2 ;\n\
+    output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
+  discard <| runOneClaimStr "bigvar_rup_hint_missing" opb bad2 (expectReject := some 1)
+  IO.println s!"rup with largest variable x{n}: verified = fast, 2 controls rejected"
