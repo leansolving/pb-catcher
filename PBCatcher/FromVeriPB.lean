@@ -69,7 +69,7 @@ def VarTable.toList (t : VarTable) : List (String × Nat) :=
   t.names.toList.mergeSort fun a b => a.2 ≤ b.2
 
 /-- Byte `i` of `s`'s UTF-8 encoding (`0` if out of range). -/
-@[inline] private def byteAt (s : String) (i : Nat) : UInt8 :=
+@[inline] def byteAt (s : String) (i : Nat) : UInt8 :=
   if h : i < s.utf8ByteSize then
     s.getUTF8Byte ⟨i⟩ (by simpa [String.Pos.Raw.lt_iff] using h)
   else 0
@@ -3155,7 +3155,7 @@ private def opbTokens (s : String) : Array String := Id.run do
 
 /-- Byte `b` may occur after the first character of an OPB variable
 (`[_a-zA-Z0-9\-^\[\]{}]`). -/
-@[inline] private def opbVarByte (b : UInt8) : Bool :=
+@[inline] def opbVarByte (b : UInt8) : Bool :=
   (b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || (b ≥ 48 && b ≤ 57) ||
   b == 95 || b == 45 || b == 94 || b == 91 || b == 93 || b == 123 || b == 125
 
@@ -3341,7 +3341,7 @@ inductive Tok where
   | rel (k ra e next : Nat)
 
 /-- The first position `≥ i` whose byte is not a space, tab or CR (or the end). -/
-private def skipWs (s : String) (i : Nat) : Nat :=
+def skipWs (s : String) (i : Nat) : Nat :=
   if h : i < s.utf8ByteSize then
     let b := byteAt s i
     if b == 32 || b == 9 || b == 13 then skipWs s (i + 1) else i
@@ -3350,7 +3350,7 @@ termination_by s.utf8ByteSize - i
 
 /-- The end of the piece at `i`: the first position `≥ i` whose byte is a
 space, tab, `;` or LF (or the end). -/
-private def pieceEnd (s : String) (i : Nat) : Nat :=
+def pieceEnd (s : String) (i : Nat) : Nat :=
   if h : i < s.utf8ByteSize then
     let b := byteAt s i
     if b == 32 || b == 9 || b == 59 || b == 10 then i else pieceEnd s (i + 1)
@@ -3358,21 +3358,21 @@ private def pieceEnd (s : String) (i : Nat) : Nat :=
 termination_by s.utf8ByteSize - i
 
 /-- The first position `≥ i` whose byte is LF (or the end). -/
-private def lineEnd (s : String) (i : Nat) : Nat :=
+def lineEnd (s : String) (i : Nat) : Nat :=
   if h : i < s.utf8ByteSize then
     if byteAt s i == 10 then i else lineEnd s (i + 1)
   else i
 termination_by s.utf8ByteSize - i
 
 /-- `e` moved left past the CRs that end `[a, e)`. -/
-private def trimCR (s : String) (a e : Nat) : Nat :=
+def trimCR (s : String) (a e : Nat) : Nat :=
   if h : a < e then
     if byteAt s (e - 1) == 13 then trimCR s a (e - 1) else e
   else e
 termination_by e - a
 
 /-- The token at `i` (after spaces, tabs and CRs). -/
-private def readTok (s : String) (i : Nat) : Tok :=
+def readTok (s : String) (i : Nat) : Tok :=
   let i := skipWs s i
   if i < s.utf8ByteSize then
     let b := byteAt s i
@@ -3390,7 +3390,7 @@ private def readTok (s : String) (i : Nat) : Tok :=
   else .eol i
 
 /-- Every byte of `[i, e)` is a decimal digit. -/
-private def allDigits (s : String) (i e : Nat) : Bool :=
+def allDigits (s : String) (i e : Nat) : Bool :=
   if h : i < e then
     let b := byteAt s i
     b ≥ 48 && b ≤ 57 && allDigits s (i + 1) e
@@ -3398,50 +3398,50 @@ private def allDigits (s : String) (i e : Nat) : Bool :=
 termination_by e - i
 
 /-- The decimal value of the digits `[i, e)` after `acc`. -/
-private def digitsVal (s : String) (i e acc : Nat) : Nat :=
+def digitsVal (s : String) (i e acc : Nat) : Nat :=
   if h : i < e then digitsVal s (i + 1) e (acc * 10 + (byteAt s i - 48).toNat)
   else acc
 termination_by e - i
 
 /-- Start of the digits of `[a, e)` after an optional sign (43 = `+`, 45 = `-`). -/
-@[inline] private def digitsStart (s : String) (a : Nat) : Nat :=
+@[inline] def digitsStart (s : String) (a : Nat) : Nat :=
   let b := byteAt s a
   if b == 45 || b == 43 then a + 1 else a
 
 /-- `[a, e)` is an integer `[+-]?[0-9]+`. -/
-@[inline] private def isInt (s : String) (a e : Nat) : Bool :=
+@[inline] def isInt (s : String) (a e : Nat) : Bool :=
   let k := digitsStart s a
   k < e && allDigits s k e
 
 /-- `[a, e)` starts with `-` (sign of an integer token). -/
-@[inline] private def isNeg (s : String) (a : Nat) : Bool := byteAt s a == 45
+@[inline] def isNeg (s : String) (a : Nat) : Bool := byteAt s a == 45
 
 /-- The value of the integer token `[a, e)` (`isInt s a e`). -/
-@[inline] private def intVal (s : String) (a e : Nat) : Int :=
+@[inline] def intVal (s : String) (a e : Nat) : Int :=
   let v := digitsVal s (digitsStart s a) e 0
   if isNeg s a then -(v : Int) else v
 
 /-- Every byte of `[i, e)` may occur after the first byte of a variable. -/
-private def allVarBytes (s : String) (i e : Nat) : Bool :=
+def allVarBytes (s : String) (i e : Nat) : Bool :=
   if h : i < e then opbVarByte (byteAt s i) && allVarBytes s (i + 1) e
   else true
 termination_by e - i
 
 /-- `[k, e)` is an OPB variable (VeriPB's `Var` token
 `[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+`). -/
-@[inline] private def isVar (s : String) (k e : Nat) : Bool :=
+@[inline] def isVar (s : String) (k e : Nat) : Bool :=
   let b := byteAt s k
   k + 2 ≤ e && ((b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || b == 95) &&
     allVarBytes s (k + 1) e
 
 /-- The variable `[k, e)` is `x<N>` with `N ≥ 1` in decimal without leading
 zeros (120 = `x`, 49..57 = `1`..`9`). -/
-@[inline] private def isXVar (s : String) (k e : Nat) : Bool :=
+@[inline] def isXVar (s : String) (k e : Nat) : Bool :=
   let b := byteAt s (k + 1)
   byteAt s k == 120 && b ≥ 49 && b ≤ 57 && allDigits s (k + 2) e
 
 /-- Every byte of `[i, e)` may occur in a label after `@`. -/
-private def allLabelBytes (s : String) (i e : Nat) : Bool :=
+def allLabelBytes (s : String) (i e : Nat) : Bool :=
   if h : i < e then
     let b := byteAt s i
     opbVarByte b && b != 45 && allLabelBytes s (i + 1) e
@@ -3449,11 +3449,11 @@ private def allLabelBytes (s : String) (i e : Nat) : Bool :=
 termination_by e - i
 
 /-- `[a, e)` is a label `@[a-zA-Z0-9_^\[\]{}]+` (64 = `@`). -/
-@[inline] private def isLabel (s : String) (a e : Nat) : Bool :=
+@[inline] def isLabel (s : String) (a e : Nat) : Bool :=
   a + 2 ≤ e && byteAt s a == 64 && allLabelBytes s (a + 1) e
 
 /-- `[a, e)` is `min:` (`some false`), `max:` (`some true`) or neither. -/
-private def minMax? (s : String) (a e : Nat) : Option Bool :=
+def minMax? (s : String) (a e : Nat) : Option Bool :=
   -- 109 = 'm', 105 = 'i', 110 = 'n', 97 = 'a', 120 = 'x', 58 = ':'
   if e == a + 4 && byteAt s a == 109 && byteAt s (a + 3) == 58 then
     let b1 := byteAt s (a + 1)
@@ -3464,7 +3464,7 @@ private def minMax? (s : String) (a e : Nat) : Option Bool :=
   else none
 
 /-- The text of `[a, e)`, for error messages. -/
-private def text (s : String) (a e : Nat) : String :=
+def text (s : String) (a e : Nat) : String :=
   String.Pos.Raw.extract s ⟨a⟩ ⟨e⟩
 
 /-- Parser state between statements: the constraints so far, the objective,
@@ -3490,11 +3490,11 @@ constraints share these objects. This changes only the memory layout of the
 result, not its value. -/
 
 /-- Unfilled entry of the term cache (a filled entry has coefficient 1). -/
-private def noTerm : Sat.PB.Term := (0, .pos 0)
+def noTerm : Sat.PB.Term := (0, .pos 0)
 
 /-- The term cache with the entries of variable `v` filled, if `2v+1 < cap`
 (the cache grows by doubling up to `cap`). -/
-private def fillCache (tc : Array Sat.PB.Term) (v cap : Nat) : Array Sat.PB.Term :=
+def fillCache (tc : Array Sat.PB.Term) (v cap : Nat) : Array Sat.PB.Term :=
   if 2 * v + 1 < cap then
     let tc := if 2 * v + 1 < tc.size then tc
       else tc ++ Array.replicate (max (2 * v + 2) (min cap (2 * tc.size)) - tc.size) noTerm
@@ -3504,7 +3504,7 @@ private def fillCache (tc : Array Sat.PB.Term) (v cap : Nat) : Array Sat.PB.Term
 /-- The term `c·l` where `l` has variable `v` and is negated iff `negLit`,
 from the cache `tc` (whose entries for `v` are filled, if `v` is below the
 cap). -/
-@[inline] private def mkTerm (tc : Array Sat.PB.Term) (c v : Nat) (negLit : Bool) :
+@[inline] def mkTerm (tc : Array Sat.PB.Term) (c v : Nat) (negLit : Bool) :
     Sat.PB.Term :=
   let t := tc.getD (2 * v + (if negLit then 1 else 0)) noTerm
   if t.1 == 1 then (if c == 1 then t else (c, t.2))
@@ -3514,7 +3514,7 @@ cap). -/
 every term with a nonzero coefficient negated. For the original integer
 coefficient `c`, the `≥` form of `c·l` is `c·l` (`c ≥ 0`) or `(-c)·¬l`, the
 `≤` form is `(-c)·l` (`c ≤ 0`) or `c·¬l`; the two agree for `c = 0`. -/
-private def revFlip (tc : Array Sat.PB.Term) :
+def revFlip (tc : Array Sat.PB.Term) :
     List Sat.PB.Term → List Sat.PB.Term → List Sat.PB.Term
   | [], out => out
   | t :: rest, out =>
@@ -3524,11 +3524,11 @@ private def revFlip (tc : Array Sat.PB.Term) :
       | .neg v => mkTerm tc t.1 v false) :: out
 
 /-- Relation names, for error messages. -/
-private def relName (k : Nat) : String :=
+def relName (k : Nat) : String :=
   if k == 0 then ">=" else if k == 1 then "<=" else "="
 
 /-- Description of an unexpected token, for error messages. -/
-private def tokDesc (s : String) : Tok → String
+def tokDesc (s : String) : Tok → String
   | .eol _ => "end of line (statement ends before ';')"
   | .semi _ => "';'"
   | .word a e _ => s!"'{text s a e}'"
@@ -3536,7 +3536,7 @@ private def tokDesc (s : String) : Tok → String
 
 /-- `;` at `i` followed by the end of the line; returns the position of the
 LF (or the end of the input). -/
-private def endStmt (s : String) (i : Nat) : Except String Nat :=
+def endStmt (s : String) (i : Nat) : Except String Nat :=
   match readTok s i with
   | .semi j =>
     match readTok s j with
@@ -3548,7 +3548,7 @@ private def endStmt (s : String) (i : Nat) : Except String Nat :=
 the literal with variable `v`, negated iff `negLit`: `c·l` for a coefficient
 `≥ 0`, `c·¬l` for a negative one; built with the term cache, after filling
 the entries of `v`. Returns the term and the cache. -/
-@[inline] private def geTerm (tc : Array Sat.PB.Term) (cap : Nat) (neg : Bool) (c : Nat)
+@[inline] def geTerm (tc : Array Sat.PB.Term) (cap : Nat) (neg : Bool) (c : Nat)
     (negLit : Bool) (v : Nat) : Sat.PB.Term × Array Sat.PB.Term :=
   let tc := if (tc.getD (2 * v) noTerm).1 == 1 then tc else fillCache tc v cap
   (mkTerm tc c v (negLit != (neg && c != 0)), tc)
@@ -3560,7 +3560,7 @@ objective (`obj = some isMax`) an optional constant and `;`. `acc` holds the
 absolute values of the negative and of the positive coefficients. Named
 variables get the index `base +` their position in `order`. Returns the
 position of the LF that ends the line and the new state. -/
-private def terms (s : String) (base cap : Nat) (obj : Option Bool) (i : Nat)
+def terms (s : String) (base cap : Nat) (obj : Option Bool) (i : Nat)
     (acc : List Sat.PB.Term) (nsum psum : Nat)
     (cs : Array Sat.PB.Constr) (objective : Option OPBObjective)
     (names : Std.HashMap String Nat) (order : Array (String × Nat)) (maxX : Nat)
@@ -3645,7 +3645,7 @@ termination_by s.utf8ByteSize - i
 
 /-- The statement starting at `i` (the first byte of its line that is not
 a space, tab or CR); returns the position of the LF that ends its line. -/
-private def stmt (s : String) (base cap i : Nat) (st : St) : Except String (Nat × St) :=
+def stmt (s : String) (base cap i : Nat) (st : St) : Except String (Nat × St) :=
   match st with
   | { constrs, objective, names, order, maxX, tc } =>
     match readTok s i with
@@ -3663,7 +3663,7 @@ private def stmt (s : String) (base cap i : Nat) (st : St) : Except String (Nat 
     | _ => terms s base cap none i [] 0 0 constrs objective names order maxX tc
 
 /-- Parse the lines from `i` (a line start; `line` is its 1-based number). -/
-private def lines (s : String) (base cap i line : Nat) (st : St) : Except String St :=
+def lines (s : String) (base cap i line : Nat) (st : St) : Except String St :=
   if _h : i < s.utf8ByteSize then
     let j := skipWs s i
     -- 10 = LF, 42 = '*'
