@@ -28,6 +28,14 @@ entry point or step loop through definition bodies (the witness and
 exhaustive-search checks of the applications). Any other native axiom fails
 the run. `scripts/AxiomsNeg.lean` checks that the classifier rejects
 forged and wrapped native axioms.
+
+The last check concerns speed, not soundness: the `@[csimp]` rule only
+affects definitions compiled after it, so a module that calls
+`normalizeConstr` without importing `PBCatcher.NormalizeRefine` would run the
+list normalizer (roughly cubic). The compiled IR of every project module
+except `FromVeriPB` (which defines it) and `NormalizeRefine` (whose proof-only
+`R` calls `normalizeConstr.go`) must not call `normalizeConstr` or
+`normalizeConstr.go`.
 -/
 import PBCatcher
 import AxiomAudit
@@ -51,6 +59,22 @@ def isAllowed (ax : Name) : Bool :=
 
 def isProjectModule (m : Name) : Bool :=
   m.getRoot == `PBCatcher || m == `PBCatcherKernel
+
+/-- Compiled IR declarations of project modules that call the list
+normalizer, and the number of IR declarations that call the array
+normalizer (a positive control). -/
+def slowNormalizerCalls (env : Environment) : Array (Name × Name) × Nat := Id.run do
+  let slow := [``PBCatcher.normalizeConstr, ``PBCatcher.normalizeConstr.go]
+  let exempt := [`PBCatcher.FromVeriPB, `PBCatcher.NormalizeRefine]
+  let mut bad : Array (Name × Name) := #[]
+  let mut fastUsers := 0
+  for modName in env.header.moduleNames, idx in [0:env.header.moduleNames.size] do
+    unless isProjectModule modName && !exempt.contains modName do continue
+    for d in IR.declMapExt.getModuleEntries env idx do
+      let used := IR.collectUsedDecls env [d]
+      if used.contains ``PBCatcher.normalizeConstrFast then fastUsers := fastUsers + 1
+      if slow.any used.contains then bad := bad.push (modName, d.name)
+  return (bad, fastUsers)
 
 run_cmd do
   let env ← getEnv
@@ -107,3 +131,9 @@ run_cmd do
     throwError m!"rejected native axioms: {rejected.toList}"
   if fastAx == 0 then
     throwError "no native axiom about the fast checker found (audit sees no data)"
+  let (slowCalls, fastUsers) := slowNormalizerCalls env
+  logInfo m!"normalizer audit: {fastUsers} compiled declarations call normalizeConstrFast, {slowCalls.size} call the list normalizer"
+  unless slowCalls.isEmpty do
+    throwError m!"compiled code calls the list normalizer (import PBCatcher.NormalizeRefine before these definitions): {slowCalls.toList}"
+  if fastUsers == 0 then
+    throwError "no compiled declaration calls normalizeConstrFast (normalizer audit sees no data)"
