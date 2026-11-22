@@ -11,9 +11,12 @@ import PBCatcher.NormalizeRefine
 
 `normalizeFConstr` (ReflectFast.lean) dispatches on the block flag `split`:
 general normalization, identity on a block, or the linear two-block merge
-`normalizeTwoBlocks`. `normalizeFConstr_eq` proves that it decodes to
-`normalizeConstr` of the decoded input, for well-formed input (`FWF`) whose
-flag is truthful (`SplitInv`).
+`normalizeTwoBlocks`. This module proves the general case
+(`normalizeGeneralF_eq`), the block case (`R_block`) and the two-block merge on
+its literal codes (`twoBlocksDense_eq`), for well-formed input (`FWF`) whose
+flag is truthful (`SplitInv`). The renaming of sparse codes in
+`normalizeTwoBlocks` and the assembly `normalizeFConstr_eq` are in
+`FConstrRefine.lean`, which also proves that the output arrays have equal size.
 -/
 
 namespace PBCatcher.Reflect.Fast
@@ -546,14 +549,14 @@ theorem sumOf_eq_mcoef (c : FConstr) (idx V : Array Nat) (L : Nat)
       intro _ e
       exact hnone x (by omega) (by omega) (litOfCode_inj e)
 
-theorem twoBlocks_eq (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
+theorem twoBlocksDense_eq (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
     (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
     (hb2 : BlockOn c c.split c.coeffs.size) :
-    fromFConstr (normalizeTwoBlocks c) = normalizeConstr (fromFConstr c) := by
+    fromFConstr (normalizeTwoBlocksDense c) = normalizeConstr (fromFConstr c) := by
   have hwf' : c.coeffs.size = c.lits.size := hwf
   have hgen := normalizeGeneralF_eq c hwf
   rw [normalizeConstr_eq_R, fromFConstr_dec c] at hgen ⊢
-  unfold normalizeTwoBlocks
+  unfold normalizeTwoBlocksDense
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
     normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
@@ -961,31 +964,5 @@ theorem twoBlocks_eq (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
             apply Classical.byContradiction; intro hne
             exact hEx ⟨p', hp', hne, e⟩)
           rw [hrem]
-
-/-- **Main theorem.** The fast-path normalizer on `FConstr` computes the
-verified normalizer, for well-formed input with a truthful block flag. -/
-theorem normalizeFConstr_eq (c : FConstr) (hwf : FWF c) (hs : SplitInv c) :
-    fromFConstr (normalizeFConstr c) = normalizeConstr (fromFConstr c) := by
-  unfold normalizeFConstr
-  dsimp only
-  split
-  · exact normalizeGeneralF_eq c hwf
-  · rename_i hne
-    simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hne
-    split
-    · rename_i hsn
-      have hsn' : c.split = c.coeffs.size := by simpa using hsn
-      have hb : BlockOn c 0 c.coeffs.size := by
-        rcases hs with h | h | h
-        · omega
-        · exact h.2
-        · omega
-      rw [normalizeConstr_eq_R, fromFConstr_dec c, R_block c hwf hb]
-    · rename_i hsn
-      have hsn' : c.split ≠ c.coeffs.size := by simpa using hsn
-      rcases hs with h | h | h
-      · omega
-      · omega
-      · exact twoBlocks_eq c hwf h.1 h.2.1 h.2.2.1 h.2.2.2
 
 end PBCatcher.Reflect.Fast

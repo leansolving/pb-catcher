@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Stefan Szeider
 -/
 import PBCatcher.Reflect
-import PBCatcher.NormalizeFRefine
+import PBCatcher.FConstrRefine
 
 /-!
 # Refinement of the index-based database goals

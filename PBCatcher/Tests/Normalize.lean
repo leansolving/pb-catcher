@@ -25,6 +25,8 @@ This test compares `normalizeArrays` and its general fallback
 on random constraints with duplicate literals, both polarities, zero
 coefficients and small degrees, which exercises the one-pass fast path, the
 blocked-pair fallback, and the interplay of cancellation and merging.
+`runSparse` does the same over a large variable range (indices below 10^6,
+up to 600 terms), where `normalizeArrays` renames the literal codes densely.
 -/
 
 namespace PBCatcher.Tests.Normalize
@@ -134,6 +136,53 @@ def runTests (seed : UInt64) (count nv maxC maxD maxLen : Nat) : IO Unit := do
           expected {repr expected}, got {repr general}"
   IO.println s!"normalizer exactness: seed {seed}, {count} random constraints OK"
 
+/-- Random constraint over a large variable range (indices below `nv`) with
+`1..maxLen` terms: fresh random variables, then up to `maxRep` positions that
+repeat the variable of an earlier position (same or opposite polarity, so
+duplicates and complementary pairs), zero coefficients with probability
+`1/zeroOdds`, and a degree that is small (`0..3`, which blocks cancellations)
+or large. The literal codes are sparse for every length, so
+`normalizeArraysCore` takes its renaming path from `normRenameMinLen` terms. -/
+def randSparse (r : Rng) (nv maxLen maxRep zeroOdds : Nat) : Constr × Rng := Id.run do
+  let mut r := r
+  let (len0, r1) := r.below maxLen; r := r1
+  let len := len0 + 1
+  let mut vs : Array Nat := Array.mkEmpty len
+  let mut terms : Array Term := Array.mkEmpty len
+  for _ in [:len] do
+    let (v, r2) := r.below nv; r := r2
+    let (sgn, r3) := r.below 2; r := r3
+    let (z, r4) := r.below zeroOdds; r := r4
+    let (a, r5) := r.below 20; r := r5
+    vs := vs.push v
+    terms := terms.push (if z == 0 then 0 else a + 1, if sgn == 0 then .pos v else .neg v)
+  let (nrep, r6) := r.below (maxRep + 1); r := r6
+  for _ in [:nrep] do
+    let (i, r7) := r.below len; r := r7
+    let (j, r8) := r.below len; r := r8
+    let (sgn, r9) := r.below 2; r := r9
+    let v := vs[j]!
+    terms := terms.set! i (terms[i]!.1, if sgn == 0 then .pos v else .neg v)
+  let (big, r10) := r.below 2; r := r10
+  let (d, r11) := r.below (if big == 0 then 4 else 10 * len + 1); r := r11
+  return (⟨terms.toList, d⟩, r)
+
+/-- `runTests` on `randSparse` constraints (the array normalizer only; the
+general fallback is quadratic in the length). -/
+def runSparse (seed : UInt64) (count nv maxLen maxRep zeroOdds : Nat) : IO Unit := do
+  let mut r : Rng := ⟨seed⟩
+  for _ in [:count] do
+    let (c, r') := randSparse r nv maxLen maxRep zeroOdds
+    r := r'
+    let expected := normalizeConstrRef c
+    let fast := viaArrays PBCatcher.normalizeArrays c
+    if !eqConstr expected fast then
+      throw <| IO.userError
+        s!"normalizeArrays mismatch (sparse codes) on {repr c}: expected {repr expected}, \
+          got {repr fast}"
+  IO.println s!"normalizer exactness, sparse codes: seed {seed}, {count} random constraints \
+    of 1..{maxLen} terms over {nv} variables OK"
+
 end PBCatcher.Tests.Normalize
 
 open PBCatcher.Tests.Normalize in
@@ -145,3 +194,9 @@ open PBCatcher.Tests.Normalize in
   runTests 5 2500 4 2 1 8
   -- sparse literal codes exercise the guard that routes to the general path
   runTests 6 2500 40 3 4 5
+  -- large variable range: the renaming path (and the general path below
+  -- `normRenameMinLen` terms), many repeated variables in short constraints
+  runSparse 7 20000 1000000 40 30 8
+  runSparse 8 5000 1000000 150 60 10
+  runSparse 9 800 1000000 600 25 20
+  runSparse 10 150 1000000 600 400 20

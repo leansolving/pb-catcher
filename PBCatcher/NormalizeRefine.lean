@@ -29,6 +29,10 @@ Structure of the proof:
    while unblocked, keeps `R` and ends without live complementary pairs;
    phase C then computes the merge of like terms into their first occurrence,
    which is what the verified loop does from there.
+4. `R` commutes with a renaming of the variables that is injective on the
+   variables that occur (`R_ren`), so running phases B and C on densely
+   renamed literal codes (`denseRename`) and mapping the output back gives
+   the same result (`normalizeArraysCore_eq`, renaming branch).
 -/
 
 namespace PBCatcher.NormRefine
@@ -1841,6 +1845,437 @@ theorem noComp_of_II (cs ls : Array Nat) (n : Nat) (hcs : cs.size = n)
 def Enc4 (r : Array Nat × Array Nat × Nat × Bool) (C : Sat.PB.Constr) : Prop :=
   r.1.size = r.2.1.size ∧ decA r.1 r.2.1 = C.terms ∧ r.2.2.1 = C.degree
 
+/-- `normDense` (phases B and C, or the general fallback after a blocked
+cancellation) encodes `R` of its input, when every literal code and its
+complement are below `L`. -/
+theorem normDense_eq (cs ls : Array Nat) (deg L : Nat) (hL : ∀ k : Nat, ls[k]! < L)
+    (hL1 : ∀ k : Nat, ls[k]! + 1 < L) (hs : cs.size = ls.size) :
+    Enc4 (normDense cs ls deg L hL) (R (decA cs ls) deg) := by
+  unfold normDense
+  dsimp only
+  obtain ⟨⟨hh1, hh2⟩, hNS⟩ := chains_spec ls cs.size L hL
+  have hcomp : ∀ k, k < cs.size → ls[k]! ^^^ 1 < L := fun k _ => by
+    have := xor_one_le ls[k]!; have := hL1 k; omega
+  have hout := phaseB_spec ls (normChains ls cs.size L).2 cs.size L
+    (normChains_next ls cs.size L hL) hNS hcomp _ cs
+    (normChains ls cs.size L).1 deg 0 rfl rfl
+    ⟨Nat.zero_le _, hh1, fun l hl => by
+      obtain ⟨f1, f2, f3⟩ := hh2 l hl
+      exact ⟨f1, f2, fun q hq e => absurd e (f3 q hq)⟩,
+     fun p q hp => absurd hp (Nat.not_lt_zero _)⟩
+  obtain ⟨o1, o2, o3⟩ := hout
+  split
+  · obtain ⟨g1, g2, g3⟩ := normalizeArraysGeneral_eq
+      (normPhaseB ls (normChains ls cs.size L).2 cs.size
+        (normChains_next ls cs.size L hL) cs
+        (normChains ls cs.size L).1 deg 0 rfl).1 ls
+      (normPhaseB ls (normChains ls cs.size L).2 cs.size
+        (normChains_next ls cs.size L hL) cs
+        (normChains ls cs.size L).1 deg 0 rfl).2.1 (by omega)
+    rw [o2] at g2 g3
+    exact ⟨g1, g2, g3⟩
+  · rename_i hnb
+    have hnb' : (normPhaseB ls (normChains ls cs.size L).2 cs.size
+        (normChains_next ls cs.size L hL) cs
+        (normChains ls cs.size L).1 deg 0 rfl).2.2 = false := by simpa using hnb
+    obtain ⟨c1, c2⟩ := phaseC_spec
+      (normPhaseB ls (normChains ls cs.size L).2 cs.size
+        (normChains_next ls cs.size L hL) cs
+        (normChains ls cs.size L).1 deg 0 rfl).1 ls cs.size L o1 hL
+    rw [← o2, R_filter',
+      R_merge_all _ _ _ rfl (filter_live_all _) (noComp_of_II _ ls cs.size o1 (o3 hnb'))]
+    exact ⟨c1, c2, rfl⟩
+
+/-! ### Renaming variables
+
+The verified loop compares literals only for equality and complementarity,
+so it commutes with a renaming of the variables that is injective on the
+variables that occur (`R_ren`). This justifies running the array normalizer
+on densely renamed literal codes (`denseRename`) and mapping the result back. -/
+
+/-- Rename the variable of a literal. -/
+def litRen (h : Nat → Nat) : Sat.PB.Literal → Sat.PB.Literal
+  | .pos v => .pos (h v)
+  | .neg v => .neg (h v)
+
+/-- Rename the variable of a term. -/
+def termRen (h : Nat → Nat) (t : Term) : Term := (t.1, litRen h t.2)
+
+theorem litRen_negate (h : Nat → Nat) (l : Sat.PB.Literal) :
+    litRen h l.negate = (litRen h l).negate := by
+  cases l <;> rfl
+
+theorem negate_var (l : Sat.PB.Literal) : l.negate.var = l.var := by
+  cases l <;> rfl
+
+theorem litRen_var (h : Nat → Nat) (l : Sat.PB.Literal) : (litRen h l).var = h l.var := by
+  cases l <;> rfl
+
+theorem litRen_eq_iff (h : Nat → Nat) {a b : Sat.PB.Literal}
+    (hi : h a.var = h b.var → a.var = b.var) : litRen h a = litRen h b ↔ a = b := by
+  constructor
+  · intro e
+    cases a <;> cases b <;>
+      simp only [litRen, Sat.PB.Literal.var, Sat.PB.Literal.pos.injEq, Sat.PB.Literal.neg.injEq,
+        reduceCtorEq] at e hi ⊢
+    · exact hi e
+    · exact hi e
+  · rintro rfl; rfl
+
+theorem litRen_beq (h : Nat → Nat) {a b : Sat.PB.Literal}
+    (hi : h a.var = h b.var → a.var = b.var) : (litRen h a == litRen h b) = (a == b) := by
+  rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
+  exact litRen_eq_iff h hi
+
+/-- The variables of `T` satisfy `P`. -/
+def VarsIn (P : Nat → Prop) (T : List Term) : Prop := ∀ a ∈ T, P a.2.var
+
+theorem findZeroIdx_ren (h : Nat → Nat) (T : List Term) :
+    PBCatcher.findZeroIdx (T.map (termRen h)) = PBCatcher.findZeroIdx T := by
+  unfold PBCatcher.findZeroIdx
+  rw [List.findIdx?_map]
+  rfl
+
+theorem getElem!_map_ren_fst (h : Nat → Nat) (T : List Term) (j : Nat) :
+    ((T.map (termRen h))[j]!).1 = (T[j]!).1 := by
+  by_cases hj : j < T.length
+  · rw [getElem!_pos _ j (by simpa using hj), getElem!_pos T j hj]
+    simp [termRen]
+  · rw [getElem!_neg _ j (by simpa using hj), getElem!_neg T j hj]
+
+theorem VarsIn_eraseIdx (P : Nat → Prop) (T : List Term) (k : Nat) (hT : VarsIn P T) :
+    VarsIn P (T.eraseIdx k) := fun a ha => hT a (List.mem_of_mem_eraseIdx ha)
+
+theorem VarsIn_set (P : Nat → Prop) (T : List Term) (k : Nat) (x : Term) (hT : VarsIn P T)
+    (hx : P x.2.var) : VarsIn P (T.set k x) := fun a ha => by
+  rcases List.mem_or_eq_of_mem_set ha with h' | h'
+  · exact hT a h'
+  · rw [h']; exact hx
+
+section Ren
+variable (h : Nat → Nat) (P : Nat → Prop) (Hinj : ∀ v w, P v → P w → h v = h w → v = w)
+include Hinj
+
+theorem fvc_go_ren (T : List Term) (d : Nat) :
+    ∀ (rest : List Term) (i : Nat), VarsIn P rest →
+      PBCatcher.findValidCompPairIdx.go (T.map (termRen h)) d i (rest.map (termRen h)) =
+        PBCatcher.findValidCompPairIdx.go T d i rest
+  | [], _, _ => rfl
+  | (a, l) :: rest, i, hP => by
+    have hl : P l.var := hP (a, l) (by simp)
+    have hrest : VarsIn P rest := fun x hx => hP x (List.mem_cons_of_mem _ hx)
+    simp only [List.map_cons, termRen, PBCatcher.findValidCompPairIdx.go]
+    have hf : (rest.map (termRen h)).findIdx? (fun x => x.2 == (litRen h l).negate) =
+        rest.findIdx? (fun x => x.2 == l.negate) := by
+      rw [List.findIdx?_map]
+      apply findIdx?_congr _ _ _ _ rfl
+      intro k h1 _
+      simp only [Function.comp, termRen]
+      rw [← litRen_negate]
+      apply litRen_beq h
+      intro e
+      rw [negate_var] at e ⊢
+      exact Hinj _ _ (hrest _ (List.getElem_mem h1)) hl e
+    show (match (rest.map (termRen h)).findIdx? (fun x => x.2 == (litRen h l).negate) with
+      | some offset =>
+        match (T.map (termRen h))[i + 1 + offset]! with
+        | (b, _) => if min a b ≤ d then some (i, i + 1 + offset)
+          else PBCatcher.findValidCompPairIdx.go (T.map (termRen h)) d (i + 1)
+            (rest.map (termRen h))
+      | none => PBCatcher.findValidCompPairIdx.go (T.map (termRen h)) d (i + 1)
+          (rest.map (termRen h))) =
+      (match rest.findIdx? (fun x => x.2 == l.negate) with
+      | some offset =>
+        match T[i + 1 + offset]! with
+        | (b, _) => if min a b ≤ d then some (i, i + 1 + offset)
+          else PBCatcher.findValidCompPairIdx.go T d (i + 1) rest
+      | none => PBCatcher.findValidCompPairIdx.go T d (i + 1) rest)
+    rw [hf, fvc_go_ren T d rest (i + 1) hrest]
+    cases rest.findIdx? (fun x => x.2 == l.negate) with
+    | none => rfl
+    | some off =>
+      have e : ((T.map (termRen h)).get!Internal (i + 1 + off)).fst =
+          (T.get!Internal (i + 1 + off)).fst := getElem!_map_ren_fst h T (i + 1 + off)
+      simp only
+      rw [e]
+
+theorem flt_go_ren :
+    ∀ (rest : List Term) (i : Nat), VarsIn P rest →
+      PBCatcher.findLikeTermIdx.go i (rest.map (termRen h)) =
+        PBCatcher.findLikeTermIdx.go i rest
+  | [], _, _ => rfl
+  | (a, l) :: rest, i, hP => by
+    have hl : P l.var := hP (a, l) (by simp)
+    have hrest : VarsIn P rest := fun x hx => hP x (List.mem_cons_of_mem _ hx)
+    simp only [List.map_cons, termRen, PBCatcher.findLikeTermIdx.go]
+    have hf : (rest.map (termRen h)).findIdx? (fun x => x.2 == litRen h l) =
+        rest.findIdx? (fun x => x.2 == l) := by
+      rw [List.findIdx?_map]
+      apply findIdx?_congr _ _ _ _ rfl
+      intro k h1 _
+      simp only [Function.comp, termRen]
+      apply litRen_beq h
+      intro e
+      exact Hinj _ _ (hrest _ (List.getElem_mem h1)) hl e
+    show (match (rest.map (termRen h)).findIdx? (fun x => x.2 == litRen h l) with
+      | some offset => some (i, i + 1 + offset)
+      | none => PBCatcher.findLikeTermIdx.go (i + 1) (rest.map (termRen h))) =
+      (match rest.findIdx? (fun x => x.2 == l) with
+      | some offset => some (i, i + 1 + offset)
+      | none => PBCatcher.findLikeTermIdx.go (i + 1) rest)
+    rw [hf, flt_go_ren rest (i + 1) hrest]
+
+/-- **Equivariance.** The verified loop commutes with a renaming of the
+variables that is injective on the variables that occur. -/
+theorem R_ren : ∀ (m : Nat) (T : List Term) (d : Nat), pot T = m → VarsIn P T →
+    R (T.map (termRen h)) d = ⟨(R T d).terms.map (termRen h), (R T d).degree⟩ := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | ind m ih =>
+    intro T d hm hT
+    cases hz : PBCatcher.findZeroIdx T with
+    | some idx =>
+      have hz' : PBCatcher.findZeroIdx (T.map (termRen h)) = some idx := by
+        rw [findZeroIdx_ren]; exact hz
+      have hp := pot_zero_step T idx hz
+      rw [← List.eraseIdx_eq_take_drop_succ] at hp
+      rw [R_zero_step _ d idx hz', R_zero_step _ d idx hz, ← map_eraseIdx']
+      exact ih _ (by omega) _ d rfl (VarsIn_eraseIdx P T idx hT)
+    | none =>
+      have hz' : PBCatcher.findZeroIdx (T.map (termRen h)) = none := by
+        rw [findZeroIdx_ren]; exact hz
+      have hfvc : PBCatcher.findValidCompPairIdx (T.map (termRen h)) d =
+          PBCatcher.findValidCompPairIdx T d :=
+        fvc_go_ren h P Hinj T d T 0 hT
+      have hflt : PBCatcher.findLikeTermIdx (T.map (termRen h)) =
+          PBCatcher.findLikeTermIdx T :=
+        flt_go_ren h P Hinj T 0 hT
+      cases hc : PBCatcher.findValidCompPairIdx T d with
+      | some pq =>
+        obtain ⟨i, j⟩ := pq
+        obtain ⟨hi, hj, hij, hlit, hle, hR⟩ := R_cancel_step T d i j hz hc
+        obtain ⟨hi', hj', _, _, _, hR'⟩ := R_cancel_step (T.map (termRen h)) d i j hz'
+          (hfvc.trans hc)
+        have hp := pot_cancel_step T i j hi hj hij hz
+          (T[i].1 - min T[i].1 T[j].1, T[i].2) (T[j].1 - min T[i].1 T[j].1, T[j].2)
+          (by simp only; omega)
+        rw [take_set_drop_set T i j _ _ hij hj] at hp
+        rw [hR', hR]
+        simp only [List.getElem_map, termRen]
+        have e : ((T.map (termRen h)).set i (T[i].1 - min T[i].1 T[j].1, litRen h T[i].2)).set j
+            (T[j].1 - min T[i].1 T[j].1, litRen h T[j].2) =
+            ((T.set i (T[i].1 - min T[i].1 T[j].1, T[i].2)).set j
+              (T[j].1 - min T[i].1 T[j].1, T[j].2)).map (termRen h) := by
+          simp only [List.map_set, termRen]
+        rw [e]
+        exact ih _ (by omega) _ _ rfl
+          (VarsIn_set P _ _ _ (VarsIn_set P _ _ _ hT (hT T[i] (List.getElem_mem hi)))
+            (hT T[j] (List.getElem_mem hj)))
+      | none =>
+        cases hl : PBCatcher.findLikeTermIdx T with
+        | some pq =>
+          obtain ⟨i, j⟩ := pq
+          obtain ⟨hi, hj, hij, hlit, hR⟩ := R_merge_step T d i j hz hc hl
+          obtain ⟨hi', hj', _, _, hR'⟩ := R_merge_step (T.map (termRen h)) d i j hz'
+            (hfvc.trans hc) (hflt.trans hl)
+          have hp := pot_merge_step T i j hi hj hij (T[i].1 + T[j].1, T[i].2)
+          rw [take_set_drop_erase T i j _ hij hj] at hp
+          rw [hR', hR]
+          simp only [List.getElem_map, termRen]
+          have e : ((T.map (termRen h)).set i (T[i].1 + T[j].1, litRen h T[i].2)).eraseIdx j =
+              ((T.set i (T[i].1 + T[j].1, T[i].2)).eraseIdx j).map (termRen h) := by
+            rw [map_eraseIdx']
+            simp only [List.map_set, termRen]
+          rw [e]
+          exact ih _ (by omega) _ _ rfl
+            (VarsIn_eraseIdx P _ _ (VarsIn_set P _ _ _ hT (hT T[i] (List.getElem_mem hi))))
+        | none =>
+          rw [R_fix _ d hz' (hfvc.trans hc) (hflt.trans hl), R_fix _ d hz hc hl]
+
+end Ren
+
+/-- The variables of the output of the verified loop occur in its input. -/
+theorem R_vars (P : Nat → Prop) : ∀ (m : Nat) (T : List Term) (d : Nat), pot T = m →
+    VarsIn P T → VarsIn P (R T d).terms := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | ind m ih =>
+    intro T d hm hT
+    cases hz : PBCatcher.findZeroIdx T with
+    | some idx =>
+      have hp := pot_zero_step T idx hz
+      rw [← List.eraseIdx_eq_take_drop_succ] at hp
+      rw [R_zero_step _ d idx hz]
+      exact ih _ (by omega) _ d rfl (fun a ha => hT a (List.mem_of_mem_eraseIdx ha))
+    | none =>
+      cases hc : PBCatcher.findValidCompPairIdx T d with
+      | some pq =>
+        obtain ⟨i, j⟩ := pq
+        obtain ⟨hi, hj, hij, hlit, hle, hR⟩ := R_cancel_step T d i j hz hc
+        have hp := pot_cancel_step T i j hi hj hij hz
+          (T[i].1 - min T[i].1 T[j].1, T[i].2) (T[j].1 - min T[i].1 T[j].1, T[j].2)
+          (by simp only; omega)
+        rw [take_set_drop_set T i j _ _ hij hj] at hp
+        rw [hR]
+        apply ih _ (by omega) _ _ rfl
+        intro a ha
+        rcases List.mem_or_eq_of_mem_set ha with h1 | h1
+        · rcases List.mem_or_eq_of_mem_set h1 with h2 | h2
+          · exact hT a h2
+          · rw [h2]; exact hT T[i] (List.getElem_mem hi)
+        · rw [h1]; exact hT T[j] (List.getElem_mem hj)
+      | none =>
+        cases hl : PBCatcher.findLikeTermIdx T with
+        | some pq =>
+          obtain ⟨i, j⟩ := pq
+          obtain ⟨hi, hj, hij, hlit, hR⟩ := R_merge_step T d i j hz hc hl
+          have hp := pot_merge_step T i j hi hj hij (T[i].1 + T[j].1, T[i].2)
+          rw [take_set_drop_erase T i j _ hij hj] at hp
+          rw [hR]
+          apply ih _ (by omega) _ _ rfl
+          intro a ha
+          rcases List.mem_or_eq_of_mem_set (List.mem_of_mem_eraseIdx ha) with h1 | h1
+          · exact hT a h1
+          · rw [h1]; exact hT T[i] (List.getElem_mem hi)
+        | none =>
+          rw [R_fix _ d hz hc hl]; exact hT
+
+/-! ### Dense renaming of literal codes -/
+
+theorem renCode_div (inv : Array Nat) (d : Nat) : renCode inv d / 2 = inv[d / 2]! := by
+  unfold renCode; omega
+
+theorem renCode_mod (inv : Array Nat) (d : Nat) : renCode inv d % 2 = d % 2 := by
+  unfold renCode; omega
+
+theorem litOfCode_var (d : Nat) : (litOfCode d).var = d / 2 := by
+  unfold litOfCode; split <;> rfl
+
+theorem litOfCode_renCode (inv : Array Nat) (d : Nat) :
+    litOfCode (renCode inv d) = litRen (fun k => inv[k]!) (litOfCode d) := by
+  unfold litOfCode
+  rw [renCode_div, renCode_mod]
+  split <;> rfl
+
+theorem decA_mapRen (cs ds inv : Array Nat) (hs : cs.size ≤ ds.size) :
+    decA cs (ds.map (renCode inv)) = (decA cs ds).map (termRen (fun k => inv[k]!)) := by
+  unfold decA
+  rw [List.map_map]
+  apply List.map_congr_left
+  intro i hi
+  have hi' : i < ds.size := Nat.lt_of_lt_of_le (List.mem_range.mp hi) hs
+  simp only [Function.comp, termRen]
+  rw [getElem!_pos (ds.map (renCode inv)) i (by simpa using hi'), getElem!_pos ds i hi',
+    Array.getElem_map, litOfCode_renCode]
+
+/-- Specification of `renCodes`: every produced code is the image of the
+original code under one function of its variable and maps back to it. -/
+private theorem renCodes_spec (ls inv : Array Nat) (keys vals : Array Nat) (mask : Nat) (B : Nat)
+    (k : Nat) (acc ds : Array Nat) (hk : k ≤ ls.size) (hacc : acc.size = k)
+    (hP : ∀ p, p < k → acc[p]! = 2 * renLookup keys vals mask (ls[p]! / 2) + ls[p]! % 2 ∧
+      renCode inv acc[p]! = ls[p]!)
+    (h : renCodes ls inv keys vals mask B k acc = some ds) :
+    ds.size = ls.size ∧ ∀ p, p < ls.size →
+      ds[p]! = 2 * renLookup keys vals mask (ls[p]! / 2) + ls[p]! % 2 ∧ renCode inv ds[p]! = ls[p]! := by
+  rw [renCodes] at h
+  by_cases hk' : k < ls.size
+  · rw [dif_pos hk'] at h
+    dsimp only at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+      apply renCodes_spec ls inv keys vals mask B (k + 1) _ ds (by omega) (by simp [hacc]) _ h
+      intro p hp
+      rw [natArr_getElem!_push]
+      by_cases hpk : p = k
+      · subst hpk; rw [if_neg (by omega), if_pos hacc.symm]; exact ⟨rfl, hc.2⟩
+      · rw [if_pos (by omega)]; exact hP p (by omega)
+    · cases h
+  · rw [dif_neg hk'] at h
+    cases h
+    have : k = ls.size := by omega
+    subst this
+    exact ⟨hacc, hP⟩
+termination_by ls.size - k
+
+theorem denseRename_spec (ls ds inv : Array Nat) (h : denseRename ls = some (ds, inv)) :
+    ds.size = ls.size ∧ (∀ p, p < ls.size → renCode inv ds[p]! = ls[p]!) ∧
+    ∀ p q, p < ls.size → q < ls.size → ls[p]! / 2 = ls[q]! / 2 → ds[p]! / 2 = ds[q]! / 2 := by
+  unfold denseRename at h
+  dsimp only at h
+  split at h
+  · rename_i ds' hds
+    cases h
+    obtain ⟨h1, h2⟩ := renCodes_spec ls _ _ _ _ _ 0 _ _ (Nat.zero_le _) (by simp)
+      (fun p hp => absurd hp (Nat.not_lt_zero _)) hds
+    refine ⟨h1, fun p hp => (h2 p hp).2, fun p q hp hq e => ?_⟩
+    rw [(h2 p hp).1, (h2 q hq).1, e]
+    omega
+  · cases h
+
+/-- Under a dense renaming, the original term list is the renamed list with
+the variables mapped back by `inv`, and `inv` is injective on the renamed
+variables that occur. -/
+theorem denseRename_dec (cs ls ds inv : Array Nat) (hs : cs.size = ls.size)
+    (h : denseRename ls = some (ds, inv)) :
+    decA cs ls = (decA cs ds).map (termRen (fun k => inv[k]!)) ∧
+    (∀ v w, (∃ p, p < ls.size ∧ ds[p]! / 2 = v) → (∃ p, p < ls.size ∧ ds[p]! / 2 = w) →
+      inv[v]! = inv[w]! → v = w) ∧
+    VarsIn (fun v => ∃ p, p < ls.size ∧ ds[p]! / 2 = v) (decA cs ds) := by
+  obtain ⟨h1, h2, h3⟩ := denseRename_spec ls ds inv h
+  refine ⟨?_, ?_, ?_⟩
+  · have e : ls = ds.map (renCode inv) := by
+      apply Array.ext
+      · simp [h1]
+      · intro i hi1 hi2
+        have := h2 i hi1
+        rw [getElem!_pos ls i hi1, getElem!_pos ds i (by omega)] at this
+        simp [this]
+    rw [e, decA_mapRen _ _ _ (by omega)]
+  · rintro v w ⟨p, hp, rfl⟩ ⟨q, hq, rfl⟩ e
+    apply h3 p q hp hq
+    rw [← h2 p hp, ← h2 q hq, renCode_div, renCode_div, e]
+  · intro a ha
+    obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp ha
+    simp only [decA_length] at hk
+    simp only [decA_getElem, litOfCode_var]
+    exact ⟨k, by omega, rfl⟩
+
+theorem code_eq_of (a b : Nat) (h1 : a / 2 = b / 2) (h2 : a % 2 = b % 2) : a = b := by
+  omega
+
+theorem xor_one_div (b : Nat) : (b ^^^ 1) / 2 = b / 2 := by
+  rw [Nat.xor_div_two]; simp
+
+theorem xor_one_mod (b : Nat) : (b ^^^ 1) % 2 = 1 - b % 2 := by
+  have h := @Nat.xor_mod_two_eq_one b 1
+  have : (b ^^^ 1) % 2 < 2 := Nat.mod_lt _ (by omega)
+  by_cases hb : b % 2 = 1
+  · have : ¬ (b ^^^ 1) % 2 = 1 := fun e => (h.mp e) (iff_of_true hb rfl)
+    omega
+  · have : (b ^^^ 1) % 2 = 1 := h.mpr (fun e => hb (e.mpr rfl))
+    omega
+
+theorem code_eq_xor (a b : Nat) (h1 : a / 2 = b / 2) (h2 : a % 2 ≠ b % 2) : a = b ^^^ 1 := by
+  apply code_eq_of
+  · rw [xor_one_div]; exact h1
+  · rw [xor_one_mod]; omega
+
+theorem renCode_xor (inv : Array Nat) (d : Nat) : renCode inv (d ^^^ 1) = renCode inv d ^^^ 1 := by
+  apply code_eq_of
+  · rw [renCode_div, xor_one_div, xor_one_div, renCode_div]
+  · rw [renCode_mod, xor_one_mod, xor_one_mod, renCode_mod]
+
+/-- `renCode inv` is injective on codes whose variables are in a set on
+which `inv` is injective. -/
+theorem renCode_inj (inv : Array Nat) (P : Nat → Prop)
+    (Hinj : ∀ v w, P v → P w → inv[v]! = inv[w]! → v = w) {a b : Nat} (ha : P (a / 2))
+    (hb : P (b / 2)) (h : renCode inv a = renCode inv b) : a = b := by
+  apply code_eq_of
+  · apply Hinj _ _ ha hb
+    rw [← renCode_div, ← renCode_div, h]
+  · rw [← renCode_mod inv a, ← renCode_mod inv b, h]
+
 theorem normalizeArraysCore_eq (coeffs lits : Array Nat) (deg : Nat)
     (_hs : coeffs.size = lits.size) :
     Enc4 (normalizeArraysCore coeffs lits deg) (R (decA coeffs lits) deg) := by
@@ -1854,41 +2289,25 @@ theorem normalizeArraysCore_eq (coeffs lits : Array Nat) (deg : Nat)
   rw [R_filter', ← hA2]
   dsimp only
   split
-  · obtain ⟨g1, g2, g3⟩ := normalizeArraysGeneral_eq cs ls deg hA1
-    exact ⟨g1, g2, g3⟩
-  · have hL : ∀ k : Nat, ls[k]! < maxLit + 2 := fun k => by have := hmax k; omega
-    obtain ⟨⟨hh1, hh2⟩, hNS⟩ := chains_spec ls cs.size (maxLit + 2) hL
-    have hcomp : ∀ k, k < cs.size → ls[k]! ^^^ 1 < maxLit + 2 := fun k _ => by
-      have := xor_one_le ls[k]!; have := hmax k; omega
-    have hout := phaseB_spec ls (normChains ls cs.size (maxLit + 2)).2 cs.size (maxLit + 2)
-      (normChains_next ls cs.size (maxLit + 2) hL) hNS hcomp _ cs
-      (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl rfl
-      ⟨Nat.zero_le _, hh1, fun l hl => by
-        obtain ⟨f1, f2, f3⟩ := hh2 l hl
-        exact ⟨f1, f2, fun q hq e => absurd e (f3 q hq)⟩,
-       fun p q hp => absurd hp (Nat.not_lt_zero _)⟩
-    obtain ⟨o1, o2, o3⟩ := hout
-    split
-    · obtain ⟨g1, g2, g3⟩ := normalizeArraysGeneral_eq
-        (normPhaseB ls (normChains ls cs.size (maxLit + 2)).2 cs.size
-          (normChains_next ls cs.size (maxLit + 2) hL) cs
-          (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl).1 ls
-        (normPhaseB ls (normChains ls cs.size (maxLit + 2)).2 cs.size
-          (normChains_next ls cs.size (maxLit + 2) hL) cs
-          (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl).2.1 (by omega)
-      rw [o2] at g2 g3
+  · exact normDense_eq cs ls deg (maxLit + 2) _ (fun k => by have := hmax k; omega) hA1
+  · split
+    · obtain ⟨g1, g2, g3⟩ := normalizeArraysGeneral_eq cs ls deg hA1
       exact ⟨g1, g2, g3⟩
-    · rename_i hnb
-      have hnb' : (normPhaseB ls (normChains ls cs.size (maxLit + 2)).2 cs.size
-          (normChains_next ls cs.size (maxLit + 2) hL) cs
-          (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl).2.2 = false := by simpa using hnb
-      obtain ⟨c1, c2⟩ := phaseC_spec
-        (normPhaseB ls (normChains ls cs.size (maxLit + 2)).2 cs.size
-          (normChains_next ls cs.size (maxLit + 2) hL) cs
-          (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl).1 ls cs.size (maxLit + 2) o1 hL
-      rw [← o2, R_filter',
-        R_merge_all _ _ _ rfl (filter_live_all _) (noComp_of_II _ ls cs.size o1 (o3 hnb'))]
-      exact ⟨c1, c2, rfl⟩
+    · split
+      · rename_i ds inv hR
+        have hB := denseRename_bound ls ds inv hR
+        obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
+        obtain ⟨e1, e2, e3⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _
+          (fun k => by have := hB k; omega) (by rw [hds]; exact hA1)
+        obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
+        generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 e3
+        obtain ⟨outC, outD, d', b⟩ := r
+        simp only at e1 e2 e3 ⊢
+        rw [hdec, R_ren (fun k => inv[k]!) _ hinj _ _ deg rfl hvars]
+        refine ⟨by simp [e1], ?_, e3⟩
+        rw [decA_mapRen _ _ _ (Nat.le_of_eq e1), e2]
+      · obtain ⟨g1, g2, g3⟩ := normalizeArraysGeneral_eq cs ls deg hA1
+        exact ⟨g1, g2, g3⟩
 /-- Every `normalizeConstrFast` input decodes to the original terms. -/
 theorem decA_encode (c : Sat.PB.Constr) :
     decA (c.terms.toArray.map (·.1)) (c.terms.toArray.map (litCode ·.2)) = c.terms := by

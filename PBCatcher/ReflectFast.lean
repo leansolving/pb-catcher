@@ -104,9 +104,9 @@ structure FBoolCheckState where
   idxCount : Nat := 0
   deriving Inhabited
 
-/-- `true` iff the term list is a block: no zero coefficient, no repeated
-literal, no complementary pair. -/
-def isBlock (coeffs lits : Array Nat) : Bool := Id.run do
+/-- `isBlock` on literal codes below `n² + 8` (a bitmap of size `maxLit + 2`),
+otherwise a pairwise O(n²) scan. -/
+def isBlockDense (coeffs lits : Array Nat) : Bool := Id.run do
   let n := coeffs.size
   if n == 0 then return true
   let mut maxLit := 0
@@ -126,6 +126,27 @@ def isBlock (coeffs lits : Array Nat) : Bool := Id.run do
     if seen[l]! || seen[l ^^^ 1]! then return false
     seen := seen.set! l true
   return true
+
+/-- Largest literal code (`0` for none). -/
+def maxCode (lits : Array Nat) : Nat := lits.foldl max 0
+
+/-- `true` iff the literal codes of a constraint with `n` terms are used
+directly by the linear-time paths (`isBlock`, `normalizeTwoBlocks`): few
+terms, or codes dense enough for scratch arrays of size `maxCode + 2`.
+Otherwise the codes are renamed densely first (`PBCatcher.denseRename`). -/
+@[inline] def keepCodes (n : Nat) (lits : Array Nat) : Bool :=
+  n < PBCatcher.normRenameMinLen || n != lits.size ||
+    PBCatcher.normDenseOk n (maxCode lits + 2)
+
+/-- `true` iff the term list is a block: no zero coefficient, no repeated
+literal, no complementary pair. Sparse literal codes are renamed densely
+(`PBCatcher.denseRename`), which keeps equality and complementarity of the
+codes, so the test is linear in the number of terms. -/
+def isBlock (coeffs lits : Array Nat) : Bool :=
+  if keepCodes coeffs.size lits then isBlockDense coeffs lits
+  else match PBCatcher.denseRename lits with
+    | some (ds, _) => isBlockDense coeffs ds
+    | none => isBlockDense coeffs lits
 
 /-- `split` value for a term list: `size` if it is a block, else `0`. -/
 def blockOf (coeffs lits : Array Nat) : Nat :=
@@ -290,8 +311,9 @@ merged into their first occurrence, i.e. each `c2` term whose literal occurs
 in `c1` is added to that `c1` term. The result lists the surviving `c1`
 terms in order, then the surviving `c2` terms in order. A blocked pair, or
 sparse literal codes, fall back to `PBCatcher.normalizeArraysCore` on the
-unmodified constraint; partial cancellations are discarded. -/
-def normalizeTwoBlocks (c : FConstr) : FConstr := Id.run do
+unmodified constraint; partial cancellations are discarded. The index array
+has size `maxLit + 2`; `normalizeTwoBlocks` renames sparse codes first. -/
+def normalizeTwoBlocksDense (c : FConstr) : FConstr := Id.run do
   let n := c.coeffs.size
   let split := c.split
   let n2 := n - split
@@ -338,6 +360,17 @@ def normalizeTwoBlocks (c : FConstr) : FConstr := Id.run do
       outC := outC.push b
       outL := outL.push c.lits[j]!
   return ⟨outC, outL, deg, outC.size⟩
+
+/-- Exact normalization of a two-block constraint: `normalizeTwoBlocksDense`,
+on densely renamed literal codes when the codes are sparse (the output codes
+are mapped back), so the time is linear in the number of terms. -/
+def normalizeTwoBlocks (c : FConstr) : FConstr :=
+  if keepCodes c.coeffs.size c.lits then normalizeTwoBlocksDense c
+  else match PBCatcher.denseRename c.lits with
+    | some (ds, inv) =>
+      let r := normalizeTwoBlocksDense { c with lits := ds }
+      { r with lits := r.lits.map (PBCatcher.renCode inv) }
+    | none => normalizeTwoBlocksDense c
 
 /-- Exact simulation of `PBCatcher.normalizeConstr`, dispatching on the known
 structure: identity on a block, linear merge for two blocks, otherwise the

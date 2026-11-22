@@ -37,7 +37,8 @@ def refNegate (c : Constr) : Constr := c.negate
 operands for `add`. Weakening (like division and saturation) normalizes
 first, as in the checkers; the variable may be absent from the constraint
 or have a coefficient above the degree. -/
-def step (r : Rng) (pool : Array (Constr × FConstr)) (f : FConstr) (c : Constr) :
+def step (r : Rng) (pool : Array (Constr × FConstr)) (f : FConstr) (c : Constr)
+    (wv : Nat := 5) (mapV : Nat → Nat := id) :
     Option (FConstr × Constr) × Rng := Id.run do
   let (op, r1) := r.below 10
   let mut r := r1
@@ -58,7 +59,8 @@ def step (r : Rng) (pool : Array (Constr × FConstr)) (f : FConstr) (c : Constr)
     return (some (saturateFConstr (normalizeFConstr f),
       PBCatcher.saturateConstr (refNormalize c)), r)
   | 4 =>
-    let (v, r2) := r.below 5; r := r2
+    let (v, r2) := r.below wv; r := r2
+    let v := mapV v
     return (some (weakenFConstr (normalizeFConstr f) v,
       PBCatcher.weakenConstr (refNormalize c) v), r)
   | 5 =>
@@ -74,24 +76,35 @@ def step (r : Rng) (pool : Array (Constr × FConstr)) (f : FConstr) (c : Constr)
   | _ =>
     return (some (normalizeFConstr f, refNormalize c), r)
 
-def runSeq (seed : UInt64) (rounds len : Nat) : IO Unit := do
+/-- Rename the variables of a constraint by `mapV`. -/
+def mapConstr (mapV : Nat → Nat) (c : Constr) : Constr :=
+  ⟨c.terms.map fun (a, l) => (a, match l with | .pos v => .pos (mapV v) | .neg v => .neg (mapV v)),
+    c.degree⟩
+
+/-- Random operation sequences on constraints of up to `maxLen` terms over
+`nv` variables, renamed by `mapV` (an injective map to large indices makes
+the literal codes sparse, so the fast paths rename them densely). -/
+def runSeq (seed : UInt64) (rounds len : Nat) (nv : Nat := 3) (maxLen : Nat := 6)
+    (mapV : Nat → Nat := id) : IO Unit := do
   let mut r : Rng := ⟨seed⟩
   let mut checked := 0
   for _ in [:rounds] do
     -- a pool of random constraints, some normalized (blocks), some raw
     let mut pool : Array (Constr × FConstr) := #[]
     for k in [:4] do
-      let (c, r') := randConstr r 3 4 6 6
+      let (c, r') := randConstr r nv 4 6 maxLen
       r := r'
+      let c := mapConstr mapV c
       let f := toFConstr c
       if k % 2 == 0 then pool := pool.push (c, f)
       else pool := pool.push (refNormalize c, normalizeFConstr f)
-    let (c0, r0) := randConstr r 3 4 6 6
+    let (c0, r0) := randConstr r nv 4 6 maxLen
     r := r0
+    let c0 := mapConstr mapV c0
     let mut f := toFConstr c0
     let mut c := c0
     for _ in [:len] do
-      let (res, r') := step r pool f c
+      let (res, r') := step r pool f c (if nv == 3 then 5 else nv) mapV
       r := r'
       match res with
       | none => pure ()
@@ -286,6 +299,10 @@ open PBCatcher.Tests.FastConstr in
   runSeq 11 800 12
   runSeq 12 800 20
   runSeq 13 500 30
+  -- sparse literal codes (variables up to about 10^6): the renaming paths of
+  -- `normalizeArraysCore`, `normalizeTwoBlocks` and `isBlock`
+  runSeq 14 600 20 40 50 (fun v => 24593 * v + 1000)
+  runSeq 15 300 30 12 30 (fun v => 99991 * v + 7)
   runRup 21 20000
   runRup 22 20000
   runCuts 31 10000
