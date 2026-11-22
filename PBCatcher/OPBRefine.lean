@@ -2390,4 +2390,166 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
       simp [splitLines, readLines, readLine, tokens, Agree]; exact hS
 termination_by n => n
 
+/-- The initial parser state, as lists. -/
+def RState.init : RState := ⟨[], none, [], 0⟩
+
+theorem parseWith_agree (s : String) (base : Nat) :
+    Agree (OPB.parseWith s base) (readFile s)
+      (fun st sts => StRel base st (sts.foldl (stmtStep base) RState.init)) := by
+  unfold OPB.parseWith readFile
+  exact lines_agree s base _ _ _ rfl (Pos.start s)
+    ⟨namesOK_empty base, fun k hk => by simp at hk, rfl, rfl, rfl⟩
+
+/-! ### From the parser's fold to the specification's normal form -/
+
+theorem nameStep_fold_ext : ∀ (l : List String) (seen : List String),
+    ∃ extra, l.foldl nameStep seen = seen ++ extra
+  | [], seen => ⟨[], by simp⟩
+  | x :: l, seen => by
+    obtain ⟨e1, h1⟩ := nameStep_fold_ext l (nameStep seen x)
+    simp only [List.foldl_cons, h1]
+    unfold nameStep
+    split
+    · exact ⟨x :: e1, by simp⟩
+    · exact ⟨e1, rfl⟩
+
+theorem idxB_ext {b : Nat} {seen fin : List String} (h : ∃ extra, fin = seen ++ extra) {x : String}
+    (hx : (xIndex? x).isSome ∨ x ∈ seen) : idxB b seen x = idxB b fin x := by
+  obtain ⟨extra, rfl⟩ := h
+  unfold idxB
+  cases hxi : xIndex? x with
+  | some i => rfl
+  | none =>
+    simp only [hxi, Option.isSome_none, Bool.false_eq_true, false_or] at hx
+    rw [List.idxOf_append, if_pos hx]
+
+theorem mem_nameStep (seen : List String) (x : String) :
+    (xIndex? x).isSome ∨ x ∈ nameStep seen x := by
+  unfold nameStep
+  cases hxi : xIndex? x with
+  | some i => left; rfl
+  | none =>
+    right
+    split <;> simp_all
+
+theorem ext_trans {a b c : List String} (h1 : ∃ e, b = a ++ e) (h2 : ∃ e, c = b ++ e) :
+    ∃ e, c = a ++ e := by
+  obtain ⟨e1, rfl⟩ := h1; obtain ⟨e2, rfl⟩ := h2; exact ⟨e1 ++ e2, by simp⟩
+
+theorem lit_congr {f g : String → Nat} {t : RawTerm} (h : f t.name = g t.name) :
+    t.lit f = t.lit g := by simp [RawTerm.lit, h]
+
+/-- The negative and positive parts of the coefficients. -/
+def negAbs (ts : List RawTerm) : Nat := (ts.map fun t => if t.coeff < 0 then t.coeff.natAbs else 0).sum
+def posAbs (ts : List RawTerm) : Nat := (ts.map fun t => if t.coeff < 0 then 0 else t.coeff.natAbs).sum
+
+theorem terms_fold (b : Nat) : ∀ (ts : List RawTerm) (A0 : Acc),
+    let A := ts.foldl (stepAcc b) A0
+    A.seen = (ts.map (·.name)).foldl nameStep A0.seen ∧
+    A.maxX = (ts.map (·.name)).foldl xStep A0.maxX ∧
+    A.nsum = A0.nsum + negAbs ts ∧ A.psum = A0.psum + posAbs ts ∧
+    ∀ fin, (∃ e, fin = A.seen ++ e) →
+      A.acc = (ts.map fun t => normTerm t.coeff (t.lit (idxB b fin))).reverse ++ A0.acc
+  | [], A0 => by simp [negAbs, posAbs]
+  | t :: ts, A0 => by
+    obtain ⟨h1, h2, h3, h4, h5⟩ := terms_fold b ts (stepAcc b A0 t)
+    simp only [List.foldl_cons, List.map_cons]
+    refine ⟨h1, h2, ?_, ?_, fun fin hfin => ?_⟩
+    · rw [h3]; simp only [stepAcc, negAbs, List.map_cons, List.sum_cons]; split <;> omega
+    · rw [h4]; simp only [stepAcc, posAbs, List.map_cons, List.sum_cons]; split <;> omega
+    · rw [h5 fin hfin]
+      simp only [stepAcc, List.reverse_cons, List.append_assoc, List.singleton_append]
+      congr 2
+      rw [lit_congr (idxB_ext (ext_trans (by rw [h1]; exact nameStep_fold_ext _ _) hfin)
+        (mem_nameStep A0.seen t.name))]
+
+theorem normTerm_neg (c : Int) (l : Sat.PB.Literal) : normTerm (-c) l = flipT (normTerm c l) := by
+  unfold normTerm flipT
+  rcases Int.lt_trichotomy c 0 with h | h | h
+  · rw [if_pos (by omega : (0 : Int) ≤ -c), if_neg (by omega : ¬ (0 : Int) ≤ c)]
+    rw [if_neg (by simp; omega)]
+    cases l <;> rfl
+  · subst h; simp
+  · rw [if_neg (by omega : ¬ (0 : Int) ≤ -c), if_pos (by omega : (0 : Int) ≤ c)]
+    rw [if_neg (by simp; omega), Int.neg_neg]
+
+theorem negAbs_negTerms (ts : List RawTerm) : negAbs (negTerms ts) = posAbs ts := by
+  induction ts with
+  | nil => rfl
+  | cons t ts ih =>
+    simp only [negAbs, posAbs, negTerms, List.map_cons, List.sum_cons] at ih ⊢
+    rw [ih]; congr 1; split <;> split <;> omega
+
+theorem negSum_eq (ts : List RawTerm) : negSum ts = -(negAbs ts : Int) := by
+  induction ts with
+  | nil => simp [negSum, negAbs]
+  | cons t ts ih =>
+    simp only [negSum, negAbs, List.map_cons, List.sum_cons] at ih ⊢
+    rw [ih]; split <;> omega
+
+theorem negSum_negTerms (ts : List RawTerm) : negSum (negTerms ts) = -(posAbs ts : Int) := by
+  induction ts with
+  | nil => simp [negSum, posAbs, negTerms]
+  | cons t ts ih =>
+    simp only [negSum, posAbs, negTerms, List.map_cons, List.sum_cons] at ih ⊢
+    rw [ih]; split <;> omega
+
+theorem map_negTerms (F : String → Nat) (ts : List RawTerm) :
+    (negTerms ts).map (fun t => normTerm t.coeff (t.lit F)) =
+      (ts.map fun t => normTerm t.coeff (t.lit F)).map flipT := by
+  simp [negTerms, normTerm_neg, RawTerm.lit]
+
+theorem stmts_fold (b : Nat) : ∀ (sts : List Stmt) (S : RState),
+    let R := sts.foldl (stmtStep b) S
+    R.seen = (termNames sts).foldl nameStep S.seen ∧
+    R.maxX = (termNames sts).foldl xStep S.maxX ∧
+    ∀ fin, (∃ e, fin = R.seen ++ e) →
+      R.constrs = S.constrs ++ sts.flatMap (normStmt (idxB b fin)) ∧
+      R.objective = ((lastObjective sts).map (normObjective (idxB b fin))).or S.objective
+  | [], S => by simp [termNames, lastObjective]
+  | st :: sts, S => by
+    obtain ⟨h1, h2, h3⟩ := stmts_fold b sts (stmtStep b S st)
+    have hT : ∀ (ts : List RawTerm), termNames (st :: sts) = ts.map (·.name) ++ termNames sts →
+        True := fun _ _ => trivial
+    simp only [List.foldl_cons]
+    have htn : termNames (st :: sts) = st.terms.map (·.name) ++ termNames sts := by
+      simp [termNames]
+    obtain ⟨a1, a2, a3, a4, a5⟩ := terms_fold b st.terms ⟨[], 0, 0, S.seen, S.maxX⟩
+    have hseen : (stmtStep b S st).seen = (st.terms.map (·.name)).foldl nameStep S.seen := by
+      cases st <;> simp only [stmtStep, Stmt.terms] at a1 ⊢ <;> exact a1
+    have hmax : (stmtStep b S st).maxX = (st.terms.map (·.name)).foldl xStep S.maxX := by
+      cases st <;> simp only [stmtStep, Stmt.terms] at a2 ⊢ <;> exact a2
+    refine ⟨by rw [h1, htn, List.foldl_append, hseen], by rw [h2, htn, List.foldl_append, hmax],
+      fun fin hfin => ?_⟩
+    obtain ⟨h3a, h3b⟩ := h3 fin hfin
+    have hfin' : ∃ e, fin = (st.terms.foldl (stepAcc b) ⟨[], 0, 0, S.seen, S.maxX⟩).seen ++ e := by
+      refine ext_trans ?_ hfin
+      rw [h1, a1, hseen]
+      exact nameStep_fold_ext _ _
+    have hacc := a5 fin hfin'
+    simp only [List.append_nil] at hacc
+    rw [h3a, h3b]
+    cases st with
+    | constraint ts r d =>
+      simp only [Stmt.terms] at hacc a3 a4
+      refine ⟨?_, ?_⟩
+      · simp only [stmtStep, List.flatMap_cons, List.append_assoc]
+        congr 2
+        simp only [finishConstr, hacc, a3, a4, List.reverse_reverse, Nat.zero_add]
+        cases r <;> simp [normStmt, geForm, negSum_negTerms, negSum_eq, negAbs_negTerms, map_negTerms] <;>
+          (try constructor) <;> (try congr 1) <;> omega
+      · simp only [stmtStep, lastObjective]
+    | objective m ts k =>
+      simp only [Stmt.terms] at hacc a3 a4
+      refine ⟨?_, ?_⟩
+      · simp [stmtStep, normStmt]
+      · simp only [stmtStep, lastObjective]
+        cases hl : lastObjective sts with
+        | some o => simp
+        | none =>
+          simp only [Option.map_none, Option.none_or, Option.or_some, Option.map_some]
+          congr 1
+          simp only [finishObj, normObjective, hacc, a3, a4, List.reverse_reverse, Nat.zero_add]
+          cases m <;> simp [negSum_negTerms, negSum_eq, negAbs_negTerms, map_negTerms] <;> omega
+
 end PBCatcher.OPBRefine
