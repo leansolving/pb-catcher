@@ -19,6 +19,7 @@ import PBCatcher.StepRefine
 import PBCatcher.ReflectCmd
 import PBCatcher.OPBSpec
 import PBCatcher.OPBSemantics
+import PBCatcher.OPBRefine
 
 -- Tests (kernel rules + reflection checker)
 import PBCatcher.Tests.Basic

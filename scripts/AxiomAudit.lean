@@ -80,7 +80,21 @@ def strictTheorems : List Name :=
    `PBCatcher.Reflect.Fast.StepRefine.checkProofBoolFast_sound,
    `PBCatcher.Reflect.Fast.StepRefine.checkProofClaimBoolFast_sound,
    `PBCatcher.NormRefine.normalizeConstrFast_eq,
-   `PBCatcher.NormRefine.normalizeConstr_eq_fast]
+   `PBCatcher.NormRefine.normalizeConstr_eq_fast,
+   -- the OPB parser refines the specification (`PBCatcher/OPBRefine.lean`), and
+   -- the normal form preserves the meaning (`PBCatcher/OPBSemantics.lean`)
+   `PBCatcher.OPBRefine.parseOPBNamed_toOption,
+   `PBCatcher.OPBRefine.parseOPBNamed_denotes,
+   `PBCatcher.OPBRefine.parseOPBNamed_of_denotes,
+   `PBCatcher.OPBRefine.parseOPBNamed_unsat,
+   `PBCatcher.OPBRefine.parseOPBNamed_claim,
+   `PBCatcher.OPBSpec.normStmt_sat_iff,
+   `PBCatcher.OPBSpec.normObjective_value,
+   `PBCatcher.OPBSpec.varIndex_injOn,
+   `PBCatcher.OPBSpec.OPBDenotes.unsat,
+   `PBCatcher.OPBSpec.OPBDenotes.satisfiable,
+   `PBCatcher.OPBSpec.OPBDenotes.bounds,
+   `PBCatcher.OPBSpec.OPBDenotes.claim]
 
 /-- The list normalizer and the proof-side definition that calls it. Compiled
 code may call them only from themselves and their compiler-generated

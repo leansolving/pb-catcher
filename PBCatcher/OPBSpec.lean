@@ -13,20 +13,27 @@ A declarative reading of an OPB file, to be compared with the byte-level parser
 The definitions work on the characters of the file (`String.toList`), by
 structural or length-decreasing recursion over lists, without arrays or caches.
 
-* §1 Lexical layer: lines, blank and comment lines, tokens (the trusted part).
+* §1 Lexical layer: lines, blank and comment lines, tokens.
 * §2 Raw statements: objective and constraint lines with signed integer
-  coefficients and named literals (trusted).
+  coefficients and named literals.
 * §3 Meaning of a raw statement for an assignment of the variable names, over
-  the integers (trusted: the textbook semantics of the format).
+  the integers (the textbook semantics of the format), and the file-level
+  statements `OPBUnsat`, `OPBSatisfiable`, `OPBBounds`.
 * §4 Variable table: `x<N>` is index `N-1`, other names follow in order of
-  first appearance (trusted).
+  first appearance; the parser's numbering.
 * §5 Normal form: the map from raw statements to the checker's `Sat.PB.Constr`
-  (`Σ aᵢ·lᵢ ≥ d` with natural numbers) and to `PBCatcher.OPBObjective`. This
-  part is *not* trusted: `PBCatcher/OPBRefine.lean` proves that it preserves the
-  meaning of §3.
+  (`Σ aᵢ·lᵢ ≥ d` with natural numbers) and to `PBCatcher.OPBObjective`.
 
 `OPBDenotes s I` says that `I` is the instance the specification reads from the
-text `s`.
+text `s` (§1, §2, §4, §5).
+
+What a reader must trust: a theorem stated with `OPBUnsat`, `OPBSatisfiable`
+or `OPBBounds` mentions only §1 to §3. §4 and §5 enter only through
+`OPBDenotes`, an intermediate: `PBCatcher/OPBSemantics.lean` proves that §5
+preserves the meaning of §3 and that the table of §4 is injective on the names
+of the file, so the checker's statements about the instance transfer to the
+text (`OPBDenotes.claim`), and `PBCatcher/OPBRefine.lean` proves that the parser
+computes `OPBDenotes` (`parseOPBNamed_toOption`).
 -/
 
 namespace PBCatcher.OPBSpec
@@ -267,7 +274,7 @@ def OPBBounds (s : String) (lb ub : Option Int) : Prop :=
      | none => True
      | some ub => ∃ ρ, Solution sts ρ ∧ minValue sts ρ ≤ ub)
 
-/-! ## §4 Variable table -/
+/-! ## §4 Variable table (used by `OPBDenotes`, not by the statements of §3) -/
 
 /-- `x<N>` with `N ≥ 1` written in decimal without leading zeros: `some (N-1)`. -/
 def xIndex? (x : String) : Option Nat :=
@@ -307,7 +314,7 @@ def varIndex (sts : List Stmt) (x : String) : Nat :=
 def nameTable (sts : List Stmt) : List (String × Nat) :=
   (otherNames sts).mapIdx fun i x => (x, xBound sts + i)
 
-/-! ## §5 Normal form (not trusted: `OPBRefine` proves that it preserves §3) -/
+/-! ## §5 Normal form (`OPBSemantics` proves that it preserves §3) -/
 
 /-- The literal of a term under the index map `idx`. -/
 def RawTerm.lit (idx : String → Nat) (t : RawTerm) : Literal :=
