@@ -813,7 +813,7 @@ private def k331_coloring5 : Nat → Nat
 theorem k331_eq5_exists :
     hasEquitableColoring k331 5 :=
   witness_eq_coloring k331 5 k331_coloring5
-    (by native_decide)
+    (by decide)
 
 -- Edge endpoints are vertices (needed by the exhaustive search).
 private theorem k331_edges_valid :
@@ -823,7 +823,8 @@ private theorem k331_edges_valid :
 
 /-- No equitable k-coloring for k < 5: k = 4 from the kernel
     proof above, k ≤ 3 by exhaustive search (at most 3^7 colorings;
-    kernel `decide` up to k = 2, `native_decide` for k = 3). -/
+    `decide` up to k = 2; for k = 3, `decide +kernel`, since the 3^7 cases
+    exceed the default recursion depth of the elaborator's `decide`). -/
 theorem k331_no_eq_lt5 :
     ∀ k, k < 5 → ¬hasEquitableColoring k331 k
   | 0, _ => no_eq_coloring_of_exhaustive k331 0
@@ -833,7 +834,7 @@ theorem k331_no_eq_lt5 :
   | 2, _ => no_eq_coloring_of_exhaustive k331 2
       k331_edges_valid (by decide)
   | 3, _ => no_eq_coloring_of_exhaustive k331 3
-      k331_edges_valid (by native_decide)
+      k331_edges_valid (by decide +kernel)
   | 4, _ => k331_no_eq4
   | _ + 5, _ => by omega
 

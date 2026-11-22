@@ -67,6 +67,14 @@ theorem n8 : Fast.checkProofBoolFast #[] 0 [] [] "" = false := by native_decide
 -- P1: an ordinary `native_decide` check.
 theorem p1 : (2 : Nat) + 2 = 4 := by native_decide
 
+-- P2, P3: `native_decide` on witness checks of the applications, whose
+-- definition bodies the classifier walks without reaching a checker. The
+-- project's own witness checks use kernel evaluation (`decide`).
+theorem p2 : IndependentSet.checkIndependent (IndependentSet.paley 13)
+    (fun | 0 | 2 | 8 => true | _ => false) = true := by native_decide
+theorem p3 : Schur.checkSchurFree 4 (fun | 1 | 4 => true | _ => false) = true := by
+  native_decide
+
 /-- What a control's native axioms must classify as: `none` = rejected. -/
 def controls : List (Name × Option NativeKind) :=
   [(``«_native».fake.ax_1, none),
@@ -78,8 +86,8 @@ def controls : List (Name × Option NativeKind) :=
    (``n7, none),
    (``n8, none),
    (``p1, some .decide),
-   (``PaleyShowcase.paley13_has_is3, some .decide),
-   (``Schur.schur4_exists, some .decide),
+   (``p2, some .decide),
+   (``p3, some .decide),
    (``PaleyShowcase.paley13_no_is4, some .fast),
    (``ChromaticShowcase.petersen_chi, some .fast)]
 

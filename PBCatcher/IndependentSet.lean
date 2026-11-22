@@ -267,6 +267,35 @@ theorem witness_indset (g : Graph) (k : Nat) (f : Nat → Bool)
     hasIndependentSet g k :=
   ⟨f, checkIndependent_spec g f hindep, checkSize_spec g.numVerts k f hsize⟩
 
+/-- Independence check for `paley p` that the kernel evaluates cheaply: it tests
+    only the pairs of selected vertices instead of building the edge list
+    (`checkIndependent (paley 101) f` by `decide +kernel` takes about 13 s). -/
+private def paleyIndepCheck (p : Nat) (f : Nat → Bool) : Bool :=
+  let s := (List.range p).filter f
+  s.all fun i => s.all fun j => !(i < j && isQuadResidue ((p + j - i) % p) p)
+
+private theorem checkIndependent_paley (p : Nat) (f : Nat → Bool)
+    (h : paleyIndepCheck p f = true) : checkIndependent (paley p) f = true := by
+  simp only [paleyIndepCheck, List.all_eq_true, List.mem_filter, List.mem_range] at h
+  simp only [checkIndependent, paley, List.all_eq_true, List.mem_flatMap, List.mem_range,
+    List.mem_filterMap]
+  rintro ⟨u, v⟩ ⟨i, hi, j, hj, hij⟩
+  split at hij
+  · rename_i hc
+    cases hij
+    cases hu : f u <;> cases hv : f v <;> simp
+    have := h u ⟨hi, hu⟩ v ⟨hj, hv⟩
+    simp [hc] at this
+  · cases hij
+
+/-- Witness for a lower bound on the independence number of a Paley graph,
+    checked by kernel evaluation of `paleyIndepCheck`. -/
+private theorem witness_indset_paley (p k : Nat) (f : Nat → Bool)
+    (hindep : paleyIndepCheck p f = true)
+    (hsize : checkSize (paley p).numVerts k f = true) :
+    hasIndependentSet (paley p) k :=
+  witness_indset (paley p) k f (checkIndependent_paley p f hindep) hsize
+
 -- Elaboration command
 
 open Lean Lean.Meta Lean.Elab Lean.Elab.Command
@@ -531,7 +560,7 @@ end IndependentSet
 -- ============================================================
 -- Paley graph independence numbers
 -- Upper bounds via reflection checker (pre-computed OPB + kernel proofs).
--- Lower bounds via explicit witnesses checked by native_decide.
+-- Lower bounds via explicit witnesses checked by kernel evaluation (`decide`).
 -- ============================================================
 
 namespace PaleyShowcase
@@ -546,8 +575,8 @@ open IndependentSet
 independent_set_reflect paley13_no_is4 (paley 13) 4
   "applications/paley/Paley_13_kernel.pbp"
 theorem paley13_has_is3 : hasIndependentSet (paley 13) 3 :=
-  witness_indset (paley 13) 3 (fun | 0 | 2 | 8 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 13 3 (fun | 0 | 2 | 8 => true | _ => false)
+    (by decide) (by decide)
 theorem paley13_alpha : independenceNumber (paley 13) 3 :=
   ⟨paley13_has_is3, paley13_no_is4⟩
 
@@ -555,8 +584,8 @@ theorem paley13_alpha : independenceNumber (paley 13) 3 :=
 independent_set_reflect paley17_no_is4 (paley 17) 4
   "applications/paley/Paley_17_kernel.pbp"
 theorem paley17_has_is3 : hasIndependentSet (paley 17) 3 :=
-  witness_indset (paley 17) 3 (fun | 10 | 13 | 16 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 17 3 (fun | 10 | 13 | 16 => true | _ => false)
+    (by decide) (by decide)
 theorem paley17_alpha : independenceNumber (paley 17) 3 :=
   ⟨paley17_has_is3, paley17_no_is4⟩
 
@@ -564,8 +593,8 @@ theorem paley17_alpha : independenceNumber (paley 17) 3 :=
 independent_set_reflect paley29_no_is5 (paley 29) 5
   "applications/paley/Paley_29_kernel.pbp"
 theorem paley29_has_is4 : hasIndependentSet (paley 29) 4 :=
-  witness_indset (paley 29) 4 (fun | 1 | 12 | 15 | 27 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 29 4 (fun | 1 | 12 | 15 | 27 => true | _ => false)
+    (by decide) (by decide)
 theorem paley29_alpha : independenceNumber (paley 29) 4 :=
   ⟨paley29_has_is4, paley29_no_is5⟩
 
@@ -573,8 +602,8 @@ theorem paley29_alpha : independenceNumber (paley 29) 4 :=
 independent_set_reflect paley37_no_is5 (paley 37) 5
   "applications/paley/Paley_37_kernel.pbp"
 theorem paley37_has_is4 : hasIndependentSet (paley 37) 4 :=
-  witness_indset (paley 37) 4 (fun | 22 | 28 | 30 | 36 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 37 4 (fun | 22 | 28 | 30 | 36 => true | _ => false)
+    (by decide) (by decide)
 theorem paley37_alpha : independenceNumber (paley 37) 4 :=
   ⟨paley37_has_is4, paley37_no_is5⟩
 
@@ -582,8 +611,8 @@ theorem paley37_alpha : independenceNumber (paley 37) 4 :=
 independent_set_reflect paley41_no_is6 (paley 41) 6
   "applications/paley/Paley_41_kernel.pbp"
 theorem paley41_has_is5 : hasIndependentSet (paley 41) 5 :=
-  witness_indset (paley 41) 5 (fun | 7 | 20 | 31 | 34 | 37 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 41 5 (fun | 7 | 20 | 31 | 34 | 37 => true | _ => false)
+    (by decide) (by decide)
 theorem paley41_alpha : independenceNumber (paley 41) 5 :=
   ⟨paley41_has_is5, paley41_no_is6⟩
 
@@ -591,8 +620,8 @@ theorem paley41_alpha : independenceNumber (paley 41) 5 :=
 independent_set_reflect paley53_no_is6 (paley 53) 6
   "applications/paley/Paley_53_kernel.pbp"
 theorem paley53_has_is5 : hasIndependentSet (paley 53) 5 :=
-  witness_indset (paley 53) 5 (fun | 16 | 24 | 43 | 46 | 51 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 53 5 (fun | 16 | 24 | 43 | 46 | 51 => true | _ => false)
+    (by decide) (by decide)
 theorem paley53_alpha : independenceNumber (paley 53) 5 :=
   ⟨paley53_has_is5, paley53_no_is6⟩
 
@@ -600,8 +629,8 @@ theorem paley53_alpha : independenceNumber (paley 53) 5 :=
 independent_set_reflect paley61_no_is6 (paley 61) 6
   "applications/paley/Paley_61_kernel.pbp"
 theorem paley61_has_is5 : hasIndependentSet (paley 61) 5 :=
-  witness_indset (paley 61) 5 (fun | 1 | 9 | 33 | 39 | 41 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 61 5 (fun | 1 | 9 | 33 | 39 | 41 => true | _ => false)
+    (by decide) (by decide)
 theorem paley61_alpha : independenceNumber (paley 61) 5 :=
   ⟨paley61_has_is5, paley61_no_is6⟩
 
@@ -609,8 +638,8 @@ theorem paley61_alpha : independenceNumber (paley 61) 5 :=
 independent_set_reflect paley73_no_is6 (paley 73) 6
   "applications/paley/Paley_73_kernel.pbp"
 theorem paley73_has_is5 : hasIndependentSet (paley 73) 5 :=
-  witness_indset (paley 73) 5 (fun | 0 | 5 | 10 | 15 | 20 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 73 5 (fun | 0 | 5 | 10 | 15 | 20 => true | _ => false)
+    (by decide) (by decide)
 theorem paley73_alpha : independenceNumber (paley 73) 5 :=
   ⟨paley73_has_is5, paley73_no_is6⟩
 
@@ -618,8 +647,8 @@ theorem paley73_alpha : independenceNumber (paley 73) 5 :=
 independent_set_reflect paley89_no_is6 (paley 89) 6
   "applications/paley/Paley_89_kernel.pbp"
 theorem paley89_has_is5 : hasIndependentSet (paley 89) 5 :=
-  witness_indset (paley 89) 5 (fun | 0 | 3 | 6 | 29 | 41 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 89 5 (fun | 0 | 3 | 6 | 29 | 41 => true | _ => false)
+    (by decide) (by decide)
 theorem paley89_alpha : independenceNumber (paley 89) 5 :=
   ⟨paley89_has_is5, paley89_no_is6⟩
 
@@ -627,8 +656,8 @@ theorem paley89_alpha : independenceNumber (paley 89) 5 :=
 independent_set_reflect paley97_no_is7 (paley 97) 7
   "applications/paley/Paley_97_kernel.pbp"
 theorem paley97_has_is6 : hasIndependentSet (paley 97) 6 :=
-  witness_indset (paley 97) 6 (fun | 0 | 5 | 15 | 20 | 34 | 57 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 97 6 (fun | 0 | 5 | 15 | 20 | 34 | 57 => true | _ => false)
+    (by decide) (by decide)
 theorem paley97_alpha : independenceNumber (paley 97) 6 :=
   ⟨paley97_has_is6, paley97_no_is7⟩
 
@@ -636,8 +665,8 @@ theorem paley97_alpha : independenceNumber (paley 97) 6 :=
 independent_set_reflect paley101_no_is6 (paley 101) 6
   "applications/paley/Paley_101_kernel.pbp"
 theorem paley101_has_is5 : hasIndependentSet (paley 101) 5 :=
-  witness_indset (paley 101) 5 (fun | 74 | 82 | 89 | 92 | 100 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 101 5 (fun | 74 | 82 | 89 | 92 | 100 => true | _ => false)
+    (by decide) (by decide)
 theorem paley101_alpha : independenceNumber (paley 101) 5 :=
   ⟨paley101_has_is5, paley101_no_is6⟩
 

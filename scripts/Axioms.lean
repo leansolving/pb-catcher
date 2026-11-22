@@ -20,8 +20,10 @@ Every native axiom is classified by `PBCatcher.AxiomAudit.classifyNative`
 and either `e` is an application of the fast checker
 (`Fast.checkProofBoolFast` or `Fast.checkProofClaimBoolFast`), or `e` is a
 `Decidable.decide` term (`native_decide`) that does not reach any checker
-entry point or step loop through definition bodies (the witness and
-exhaustive-search checks of the applications). Any other native axiom fails
+entry point or step loop through definition bodies. The project itself has no
+native axiom of the second kind: the witness and exhaustive-search checks of
+the applications use kernel evaluation (`decide`, `decide +kernel`) and
+depend on no axiom. Any other native axiom fails
 the run. `scripts/AxiomsNeg.lean` checks that the classifier rejects
 forged and wrapped native axioms.
 -/
