@@ -308,4 +308,69 @@ theorem digitsVal_eq (s : String) (e : Nat) (he : e ≤ (bytes s.toList).length)
     simp
 termination_by e - i
 
+/-! ### Character predicates against byte predicates -/
+
+theorem high_of (P : UInt8 → Bool) (q : Bool) (h : ∀ n, n < 256 → 128 ≤ n → P n.toUInt8 = q) :
+    ∀ b : UInt8, 128 ≤ b.toNat → P b = q := fun b hb => by
+  have := h b.toNat b.toNat_lt hb
+  rwa [show b.toNat.toUInt8 = b from UInt8.ofNat_toNat] at this
+
+theorem char_beq_high {c : Char} (hc : 128 ≤ c.toNat) {d : Char} (hd : d.toNat < 128) :
+    (c == d) = false := by
+  apply beq_eq_false_iff_ne.mpr
+  intro h; subst h; omega
+
+theorem char_le_high {c : Char} (hc : 128 ≤ c.toNat) {d : Char} (hd : d.toNat < 128) :
+    decide (c ≤ d) = false := by
+  apply decide_eq_false
+  show ¬ c.val ≤ d.val
+  rw [UInt32.le_iff_toNat_le]
+  show ¬ c.toNat ≤ d.toNat
+  omega
+
+theorem char_ge_high {c : Char} (hc : 128 ≤ c.toNat) {d : Char} (hd : d.toNat < 128) :
+    decide (d ≤ c) = true := by
+  apply decide_eq_true
+  show d.val ≤ c.val
+  rw [UInt32.le_iff_toNat_le]
+  show d.toNat ≤ c.toNat
+  omega
+
+theorem isDigit_high {c : Char} (hc : 128 ≤ c.toNat) : c.isDigit = false := by
+  simp only [Char.isDigit, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  right
+  rw [UInt32.le_iff_toNat_le]
+  show ¬ c.toNat ≤ _
+  simp; omega
+
+theorem isVarStart_high {c : Char} (hc : 128 ≤ c.toNat) : isVarStart c = false := by
+  simp (disch := decide) only [isVarStart, char_le_high hc, char_beq_high hc, Bool.and_false,
+    Bool.or_false]
+
+theorem isVarChar_high {c : Char} (hc : 128 ≤ c.toNat) : isVarChar c = false := by
+  simp (disch := decide) only [isVarChar, isVarStart_high hc, isDigit_high hc,
+    char_beq_high hc, Bool.or_false]
+
+theorem compat_ws : Compat wsB isBlank :=
+  compat_of _ _ false (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc => by
+    simp (disch := decide) only [isBlank, char_beq_high hc, Bool.or_false]
+
+theorem compat_sep : Compat (fun b => !sepB b) (fun c => !isSep c) :=
+  compat_of _ _ true (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc => by
+    simp (disch := decide) only [isSep, char_beq_high hc, Bool.or_false, Bool.not_false]
+
+theorem compat_lf : Compat (fun b => !lfB b) (fun c => c != '\n') :=
+  compat_of _ _ true (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc => by
+    simp (disch := decide) only [bne, char_beq_high hc, Bool.not_false]
+
+theorem compat_digit : Compat digitB Char.isDigit :=
+  compat_of _ _ false (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc => isDigit_high hc
+
+theorem compat_var : Compat opbVarByte isVarChar :=
+  compat_of _ _ false (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc => isVarChar_high hc
+
+theorem compat_label : Compat labelB (fun c => isVarChar c && c != '-') :=
+  compat_of _ _ false (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc => by
+    simp [isVarChar_high hc]
+
 end PBCatcher.OPBRefine
