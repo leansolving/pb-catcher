@@ -2976,6 +2976,8 @@ structure OPBInstance where
   names : List (String × Nat)
   deriving Repr
 
+/-! #### Reference OPB parser (string based, not used at runtime) -/
+
 /-- End-of-line marker in the OPB token stream. -/
 private def opbEOL : String := "\n"
 
@@ -3043,16 +3045,12 @@ private def normIntTerms (terms : List (Int × Sat.PB.Literal)) :
       else (((-c).toNat, l.negate) :: acc, adj + c)
   (ts.reverse, adj)
 
-/-- Parse an OPB file (PB competition format, as VeriPB's `opb_parser.rs`):
-`*` comment lines, an optional `min:`/`max:` objective with an optional
-constant, constraints with `>=`, `<=` or `=` (an `=` constraint becomes its
-`≥` part followed by its `≤` part, which keeps VeriPB's constraint IDs),
-optional `@label` prefixes, and variable names matching VeriPB's `Var`
-token (see the module doc for the index assignment). Integers are
-`[+-]?[0-9]+`. Each statement is on one line of its own and ends with `;`;
-any other token is a parse error. A negative right-hand side is clamped to
-`0` after the adjustment for negative coefficients. -/
-def parseOPBNamed (s : String) : Except String OPBInstance := do
+/-- Reference OPB parser: the string-based implementation that
+`parseOPBNamed` replaced (token array from `opbTokens`, two passes). Not used
+at runtime; the differential tests (`Tests/OPBParse.lean`,
+`applications/difftest_opb.lean`) compare `parseOPBNamed` against it. Same
+language as `parseOPBNamed`. -/
+def parseOPBNamedRef (s : String) : Except String OPBInstance := do
   let toks := opbTokens s
   -- Pass 1: largest x<N> index, then named variables in order of appearance.
   let mut maxX := 0
@@ -3143,6 +3141,439 @@ def parseOPBNamed (s : String) : Except String OPBInstance := do
       else if rel == "<=" then constrs := constrs.push leq
       else constrs := (constrs.push geq).push leq
   return { numVars := nv, constrs, objective, names := order.toList }
+
+/-! #### Byte-level OPB parser
+
+`parseOPBNamed` reads the file once over its UTF-8 bytes (`byteAt`), without
+a list of lines, per-line copies, per-token strings or a token array; it
+builds the term lists of the constraints directly. All functions are total
+(recursion on the remaining byte count). The language is that of VeriPB's
+`opb_parser.rs` as `parseOPBNamedRef` reads it:
+
+* Lines are separated by LF. A line whose bytes are all space, tab or CR is
+  blank; a line whose first byte other than space, tab and CR is `*` is a
+  comment. Both are skipped. Every other line holds exactly one statement.
+* Within a statement line, a piece is a maximal run of bytes other than
+  space, tab, `;` and LF; `;` is a token of its own. CRs at either end of a
+  piece are dropped (a piece of CRs only is no token), a CR inside a piece
+  makes it invalid. A piece that starts with `>=`, `<=` or `=` and is longer
+  is the relation followed by the rest of the piece as the next token.
+* Statements, followed only by spaces, tabs and CRs up to the end of the line:
+
+      stmt  ::= ("min:" | "max:") (INT LIT)* [INT] ";"
+              | [LABEL] (INT LIT)* REL INT ";"
+      INT   ::= [+-]?[0-9]+
+      LIT   ::= "~"? VAR        VAR   ::= [a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+
+      LABEL ::= "@"[a-zA-Z0-9_^\[\]{}]+      REL ::= ">=" | "<=" | "="
+
+  A trailing INT of an objective is its constant. The last objective line
+  of the file counts.
+
+`x<N>` (`N ≥ 1` without leading zeros) is index `N-1`; every other variable
+name gets an index above the largest `x<N>` index, in order of first
+appearance. Since that largest index is known only at the end, a file that
+mixes named variables with `x<N>` is parsed a second time with the then known
+base index. -/
+
+namespace OPB
+
+/-- A token of an OPB statement line; positions are byte offsets. -/
+inductive Tok where
+  /-- End of the line: the LF at `pos`, or the end of the input (`pos = n`). -/
+  | eol (pos : Nat)
+  /-- `;`; the next token starts at `next`. -/
+  | semi (next : Nat)
+  /-- A piece `[a, e)` (CRs at its ends dropped); the next token starts at `next`. -/
+  | word (a e next : Nat)
+  /-- A piece that starts with a relation (`0`: `>=`, `1`: `<=`, `2`: `=`),
+  the rest `[ra, e)` of the piece (empty if the piece is the relation), and
+  the start `next` of the token after the piece. -/
+  | rel (k ra e next : Nat)
+
+/-- The first position `≥ i` whose byte is not a space, tab or CR (or the end). -/
+private def skipWs (s : String) (i : Nat) : Nat :=
+  if h : i < s.utf8ByteSize then
+    let b := byteAt s i
+    if b == 32 || b == 9 || b == 13 then skipWs s (i + 1) else i
+  else i
+termination_by s.utf8ByteSize - i
+
+/-- The end of the piece at `i`: the first position `≥ i` whose byte is a
+space, tab, `;` or LF (or the end). -/
+private def pieceEnd (s : String) (i : Nat) : Nat :=
+  if h : i < s.utf8ByteSize then
+    let b := byteAt s i
+    if b == 32 || b == 9 || b == 59 || b == 10 then i else pieceEnd s (i + 1)
+  else i
+termination_by s.utf8ByteSize - i
+
+/-- The first position `≥ i` whose byte is LF (or the end). -/
+private def lineEnd (s : String) (i : Nat) : Nat :=
+  if h : i < s.utf8ByteSize then
+    if byteAt s i == 10 then i else lineEnd s (i + 1)
+  else i
+termination_by s.utf8ByteSize - i
+
+/-- `e` moved left past the CRs that end `[a, e)`. -/
+private def trimCR (s : String) (a e : Nat) : Nat :=
+  if h : a < e then
+    if byteAt s (e - 1) == 13 then trimCR s a (e - 1) else e
+  else e
+termination_by e - a
+
+/-- The token at `i` (after spaces, tabs and CRs). -/
+private def readTok (s : String) (i : Nat) : Tok :=
+  let i := skipWs s i
+  if i < s.utf8ByteSize then
+    let b := byteAt s i
+    if b == 10 then .eol i
+    else if b == 59 then .semi (i + 1)
+    else
+      -- byte `i` is neither a separator nor a CR, so `e > i`
+      let j := pieceEnd s (i + 1)
+      let e := trimCR s i j
+      -- 62 = '>', 60 = '<', 61 = '='
+      if (b == 62 || b == 60) && i + 1 < e && byteAt s (i + 1) == 61 then
+        .rel (if b == 62 then 0 else 1) (i + 2) e j
+      else if b == 61 then .rel 2 (i + 1) e j
+      else .word i e j
+  else .eol i
+
+/-- Every byte of `[i, e)` is a decimal digit. -/
+private def allDigits (s : String) (i e : Nat) : Bool :=
+  if h : i < e then
+    let b := byteAt s i
+    b ≥ 48 && b ≤ 57 && allDigits s (i + 1) e
+  else true
+termination_by e - i
+
+/-- The decimal value of the digits `[i, e)` after `acc`. -/
+private def digitsVal (s : String) (i e acc : Nat) : Nat :=
+  if h : i < e then digitsVal s (i + 1) e (acc * 10 + (byteAt s i - 48).toNat)
+  else acc
+termination_by e - i
+
+/-- Start of the digits of `[a, e)` after an optional sign (43 = `+`, 45 = `-`). -/
+@[inline] private def digitsStart (s : String) (a : Nat) : Nat :=
+  let b := byteAt s a
+  if b == 45 || b == 43 then a + 1 else a
+
+/-- `[a, e)` is an integer `[+-]?[0-9]+`. -/
+@[inline] private def isInt (s : String) (a e : Nat) : Bool :=
+  let k := digitsStart s a
+  k < e && allDigits s k e
+
+/-- `[a, e)` starts with `-` (sign of an integer token). -/
+@[inline] private def isNeg (s : String) (a : Nat) : Bool := byteAt s a == 45
+
+/-- The value of the integer token `[a, e)` (`isInt s a e`). -/
+@[inline] private def intVal (s : String) (a e : Nat) : Int :=
+  let v := digitsVal s (digitsStart s a) e 0
+  if isNeg s a then -(v : Int) else v
+
+/-- Every byte of `[i, e)` may occur after the first byte of a variable. -/
+private def allVarBytes (s : String) (i e : Nat) : Bool :=
+  if h : i < e then opbVarByte (byteAt s i) && allVarBytes s (i + 1) e
+  else true
+termination_by e - i
+
+/-- `[k, e)` is an OPB variable (VeriPB's `Var` token
+`[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+`). -/
+@[inline] private def isVar (s : String) (k e : Nat) : Bool :=
+  let b := byteAt s k
+  k + 2 ≤ e && ((b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || b == 95) &&
+    allVarBytes s (k + 1) e
+
+/-- The variable `[k, e)` is `x<N>` with `N ≥ 1` in decimal without leading
+zeros (120 = `x`, 49..57 = `1`..`9`). -/
+@[inline] private def isXVar (s : String) (k e : Nat) : Bool :=
+  let b := byteAt s (k + 1)
+  byteAt s k == 120 && b ≥ 49 && b ≤ 57 && allDigits s (k + 2) e
+
+/-- Every byte of `[i, e)` may occur in a label after `@`. -/
+private def allLabelBytes (s : String) (i e : Nat) : Bool :=
+  if h : i < e then
+    let b := byteAt s i
+    opbVarByte b && b != 45 && allLabelBytes s (i + 1) e
+  else true
+termination_by e - i
+
+/-- `[a, e)` is a label `@[a-zA-Z0-9_^\[\]{}]+` (64 = `@`). -/
+@[inline] private def isLabel (s : String) (a e : Nat) : Bool :=
+  a + 2 ≤ e && byteAt s a == 64 && allLabelBytes s (a + 1) e
+
+/-- `[a, e)` is `min:` (`some false`), `max:` (`some true`) or neither. -/
+private def minMax? (s : String) (a e : Nat) : Option Bool :=
+  -- 109 = 'm', 105 = 'i', 110 = 'n', 97 = 'a', 120 = 'x', 58 = ':'
+  if e == a + 4 && byteAt s a == 109 && byteAt s (a + 3) == 58 then
+    let b1 := byteAt s (a + 1)
+    let b2 := byteAt s (a + 2)
+    if b1 == 105 && b2 == 110 then some false
+    else if b1 == 97 && b2 == 120 then some true
+    else none
+  else none
+
+/-- The text of `[a, e)`, for error messages. -/
+private def text (s : String) (a e : Nat) : String :=
+  String.Pos.Raw.extract s ⟨a⟩ ⟨e⟩
+
+/-- Parser state between statements: the constraints so far, the objective,
+the named variables (`names`, and `order` in order of first appearance), and
+one above the largest `x<N>` index seen, and the term cache `tc`
+(`termCache`). The statement functions take it apart first and pass the
+fields separately, so that the arrays and the map stay unshared and are
+updated in place. -/
+structure St where
+  constrs : Array Sat.PB.Constr := #[]
+  objective : Option OPBObjective := none
+  names : Std.HashMap String Nat := {}
+  order : Array (String × Nat) := #[]
+  maxX : Nat := 0
+  tc : Array Sat.PB.Term := #[]
+
+/-! The term cache: entry `2v` is the term `(1, .pos v)`, entry `2v+1` is
+`(1, .neg v)`, both filled when variable `v` is first met (and `2v+1` is
+below a cap); unfilled entries are `noTerm`. Every term of the parse result
+with coefficient 1 and a cached variable is the cached object, every other
+term with a cached variable shares the cached literal, so the lists of all
+constraints share these objects. This changes only the memory layout of the
+result, not its value. -/
+
+/-- Unfilled entry of the term cache (a filled entry has coefficient 1). -/
+private def noTerm : Sat.PB.Term := (0, .pos 0)
+
+/-- The term cache with the entries of variable `v` filled, if `2v+1 < cap`
+(the cache grows by doubling up to `cap`). -/
+private def fillCache (tc : Array Sat.PB.Term) (v cap : Nat) : Array Sat.PB.Term :=
+  if 2 * v + 1 < cap then
+    let tc := if 2 * v + 1 < tc.size then tc
+      else tc ++ Array.replicate (max (2 * v + 2) (min cap (2 * tc.size)) - tc.size) noTerm
+    (tc.set! (2 * v) (1, .pos v)).set! (2 * v + 1) (1, .neg v)
+  else tc
+
+/-- The term `c·l` where `l` has variable `v` and is negated iff `negLit`,
+from the cache `tc` (whose entries for `v` are filled, if `v` is below the
+cap). -/
+@[inline] private def mkTerm (tc : Array Sat.PB.Term) (c v : Nat) (negLit : Bool) :
+    Sat.PB.Term :=
+  let t := tc.getD (2 * v + (if negLit then 1 else 0)) noTerm
+  if t.1 == 1 then (if c == 1 then t else (c, t.2))
+  else (c, if negLit then .neg v else .pos v)
+
+/-- A `≥`-form term list (reversed) in `≤` form, in order: the literal of
+every term with a nonzero coefficient negated. For the original integer
+coefficient `c`, the `≥` form of `c·l` is `c·l` (`c ≥ 0`) or `(-c)·¬l`, the
+`≤` form is `(-c)·l` (`c ≤ 0`) or `c·¬l`; the two agree for `c = 0`. -/
+private def revFlip (tc : Array Sat.PB.Term) :
+    List Sat.PB.Term → List Sat.PB.Term → List Sat.PB.Term
+  | [], out => out
+  | t :: rest, out =>
+    revFlip tc rest <| (if t.1 == 0 then t else
+      match t.2 with
+      | .pos v => mkTerm tc t.1 v true
+      | .neg v => mkTerm tc t.1 v false) :: out
+
+/-- Relation names, for error messages. -/
+private def relName (k : Nat) : String :=
+  if k == 0 then ">=" else if k == 1 then "<=" else "="
+
+/-- Description of an unexpected token, for error messages. -/
+private def tokDesc (s : String) : Tok → String
+  | .eol _ => "end of line (statement ends before ';')"
+  | .semi _ => "';'"
+  | .word a e _ => s!"'{text s a e}'"
+  | .rel k ra e _ => s!"'{relName k}{text s ra e}'"
+
+/-- `;` at `i` followed by the end of the line; returns the position of the
+LF (or the end of the input). -/
+private def endStmt (s : String) (i : Nat) : Except String Nat :=
+  match readTok s i with
+  | .semi j =>
+    match readTok s j with
+    | .eol p => .ok p
+    | t => .error s!"more than one statement on a line ({tokDesc s t} after ';')"
+  | t => .error s!"expected ';', got {tokDesc s t}"
+
+/-- The `≥`-form term of the integer coefficient `±c` (`neg`: negative) and
+the literal with variable `v`, negated iff `negLit`: `c·l` for a coefficient
+`≥ 0`, `c·¬l` for a negative one; built with the term cache, after filling
+the entries of `v`. Returns the term and the cache. -/
+@[inline] private def geTerm (tc : Array Sat.PB.Term) (cap : Nat) (neg : Bool) (c : Nat)
+    (negLit : Bool) (v : Nat) : Sat.PB.Term × Array Sat.PB.Term :=
+  let tc := if (tc.getD (2 * v) noTerm).1 == 1 then tc else fillCache tc v cap
+  (mkTerm tc c v (negLit != (neg && c != 0)), tc)
+
+/-- Terms `(INT LIT)*` of a statement from `i`, then its end: for a
+constraint (`obj = none`) the relation, the right-hand side and `;`; for an
+objective (`obj = some isMax`) an optional constant and `;`. `acc` holds the
+`≥`-form terms read so far, reversed; `nsum` and `psum` are the sums of the
+absolute values of the negative and of the positive coefficients. Named
+variables get the index `base +` their position in `order`. Returns the
+position of the LF that ends the line and the new state. -/
+private def terms (s : String) (base cap : Nat) (obj : Option Bool) (i : Nat)
+    (acc : List Sat.PB.Term) (nsum psum : Nat)
+    (cs : Array Sat.PB.Constr) (objective : Option OPBObjective)
+    (names : Std.HashMap String Nat) (order : Array (String × Nat)) (maxX : Nat)
+    (tc : Array Sat.PB.Term) :
+    Except String (Nat × St) :=
+  let finishObj (isMax : Bool) (constant : Int) (semiPos : Nat) :
+      Except String (Nat × St) :=
+    match endStmt s semiPos with
+    | .error msg => .error msg
+    | .ok p =>
+      let o : OPBObjective :=
+        if isMax then { terms := revFlip tc acc [], offset := -constant - psum, fromMax := true }
+        else { terms := acc.reverse, offset := constant - nsum, fromMax := false }
+      .ok (p, { constrs := cs, objective := some o, names, order, maxX, tc })
+  match readTok s i with
+  | .word a e j =>
+    if !isInt s a e then .error s!"bad coefficient {tokDesc s (.word a e j)}" else
+    let neg := isNeg s a
+    let c := digitsVal s (digitsStart s a) e 0
+    match readTok s j with
+    | .word a2 e2 j2 =>
+      -- 126 = '~'
+      let negLit := byteAt s a2 == 126
+      let k := if negLit then a2 + 1 else a2
+      if !isVar s k e2 then .error s!"expected a literal, got '{text s a2 e2}'" else
+      let nsum := if neg && c != 0 then nsum + c else nsum
+      let psum := if neg && c != 0 then psum else psum + c
+      if _h : i < j2 ∧ j2 ≤ s.utf8ByteSize then
+        if isXVar s k e2 then
+          let v := digitsVal s (k + 1) e2 0 - 1
+          let (t, tc) := geTerm tc cap neg c negLit v
+          terms s base cap obj j2 (t :: acc) nsum psum cs objective
+            names order (max maxX (v + 1)) tc
+        else
+          let name := text s k e2
+          match names[name]? with
+          | some v =>
+            let (t, tc) := geTerm tc cap neg c negLit v
+            terms s base cap obj j2 (t :: acc) nsum psum cs objective names order maxX tc
+          | none =>
+            let v := base + order.size
+            let (t, tc) := geTerm tc cap neg c negLit v
+            terms s base cap obj j2 (t :: acc) nsum psum cs objective
+              (names.insert name v) (order.push (name, v)) maxX tc
+      else .error "internal error: no progress"
+    | .semi _ =>
+      match obj with
+      | some isMax => finishObj isMax (intVal s a e) j
+      | none => .error "expected a literal, got ';'"
+    | t => .error s!"expected a literal, got {tokDesc s t}"
+  | .semi _ =>
+    match obj with
+    | some isMax => finishObj isMax 0 i
+    | none => .error "bad coefficient ';'"
+  | .rel k ra e j =>
+    match obj with
+    | some _ => .error s!"bad coefficient {tokDesc s (.rel k ra e j)}"
+    | none =>
+      -- the right-hand side: the rest of the relation's piece, or the next token
+      let rhs : Except String (Nat × Nat × Nat) :=
+        if ra < e then .ok (ra, e, j)
+        else match readTok s j with
+          | .word a e j => .ok (a, e, j)
+          | t => .error s!"bad right-hand side {tokDesc s t}"
+      match rhs with
+      | .error msg => .error msg
+      | .ok (a, e, j) =>
+        if !isInt s a e then .error s!"bad right-hand side '{text s a e}'" else
+        let d := intVal s a e
+        match endStmt s j with
+        | .error msg => .error msg
+        | .ok p =>
+          let cs :=
+            if k == 0 then cs.push ⟨acc.reverse, (d + nsum).toNat⟩
+            else
+              let leq : Sat.PB.Constr := ⟨revFlip tc acc [], (psum - d).toNat⟩
+              if k == 1 then cs.push leq
+              else (cs.push ⟨acc.reverse, (d + nsum).toNat⟩).push leq
+          .ok (p, { constrs := cs, objective, names, order, maxX, tc })
+  | .eol _ => .error "statement ends before ';'"
+termination_by s.utf8ByteSize - i
+
+/-- The statement starting at `i` (the first byte of its line that is not
+a space, tab or CR); returns the position of the LF that ends its line. -/
+private def stmt (s : String) (base cap i : Nat) (st : St) : Except String (Nat × St) :=
+  match st with
+  | { constrs, objective, names, order, maxX, tc } =>
+    match readTok s i with
+    | .word a e j =>
+      match minMax? s a e with
+      | some isMax =>
+        terms s base cap (some isMax) j [] 0 0 constrs objective names order maxX tc
+      | none =>
+        -- 64 = '@'
+        if byteAt s a == 64 then
+          if isLabel s a e then
+            terms s base cap none j [] 0 0 constrs objective names order maxX tc
+          else .error s!"bad label '{text s a e}'"
+        else terms s base cap none i [] 0 0 constrs objective names order maxX tc
+    | _ => terms s base cap none i [] 0 0 constrs objective names order maxX tc
+
+/-- Parse the lines from `i` (a line start; `line` is its 1-based number). -/
+private def lines (s : String) (base cap i line : Nat) (st : St) : Except String St :=
+  if _h : i < s.utf8ByteSize then
+    let j := skipWs s i
+    -- 10 = LF, 42 = '*'
+    let b := byteAt s j
+    if j ≥ s.utf8ByteSize then .ok st
+    else if b == 10 then
+      if h2 : i < j + 1 then lines s base cap (j + 1) (line + 1) st
+      else .error "internal error: no progress"
+    else if b == 42 then
+      let p := lineEnd s j
+      if h2 : i < p + 1 then lines s base cap (p + 1) (line + 1) st
+      else .error "internal error: no progress"
+    else
+      match stmt s base cap j st with
+      | .error msg => .error s!"OPB parse: line {line}: {msg}"
+      | .ok (p, st) =>
+        if h2 : i < p + 1 then lines s base cap (p + 1) (line + 1) st
+        else .error "internal error: no progress"
+  else .ok st
+termination_by s.utf8ByteSize - i
+decreasing_by all_goals (simp_wf; (try simp (config := { zetaDelta := true }) only at h2); omega)
+
+/-- Parse an OPB file with named variables numbered from `base`. The term
+cache covers the variables below `min 2^24 (n/4 + 1)` for a file of `n`
+bytes, so its array has at most `n/2 + 2` entries. -/
+def parseWith (s : String) (base : Nat) : Except String St :=
+  lines s base (min (2 ^ 25) (s.utf8ByteSize / 2 + 2)) 0 1 {}
+
+end OPB
+
+/-- Parse an OPB file (PB competition format, as VeriPB's `opb_parser.rs`):
+`*` comment lines, an optional `min:`/`max:` objective with an optional
+constant, constraints with `>=`, `<=` or `=` (an `=` constraint becomes its
+`≥` part followed by its `≤` part, which keeps VeriPB's constraint IDs),
+optional `@label` prefixes, and variable names matching VeriPB's `Var`
+token (see the module doc for the index assignment). Integers are
+`[+-]?[0-9]+`. Each statement is on one line of its own and ends with `;`;
+any other token is a parse error. A negative coefficient `-a·l` becomes
+`a·¬l` with the right-hand side adjusted, and a negative right-hand side is
+then clamped to `0`. The grammar is given above (byte-level OPB parser);
+`parseOPBNamedRef` is the earlier string-based implementation of the same
+function. -/
+def parseOPBNamed (s : String) : Except String OPBInstance := do
+  let st ← OPB.parseWith s 0
+  -- named variables mixed with `x<N>`: number the names from the largest
+  -- `x<N>` index, now known
+  let st ← if st.order.isEmpty || st.maxX == 0 then pure st else OPB.parseWith s st.maxX
+  return { numVars := st.maxX + st.order.size, constrs := st.constrs,
+           objective := st.objective, names := st.order.toList }
+
+/-- Structural equality of two parsed OPB files (`Sat.PB.Constr` has no
+`BEq` instance); used by the differential tests. -/
+def OPBInstance.sameAs (a b : OPBInstance) : Bool :=
+  let sameObj : Option OPBObjective → Option OPBObjective → Bool
+    | none, none => true
+    | some x, some y => x.terms == y.terms && x.offset == y.offset && x.fromMax == y.fromMax
+    | _, _ => false
+  a.numVars == b.numVars && a.names == b.names && sameObj a.objective b.objective &&
+    a.constrs.size == b.constrs.size &&
+    (a.constrs.zip b.constrs).all fun (x, y) => x.degree == y.degree && x.terms == y.terms
 
 /-- Parse an OPB file into variable count, constraints and objective
 (nonnegative literal terms plus an integer offset). -/
