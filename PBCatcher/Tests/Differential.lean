@@ -833,3 +833,54 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
     output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
   discard <| runOneClaimStr "bigvar_rup_hint_missing" opb bad2 (expectReject := some 1)
   IO.println s!"rup with largest variable x{n}: verified = fast, 2 controls rejected"
+
+/-! ### `red` with long goals
+
+The goal tests of `red` (`trivialByPair`, `impliesSyntactic`) run in linear
+time on the fast path (`Fast.trivialByPairF`, `Fast.impliesSyntacticL`).
+Generated instance over `x1..x{n+1}`, `n = 3000`: the clause `Σ x_i ≥ 1`
+and the clause with `¬x{n+1}` added. Each `red` step has a goal of more than
+`n` terms and the witness `x{n+1} -> 1`, which touches the second clause
+(its goal is the first clause, found in the database). Accepted: goal `#1`
+true by a complementary pair at the end of the term list, and goal `#1` of
+degree 0 (implied). Rejected: a goal `#1` that is neither (no pair, not
+implied by `¬C`). -/
+
+namespace PBCatcher.Tests.Differential
+
+def longRedOPB (n : Nat) : String := Id.run do
+  let mut s := s!"* #variable= {n + 1} #constraint= 2\n"
+  for i in [1:n+1] do s := s ++ s!"1 x{i} "
+  s := s ++ ">= 1 ;\n"
+  for i in [1:n+1] do s := s ++ s!"1 x{i} "
+  s := s ++ s!"1 ~x{n + 1} >= 1 ;\n"
+  return s
+
+/-- `Σ_{i=from}^{n} 1 x_i` as proof text. -/
+def sumText (lo n : Nat) : String := Id.run do
+  let mut s := ""
+  for i in [lo:n+1] do s := s ++ s!"1 x{i} "
+  return s
+
+def longRedProof (steps : List String) (concl : String) : String :=
+  "pseudo-Boolean proof version 3.0\nf 2 ;\n" ++ String.join (steps.map (· ++ "\n")) ++
+    s!"output NONE ;\n{concl} ;\nend pseudo-Boolean proof ;\n"
+
+end PBCatcher.Tests.Differential
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  let n := 3000
+  let opb := longRedOPB n
+  let w := s!": x{n + 1} -> 1 ;"
+  let pairStep := s!"red {sumText 2 n}2 x1 2 ~x1 >= 1 {w}"
+  let deg0Step := s!"red {sumText 1 n}1 x{n + 1} >= 1 {w}"
+  let sol := pathWitness (n + 1)
+  claimBoth "longred_pair" opb (longRedProof [pairStep] s!"conclusion SAT :{sol}") (some .sat)
+  claimBoth "longred_deg0" opb (longRedProof [deg0Step] s!"conclusion SAT :{sol}") (some .sat)
+  claimBoth "longred_both" opb
+    (longRedProof [pairStep, deg0Step, pairStep] s!"conclusion SAT :{sol}") (some .sat)
+  let badStep := s!"red {sumText 1 n}>= 2 {w}"
+  discard <| runOneClaimStr "longred_bad" opb
+    (longRedProof [pairStep, badStep] s!"conclusion SAT :{sol}") (expectReject := some 2)
+  IO.println s!"red with goals of {n}+ terms: verified = fast on 3 proofs, 1 control rejected"
