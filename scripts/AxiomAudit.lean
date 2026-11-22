@@ -26,6 +26,26 @@ accepted only if its type is syntactically `@Eq Bool e true` and
   definitions and opaque constants and `@[implemented_by]` targets, and stops
   at theorems, axioms, inductive types, constructors and recursors.
 
+The audit rejects native axioms of the second kind as well (`tallyNative`,
+`NativeTally.failures`): the project has none, and the classifier recognizes
+them only so that the error message names the kind.
+
+The module also holds the other decision functions of the audit, so that
+`scripts/Axioms.lean` and the self-test call the same code:
+
+* `projectModules`: the modules the audit scans (root `PBCatcher` or
+  `PBCatcherKernel`; the scripts are not among them);
+* `csimpCandidate`, `csimpUnlisted`: every theorem or axiom of the form
+  `@f = @g` (the only form a `@[csimp]` rule can have) and every constant
+  recorded in the `csimp` extension (global, scoped, or local while active)
+  must be in `strictTheorems`, so `local` and `scoped` attributes, which
+  `Compiler.hasCSimpAttribute` does not see from an importing module, are
+  covered;
+* `normalizerCallee?`: compiled code other than the list normalizer itself
+  and the proof-side `NormRefine.R` must not call them;
+* `nativeImplAttr?`: no project constant may carry `@[implemented_by]` or
+  `@[extern]`.
+
 The names are written with single backticks so that this module does not
 import the project; `missingNames` reports any that the environment lacks.
 -/
@@ -48,10 +68,48 @@ def checkerConsts : List Name :=
    `PBCatcher.Reflect.Fast.execFStepsFuel, `PBCatcher.Reflect.Fast.checkProofBoolFast,
    `PBCatcher.Reflect.Fast.proofClaimFast?, `PBCatcher.Reflect.Fast.checkProofClaimBoolFast]
 
-/-- The names of `fastCheckers` and `checkerConsts` missing from `env`
+/-- Theorems that may depend only on `propext`, `Classical.choice` and
+`Quot.sound` (no native evaluation): the refinement theorems of the fast path,
+the soundness corollaries of the fast checker, and the `@[csimp]` rule
+`NormRefine.normalizeConstr_eq_fast` that the compiler applies to the checker
+code. Every `@[csimp]` candidate of the project must be in this list. -/
+def strictTheorems : List Name :=
+  [`PBCatcher.Reflect.Fast.StepRefine.checkProofBoolFast_eq,
+   `PBCatcher.Reflect.Fast.StepRefine.proofClaimFast?_eq,
+   `PBCatcher.Reflect.Fast.StepRefine.checkProofClaimBoolFast_eq,
+   `PBCatcher.Reflect.Fast.StepRefine.checkProofBoolFast_sound,
+   `PBCatcher.Reflect.Fast.StepRefine.checkProofClaimBoolFast_sound,
+   `PBCatcher.NormRefine.normalizeConstrFast_eq,
+   `PBCatcher.NormRefine.normalizeConstr_eq_fast]
+
+/-- The list normalizer and the proof-side definition that calls it. Compiled
+code may call them only from themselves and their compiler-generated
+auxiliaries (`normExempt`). -/
+def normalizerConsts : List Name :=
+  [`PBCatcher.normalizeConstr, `PBCatcher.normalizeConstr.go, `PBCatcher.NormRefine.R]
+
+/-- The array normalizer that the `@[csimp]` rule substitutes for
+`normalizeConstr` (a positive control of the normalizer check). -/
+def fastNormalizer : Name := `PBCatcher.normalizeConstrFast
+
+/-- The names of the audit's constant lists missing from `env`
 (a positive control: the audit must see the constants it looks for). -/
 def missingNames (env : Environment) : List Name :=
-  (fastCheckers.map (·.1) ++ checkerConsts).filter (!env.contains ·)
+  (fastCheckers.map (·.1) ++ checkerConsts ++ strictTheorems ++ normalizerConsts ++
+    [fastNormalizer]).filter (!env.contains ·)
+
+/-- The modules the audit scans: the project library (`PBCatcher.*`, the root
+`PBCatcher` and `PBCatcherKernel`). The audit library `AxiomAudit` and the
+scripts are excluded. -/
+def isProjectModule (m : Name) : Bool :=
+  m.getRoot == `PBCatcher || m == `PBCatcherKernel
+
+/-- The imported project modules of `env` with their module indices. -/
+def projectModules (env : Environment) : Array (Name × Nat) := Id.run do
+  let mut out := #[]
+  for modName in env.header.moduleNames, idx in [0:env.header.moduleNames.size] do
+    if isProjectModule modName then out := out.push (modName, idx)
+  return out
 
 /-- `nativeEqTrue` axioms are named `_private.<Module>.0._native.<cmd>.ax_N`
 or `<thm>._native.native_decide.ax_N`. -/
@@ -140,5 +198,148 @@ def nativeAxiomsOf (c : Name) : CoreM (Array Name) := do
   if isNative c then
     if let some (.axiomInfo _) := (← getEnv).find? c then return #[c]
   return (← collectAxioms c).filter isNative
+
+/-- The classification of a set of native axioms. -/
+structure NativeTally where
+  /-- Axioms about the fast checker (accepted). -/
+  fast : Nat := 0
+  /-- `native_decide` axioms that do not reach the checker (recognized, rejected). -/
+  decide : Array Name := #[]
+  /-- Axioms that `classifyNative` rejects, with the reason. -/
+  rejected : Array (Name × String) := #[]
+
+/-- Classify the native axioms `axs` of `env`. -/
+def tallyNative (env : Environment) (axs : List Name) : NativeTally := Id.run do
+  let mut t : NativeTally := {}
+  for ax in axs do
+    match env.find? ax with
+    | some (.axiomInfo info) =>
+      match classifyNative env info.type with
+      | .ok .fast => t := { t with fast := t.fast + 1 }
+      | .ok .decide => t := { t with decide := t.decide.push ax }
+      | .error r => t := { t with rejected := t.rejected.push (ax, r) }
+    | _ => t := { t with rejected := t.rejected.push (ax, "not an axiom of the environment") }
+  return t
+
+/-- The reasons to reject a tally: every rejected axiom and every
+`native_decide` axiom (the project uses none). Empty means accept. -/
+def NativeTally.failures (t : NativeTally) : Array String :=
+  t.rejected.map (fun (ax, r) => s!"{ax}: rejected: {r}") ++
+  t.decide.map (fun ax => s!"{ax}: native_decide axiom; the project uses none")
+
+/-- `ty` has the form `@f = @g` for constants `f`, `g` (any universe
+instantiation), the only form of a `@[csimp]` rule. -/
+def constReplacementShape (ty : Expr) : Bool :=
+  match ty.eq? with
+  | some (_, .const .., .const ..) => true
+  | _ => false
+
+/-- The theorem names recorded in the `csimp` extension in any form reachable
+from `env`: the global and scoped entries of every imported module, the
+global and scoped entries of the current module, and the scoped entries of
+every namespace. Local entries of imported modules are not stored anywhere;
+`constReplacementShape` covers them. -/
+def csimpRecorded (env : Environment) : NameSet := Id.run do
+  let ext := Compiler.CSimp.ext.ext
+  let add (s : NameSet) : ScopedEnvExtension.Entry Compiler.CSimp.Entry → NameSet
+    | .global e => s.insert e.thmName
+    | .scoped _ e => s.insert e.thmName
+  let mut s : NameSet := {}
+  for idx in [0:env.header.moduleNames.size] do
+    for e in ext.getModuleEntries env idx do s := add s e
+  let st := ext.getState env
+  for e in st.newEntries do s := add s e
+  for (_, es) in st.scopedEntries.map.toList do
+    for e in es.toList do s := s.insert e.thmName
+  return s
+
+/-- `c` is a `@[csimp]` candidate: recorded in the extension (`recorded`, or
+active in the current scope), or a theorem or axiom of the form `@f = @g`. -/
+def csimpCandidate (env : Environment) (recorded : NameSet) (c : Name) : Bool :=
+  recorded.contains c || Compiler.hasCSimpAttribute env c ||
+    match env.find? c with
+    | some (.thmInfo i) => constReplacementShape i.type
+    | some (.axiomInfo i) => constReplacementShape i.type
+    | _ => false
+
+/-- The `@[csimp]` candidates among `cs`, and those of them missing from
+`strictTheorems` (to be rejected). -/
+def csimpUnlisted (env : Environment) (recorded : NameSet) (cs : Array Name) :
+    Array Name × Array Name :=
+  let cands := cs.filter (csimpCandidate env recorded)
+  (cands, cands.filter (!strictTheorems.contains ·))
+
+/-- `n` extends `base` by compiler-generated components only (each starts
+with `_`, such as `_redArg`, `_closed_0`, `_lam_1`, or is numeric). -/
+def internalSuffix (base n : Name) : Bool :=
+  base.isPrefixOf n && n != base &&
+    (n.components.drop base.components.length).all fun
+      | .str _ s => s.startsWith "_"
+      | _ => true
+
+/-- `n` is one of `normalizerConsts` or a compiler-generated auxiliary of one. -/
+def normExempt (n : Name) : Bool :=
+  normalizerConsts.any fun b => n == b || internalSuffix b n
+
+/-- A closed-term constant extracted by the compiler (`…._closed_N`). -/
+def isClosedTerm : Name → Bool
+  | .str _ s => s.startsWith "_closed"
+  | _ => false
+
+/-- A reference to `n` in compiled code runs the list normalizer or `R`: `n`
+is exempt-named and, if it is a closed term, its own compiled body contains
+such a reference (the compiler shares closed terms such as `#[]` between
+definitions and names them after the first definition that needs them).
+Closed terms nested deeper than `fuel` count as references. -/
+def normHit (env : Environment) : Nat → Name → Bool
+  | 0, n => normExempt n
+  | fuel + 1, n =>
+    normExempt n &&
+      (!isClosedTerm n ||
+        match IR.findEnvDecl env n with
+        | some d => (IR.collectUsedDecls env [d]).any fun u => u != n && normHit env fuel u
+        | none => true)
+
+/-- For a compiled declaration `d` that is not exempt, the first callee that
+runs the list normalizer or `R`; `none` if there is none or `d` is exempt. -/
+def normalizerCallee? (env : Environment) (d : IR.Decl) : Option Name :=
+  if normExempt d.name then none
+  else (IR.collectUsedDecls env [d]).find? (fun u => u != d.name && normHit env 8 u)
+
+/-- The result of the normalizer check over the project modules. -/
+structure NormScan where
+  modules : Nat := 0
+  decls : Nat := 0
+  exempt : Array Name := #[]
+  /-- Compiled declarations that call `normalizeConstrFast` (positive control). -/
+  fastUsers : Nat := 0
+  /-- (module, declaration, callee) for every flagged declaration. -/
+  flagged : Array (Name × Name × Name) := #[]
+
+/-- Run `normalizerCallee?` on every compiled declaration of the project modules. -/
+def scanNormalizer (env : Environment) : NormScan := Id.run do
+  let mut s : NormScan := {}
+  for (modName, idx) in projectModules env do
+    s := { s with modules := s.modules + 1 }
+    for d in IR.declMapExt.getModuleEntries env idx do
+      s := { s with decls := s.decls + 1 }
+      if normExempt d.name then s := { s with exempt := s.exempt.push d.name }
+      if (IR.collectUsedDecls env [d]).contains fastNormalizer then
+        s := { s with fastUsers := s.fastUsers + 1 }
+      if let some u := normalizerCallee? env d then
+        s := { s with flagged := s.flagged.push (modName, d.name, u) }
+  return s
+
+/-- A compiler attribute that replaces the code of a constant by other code. -/
+inductive ImplAttr where
+  | implementedBy (target : Name)
+  | extern
+  deriving BEq, Repr
+
+/-- The `@[implemented_by]` or `@[extern]` attribute of `c`, if any. -/
+def nativeImplAttr? (env : Environment) (c : Name) : Option ImplAttr :=
+  if let some t := Compiler.getImplementedBy? env c then some (.implementedBy t)
+  else if isExtern env c then some .extern
+  else none
 
 end PBCatcher.AxiomAudit

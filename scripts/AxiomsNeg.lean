@@ -13,13 +13,23 @@ Any mismatch fails the run with a nonzero exit code. Some controls evaluate
 the verified checker in the interpreter on an empty proof, which is
 rejected at once; nothing here is part of the project's theorems.
 
-Three further controls cover the primitives of the csimp and normalizer
-checks of `scripts/Axioms.lean`: a `@[csimp]` theorem declared here must be
-seen by `Compiler.hasCSimpAttribute` (C1), compiled code that calls the
-list normalizer `normalizeConstr.go` must show the call in its IR (S1), and
-compiled code that calls `normalizeConstr` must call `normalizeConstrFast`
-instead, so the `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast` fires in
-an importing module (F1).
+Further controls cover the other decision functions of the audit
+(`scripts/AxiomAudit.lean`), each on a fixture declared here:
+
+* C1, C2, C3: a global, a `local` and a `scoped` `@[csimp]` theorem outside
+  `strictTheorems` are flagged by `csimpUnlisted`; C1 is also seen by
+  `Compiler.hasCSimpAttribute`, while C2 is invisible to it once its section
+  is closed and is caught by the shape test alone.
+* D1: the `native_decide` theorem P1 is classified `.decide` by `tallyNative`
+  and `NativeTally.failures` rejects it; the fast-checker theorem
+  `ChromaticShowcase.petersen_chi` is accepted.
+* S1, R1: compiled code that calls the list normalizer `normalizeConstr.go`
+  or the proof-side `NormRefine.R` is flagged by `normalizerCallee?`; F1:
+  compiled code that calls `normalizeConstr` here runs `normalizeConstrFast`
+  (the `@[csimp]` rule fires in an importing module) and is not flagged.
+* I1: the `@[implemented_by]` fixture `innocent` is flagged by
+  `nativeImplAttr?`, and the module filter `isProjectModule` excludes this
+  script and the audit library.
 -/
 import PBCatcher
 import AxiomAudit
@@ -136,10 +146,31 @@ def fastId (n : Nat) : Nat := n
   funext n
   rfl
 
+-- C2: the same with a `local` attribute; the entry disappears with the section.
+section
+def slowIdL (n : Nat) : Nat := n + 0
+def fastIdL (n : Nat) : Nat := n
+@[local csimp] theorem slowIdL_eq_fastIdL : @slowIdL = @fastIdL := by
+  funext n
+  rfl
+end
+
+-- C3: the same with a `scoped` attribute.
+namespace ScopedCSimp
+def slowIdS (n : Nat) : Nat := n + 0
+def fastIdS (n : Nat) : Nat := n
+@[scoped csimp] theorem slowIdS_eq_fastIdS : @slowIdS = @fastIdS := by
+  funext n
+  rfl
+end ScopedCSimp
+
 -- S1: compiled code that calls the list normalizer (no `@[csimp]` rule
 -- replaces `normalizeConstr.go`).
 def slowNormUser (c : Constr) : Constr :=
   PBCatcher.normalizeConstr.go (2 * c.terms.length + 1) c.terms c.degree
+
+-- R1: compiled code that calls the proof-side `NormRefine.R`.
+def rNormUser (c : Constr) : Constr := PBCatcher.NormRefine.R c.terms c.degree
 
 -- F1: compiled code that calls `normalizeConstr` in a module that imports
 -- `PBCatcher.NormalizeRefine`.
@@ -148,22 +179,56 @@ def fastNormUser (c : Constr) : Constr := PBCatcher.normalizeConstr c
 run_meta do
   let env ← getEnv
   let mut failures : Array MessageData := #[]
+  let mut lines : Array MessageData := #[]
+  -- C1-C3
   unless Compiler.hasCSimpAttribute env ``slowId_eq_fastId do
-    failures := failures.push m!"C1: @[csimp] theorem not detected"
-  let slow := [``PBCatcher.normalizeConstr, ``PBCatcher.normalizeConstr.go]
-  match IR.findEnvDecl env ``slowNormUser with
-  | some d =>
-    unless slow.any (IR.collectUsedDecls env [d]).contains do
-      failures := failures.push m!"S1: call of the list normalizer not seen in the IR"
-  | none => failures := failures.push m!"S1: no IR for slowNormUser"
-  match IR.findEnvDecl env ``fastNormUser with
-  | some d =>
-    let used := IR.collectUsedDecls env [d]
-    unless used.contains ``PBCatcher.normalizeConstrFast && !slow.any used.contains do
-      failures := failures.push m!"F1: compiled code does not call normalizeConstrFast instead of normalizeConstr: {used.toList}"
-  | none => failures := failures.push m!"F1: no IR for fastNormUser"
+    failures := failures.push m!"C1: @[csimp] theorem not detected by hasCSimpAttribute"
+  lines := lines.push m!"C2: hasCSimpAttribute after the section: {Compiler.hasCSimpAttribute env ``slowIdL_eq_fastIdL}"
+  let recorded := csimpRecorded env
+  for (code, c, flag) in [("C1", ``slowId_eq_fastId, true), ("C2", ``slowIdL_eq_fastIdL, true),
+      ("C3", ``ScopedCSimp.slowIdS_eq_fastIdS, true)] do
+    let (cands, unlisted) := csimpUnlisted env recorded #[c]
+    lines := lines.push m!"{code}: candidate {cands.contains c}, flagged {unlisted.contains c}"
+    unless unlisted.contains c == flag do
+      failures := failures.push m!"{code}: csimpUnlisted flags {c}: {unlisted.contains c}, expected {flag}"
+  unless recorded.contains ``ScopedCSimp.slowIdS_eq_fastIdS do
+    failures := failures.push m!"C3: scoped @[csimp] entry not recorded by csimpRecorded"
+  -- D1
+  let decideTally := tallyNative env (← nativeAxiomsOf ``p1).toList
+  lines := lines.push m!"D1: p1 tally: {decideTally.decide.size} native_decide, failures {decideTally.failures.toList}"
+  unless decideTally.decide.size == 1 && !decideTally.failures.isEmpty do
+    failures := failures.push m!"D1: native_decide theorem p1 not rejected as native_decide"
+  let fastTally := tallyNative env (← nativeAxiomsOf ``ChromaticShowcase.petersen_chi).toList
+  unless fastTally.fast ≥ 1 && fastTally.failures.isEmpty do
+    failures := failures.push m!"D1: fast-checker theorem petersen_chi not accepted: {fastTally.failures.toList}"
+  -- S1, R1, F1
+  for (code, c, flag) in [("S1", ``slowNormUser, true), ("R1", ``rNormUser, true),
+      ("F1", ``fastNormUser, false)] do
+    match IR.findEnvDecl env c with
+    | some d =>
+      let callee := normalizerCallee? env d
+      lines := lines.push m!"{code}: {c} calls {callee}"
+      unless callee.isSome == flag do
+        failures := failures.push m!"{code}: normalizerCallee? {c} = {callee}, expected flagged = {flag}"
+      if code == "F1" then
+        unless (IR.collectUsedDecls env [d]).contains fastNormalizer do
+          failures := failures.push m!"F1: compiled code does not call normalizeConstrFast"
+    | none => failures := failures.push m!"{code}: no IR for {c}"
+  -- I1
+  let attr := nativeImplAttr? env ``innocent
+  lines := lines.push m!"I1: innocent has {repr attr}"
+  unless attr == some (.implementedBy ``innocentImpl) do
+    failures := failures.push m!"I1: @[implemented_by] fixture not flagged by nativeImplAttr?"
+  unless (nativeImplAttr? env ``innocentImpl).isNone do
+    failures := failures.push m!"I1: plain definition innocentImpl flagged by nativeImplAttr?"
+  let mainMod ← getMainModule
+  let mods := (projectModules env).map (·.1)
+  if isProjectModule mainMod || isProjectModule `AxiomAudit || mods.contains `AxiomAudit ||
+      mods.contains mainMod || !mods.contains `PBCatcher.Reflect then
+    failures := failures.push m!"I1: module filter wrong (main module {mainMod}, project modules {mods})"
+  logInfo (MessageData.joinSep lines.toList "\n")
   unless failures.isEmpty do
-    throwError m!"csimp and normalizer self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
-  logInfo m!"csimp and normalizer self-test: 3 controls as expected"
+    throwError m!"csimp, native_decide, normalizer and implemented_by self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
+  logInfo m!"csimp, native_decide, normalizer and implemented_by self-test: 8 controls as expected"
 
 end AxiomsNeg
