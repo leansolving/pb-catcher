@@ -2151,4 +2151,243 @@ theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Rea
           rintro ⟨p', st'⟩ ⟨rts, r, d⟩ ⟨h1, h2, h3, h4, h5, h6⟩
           exact ⟨h1, h2, h3, h4, by rw [h6, hCs]; rfl, h5⟩
 
+/-! ## §E Lines and the file -/
+
+theorem dropWhile_nil_all {α} {p : α → Bool} : ∀ {l : List α}, l.dropWhile p = [] → ∀ x ∈ l, p x
+  | [], _, x, hx => by simp at hx
+  | a :: l, h, x, hx => by
+    rw [List.dropWhile_cons] at h
+    split at h
+    · rename_i ha
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact ha
+      · exact dropWhile_nil_all h x hx
+    · simp at h
+
+theorem takeWhile_of_all {α} {q : α → Bool} : ∀ {l : List α}, (∀ x ∈ l, q x) → l.takeWhile q = l
+  | [], _ => rfl
+  | a :: l, h => by
+    rw [List.takeWhile_cons, if_pos (h a List.mem_cons_self),
+      takeWhile_of_all fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+theorem dropWhile_of_all {α} {q : α → Bool} : ∀ {l : List α}, (∀ x ∈ l, q x) → l.dropWhile q = []
+  | [], _ => rfl
+  | a :: l, h => by
+    rw [List.dropWhile_cons, if_pos (h a List.mem_cons_self),
+      dropWhile_of_all fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+theorem dropWhile_idem {α} (p : α → Bool) (l : List α) :
+    (l.dropWhile p).dropWhile p = l.dropWhile p := by
+  cases h : l.dropWhile p with
+  | nil => rfl
+  | cons c r =>
+    have := List.head_dropWhile_not p (l := l) (by rw [h]; simp)
+    simp only [h, List.head_cons] at this
+    rw [List.dropWhile_cons, if_neg (by simp [this])]
+
+/-- `Reads` from another position with the same first token. -/
+theorem Reads.move {s : String} {i i' p : Nat} {ts : List Token} (h : Reads s i ts p)
+    (he : OPB.readTok s i' = OPB.readTok s i) : Reads s i' ts p := by
+  cases h with
+  | eol h1 => exact Reads.eol (he.trans h1)
+  | semi h1 h2 => exact Reads.semi (he.trans h1) h2
+  | word h1 h2 h3 h4 => exact Reads.word (he.trans h1) h2 h3 h4
+  | rel0 h1 h2 h3 => exact Reads.rel0 (he.trans h1) h2 h3
+  | rel1 h1 h2 h3 h4 => exact Reads.rel1 (he.trans h1) h2 h3 h4
+
+theorem mem_takeWhile_imp' {α} {q : α → Bool} : ∀ {l : List α} {x : α}, x ∈ l.takeWhile q → q x
+  | [], _, h => by simp at h
+  | a :: l, x, h => by
+    rw [List.takeWhile_cons] at h
+    split at h
+    · rename_i ha
+      rcases List.mem_cons.mp h with rfl | h
+      · exact ha
+      · exact mem_takeWhile_imp' h
+    · simp at h
+
+/-- The lines after the end of a line: none at the end of the text, the lines
+after the LF otherwise. -/
+def restLines : List Char → List (List Char)
+  | [] => []
+  | _ :: r' => splitLines r'
+
+theorem splitLines_eq : ∀ r : List Char, splitLines r =
+    r.takeWhile (· != '\n') :: restLines (r.dropWhile (· != '\n'))
+  | [] => rfl
+  | c :: r => by
+    by_cases hc : c = '\n'
+    · subst hc; simp [splitLines, restLines]
+    · have ih := splitLines_eq r
+      have hc' : (c != '\n') = true := by simpa using hc
+      simp only [splitLines, show (c == '\n') = false by simpa using hc, Bool.false_eq_true,
+        if_false, List.takeWhile_cons, hc', if_true, List.dropWhile_cons]
+      rw [ih]
+
+theorem lines_ge {s : String} {base cap i line : Nat} {st : OPB.St}
+    (h : s.utf8ByteSize ≤ i) : OPB.lines s base cap i line st = .ok st := by
+  rw [OPB.lines]; simp [show ¬ i < s.utf8ByteSize by omega]
+
+theorem readLine_blank {l : List Char} (h : l.dropWhile isBlank = []) : readLine l = some none := by
+  simp [readLine, h]
+
+/-- **The lines of the text**: the parser's `lines` against `readLines ∘ splitLines`. -/
+theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char), r.length = n →
+    ∀ {i line : Nat} {st : OPB.St} {S : RState}, Pos s i r → StRel base st S →
+    Agree (OPB.lines s base cap i line st) (readLines (splitLines r))
+      (fun st' sts => StRel base st' (sts.foldl (stmtStep base) S))
+  | n, r, hn, i, line, st, S, hp, hS => by
+    by_cases hlt : i < s.utf8ByteSize
+    · rw [OPB.lines, dif_pos hlt]
+      obtain ⟨hsk, hpsk⟩ := hp.skipWs
+      have hl := List.takeWhile_append_dropWhile (p := (· != '\n')) (l := r)
+      have hlf : ∀ x, (r.dropWhile (· != '\n')).head? = some x → x = '\n' := by
+        intro x hx
+        cases hr : r.dropWhile (· != '\n') with
+        | nil => simp [hr] at hx
+        | cons y ys =>
+          have := List.head_dropWhile_not (· != '\n') (l := r) (by rw [hr]; simp)
+          simp only [hr, List.head?_cons, Option.some.injEq] at hx; subst hx
+          simp only [hr, List.head_cons] at this; simpa using this
+      have hstopB : ∀ x, (r.dropWhile (· != '\n')).head? = some x → isBlank x = false :=
+        fun x hx => by rw [hlf x hx]; rfl
+      have hlfl : '\n' ∉ r.takeWhile (· != '\n') := fun h' => by
+        have := mem_takeWhile_imp' h'; simp at this
+      rw [splitLines_eq r]
+      -- the line and the rest of the text
+      generalize hL : r.takeWhile (· != '\n') = l at hl hlfl
+      generalize hRst : r.dropWhile (· != '\n') = rest at hl hlf hstopB
+      subst hl
+      have hdw : (l ++ rest).dropWhile isBlank = l.dropWhile isBlank ++ rest :=
+        dropWhile_append_stop hstopB l
+      have htw : (l ++ rest).takeWhile isBlank = l.takeWhile isBlank :=
+        takeWhile_append_stop hstopB l
+      rw [hdw] at hpsk
+      rw [htw] at hsk
+      have hbl : bl l = bl (l.takeWhile isBlank) + bl (l.dropWhile isBlank) := by
+        rw [← bl_append, List.takeWhile_append_dropWhile]
+      simp only
+      cases hd : l.dropWhile isBlank with
+      | nil =>
+        rw [hd, List.nil_append] at hpsk
+        cases rest with
+        | nil =>
+          rw [if_pos (by rw [hpsk.nil]; exact Nat.le_refl _)]
+          simp [readLines, readLine_blank hd, Agree]; exact hS
+        | cons x r' =>
+          have hx : x = '\n' := hlf x rfl
+          subst hx
+          have hlt' := hpsk.lt
+          rw [if_neg (by omega)]
+          have h10 : (byteAt s (OPB.skipWs s i) == 10) = true := by
+            rw [hpsk.byte_beq 10 (by decide)]; rfl
+          rw [if_pos h10, dif_pos (by omega)]
+          have hp' := hpsk.cons
+          rw [bl_ascii (by decide)] at hp'
+          have hlen : r'.length < n := by rw [← hn]; simp; omega
+          have ih := lines_agree s base cap r'.length r' rfl (line := line + 1) hp' hS
+          simp only [readLines, readLine_blank hd, restLines]
+          revert ih
+          cases readLines (splitLines r') <;> cases OPB.lines s base cap (OPB.skipWs s i + 1)
+            (line + 1) st <;> simp [Agree]
+      | cons c r1 =>
+        rw [hd] at hpsk
+        have hlt' := hpsk.lt
+        rw [if_neg (by omega)]
+        have hcl : c ∈ l := (List.dropWhile_suffix isBlank).subset (by rw [hd]; simp)
+        have hclf : c ≠ '\n' := fun h' => hlfl (h' ▸ hcl)
+        have h10 : (byteAt s (OPB.skipWs s i) == 10) = false := by
+          rw [hpsk.byte_beq 10 (by decide)]
+          simp only [beq_eq_false_iff_ne]; intro h'; exact hclf ((char_eq_iff _ _).mpr h')
+        rw [if_neg (by simp [h10])]
+        have h42 : (byteAt s (OPB.skipWs s i) == 42) = (c == '*') := by
+          rw [hpsk.byte_beq 42 (by decide)]
+          apply Bool.eq_iff_iff.mpr; simp only [beq_iff_eq, char_eq_iff]; exact Iff.rfl
+        rw [h42]
+        -- the end of the line
+        have hend : ∀ {p}, p = i + bl l → Pos s p rest := by
+          intro p hp'; rw [hp']; exact Pos.append hp
+        have hrl : readLines (l :: (restLines rest)) =
+            match readLine l, readLines (restLines rest) with
+            | some st, some sts => some (st.toList ++ sts)
+            | _, _ => none := rfl
+        rw [hrl]
+        -- after the line: the rest of the text from `p + 1`
+        have hnext : ∀ {p : Nat} {st' : OPB.St} {S' : RState}, p = i + bl l → StRel base st' S' →
+            Agree (if h2 : i < p + 1 then OPB.lines s base cap (p + 1) (line + 1) st'
+              else .error "internal error: no progress")
+              (readLines (restLines rest))
+              (fun st'' sts => StRel base st'' (sts.foldl (stmtStep base) S')) := by
+          intro p st' S' hp' hS'
+          rw [dif_pos (by omega)]
+          have hpr := hend hp'
+          cases rest with
+          | nil =>
+            rw [lines_ge (by rw [hpr.nil]; omega)]
+            simp [readLines, restLines, Agree]; exact hS'
+          | cons x r' =>
+            have hx : x = '\n' := hlf x rfl
+            subst hx
+            have hp'' := hpr.cons
+            rw [bl_ascii (by decide)] at hp''
+            have hlen : r'.length < n := by rw [← hn]; simp; omega
+            exact lines_agree s base cap r'.length r' rfl hp'' hS'
+        by_cases hc : c = '*'
+        · subst hc
+          simp only [show ('*' == '*') = true from rfl, if_true]
+          have hrd : readLine l = some none := by simp [readLine, hd]
+          rw [hrd]
+          have hnolf : ∀ x ∈ ('*' :: r1), (x != '\n') = true := fun x hx => by
+            have hxl : x ∈ l := (List.dropWhile_suffix isBlank).subset (by rw [hd]; exact hx)
+            have : x ≠ '\n' := fun h' => hlfl (by rw [← h']; exact hxl)
+            simpa using this
+          have hle : OPB.lineEnd s (OPB.skipWs s i) = i + bl l := by
+            have h1 := hpsk.lineEnd
+            rw [takeWhile_append_stop (fun x hx => by rw [hlf x hx]; rfl),
+              takeWhile_of_all hnolf] at h1
+            rw [h1, hsk, hbl, hd, Nat.add_assoc]
+          have := hnext (st' := st) hle hS
+          revert this
+          cases readLines (restLines rest) <;>
+            cases (if h2 : i < OPB.lineEnd s (OPB.skipWs s i) + 1 then
+              OPB.lines s base cap (OPB.lineEnd s (OPB.skipWs s i) + 1) (line + 1) st
+              else .error "internal error: no progress") <;> simp [Agree]
+        · have hc' : (c == '*') = false := by simpa using hc
+          simp only [hc', Bool.false_eq_true, if_false]
+          have hrd : readLine l = (readStmt (tokens l)).map some := by
+            simp [readLine, hd, hc]
+          rw [hrd]
+          -- the statement
+          have hLA : LineAt s i l := ⟨rest, hp, hlf, hlfl⟩
+          have hR0 := reads_tokens _ rfl hLA
+          have hsk2 : OPB.skipWs s (OPB.skipWs s i) = OPB.skipWs s i := by
+            rw [hpsk.skipWs.1]
+            have hcb : isBlank c = false := dropWhile_head_ne hd
+            simp [List.takeWhile_cons, hcb]
+          have hR := hR0.move (i' := OPB.skipWs s i) (by rw [readTok_eq, readTok_eq, hsk2])
+          have hst := stmt_agree (cap := cap) hR hS
+          revert hst
+          cases readStmt (tokens l) with
+          | none =>
+            cases OPB.stmt s base cap (OPB.skipWs s i) st <;> simp [Agree]
+          | some stm =>
+            cases OPB.stmt s base cap (OPB.skipWs s i) st with
+            | error msg => simp [Agree]
+            | ok r =>
+              obtain ⟨p, st'⟩ := r
+              simp only [Agree]
+              rintro ⟨rfl, hS'⟩
+              have := hnext (p := i + bl l) rfl hS'
+              revert this
+              cases readLines (restLines rest) <;>
+                cases (if h2 : i < i + bl l + 1 then
+                  OPB.lines s base cap (i + bl l + 1) (line + 1) st'
+                  else .error "internal error: no progress") <;> simp [Agree, List.foldl_cons]
+    · rw [lines_ge (by omega)]
+      have hr : r = [] := by
+        have := hp.size; rw [← bl_eq_zero]; omega
+      subst hr
+      simp [splitLines, readLines, readLine, tokens, Agree]; exact hS
+termination_by n => n
+
 end PBCatcher.OPBRefine
