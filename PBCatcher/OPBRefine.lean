@@ -38,13 +38,20 @@ open PBCatcher.OPBSpec
 def bytes (l : List Char) : List UInt8 := l.flatMap String.utf8EncodeChar
 
 /-- The number of UTF-8 bytes of a list of characters. -/
-abbrev bl (l : List Char) : Nat := (bytes l).length
+def bl (l : List Char) : Nat := (bytes l).length
 
 @[simp] theorem bytes_nil : bytes [] = [] := rfl
 @[simp] theorem bytes_cons (c : Char) (l : List Char) :
     bytes (c :: l) = String.utf8EncodeChar c ++ bytes l := by simp [bytes]
 @[simp] theorem bytes_append (l l' : List Char) : bytes (l ++ l') = bytes l ++ bytes l' := by
   simp [bytes]
+@[simp] theorem length_bytes (l : List Char) : (bytes l).length = bl l := rfl
+@[simp] theorem bl_nil : bl [] = 0 := rfl
+@[simp] theorem bl_cons (c : Char) (l : List Char) : bl (c :: l) = c.utf8Size + bl l := by
+  simp [bl, bytes]
+@[simp] theorem bl_append (l l' : List Char) : bl (l ++ l') = bl l + bl l' := by
+  simp [bl, bytes]
+theorem enc_length (c : Char) : (String.utf8EncodeChar c).length = c.utf8Size := by simp
 
 theorem toByteArray_eq (s : String) : s.toByteArray = (bytes s.toList).toByteArray := by
   rw [← String.utf8Encode_toList]; rfl
@@ -214,6 +221,7 @@ theorem scan_eq (s : String) (S : UInt8 → Bool) (f : Nat → Nat)
   · rw [if_neg (by rwa [utf8ByteSize_eq])]
     simp [List.drop_eq_nil_of_le (Nat.le_of_not_lt hi)]
 termination_by (bytes s.toList).length - i
+decreasing_by all_goals (have e : (bytes s.toList).length = bl s.toList := rfl; simp_wf; omega)
 
 /-- A range check `g i = P (byteAt s i) && g (i+1)` up to `e ≤ n`. -/
 theorem rangeAll_eq (s : String) (P : UInt8 → Bool) (e : Nat) (he : e ≤ (bytes s.toList).length)
@@ -372,5 +380,204 @@ theorem compat_var : Compat opbVarByte isVarChar :=
 theorem compat_label : Compat labelB (fun c => isVarChar c && c != '-') :=
   compat_of _ _ false (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc => by
     simp [isVarChar_high hc]
+
+/-- First byte of a variable (`isVar`). -/
+def startB (b : UInt8) : Bool := (b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || b == 95
+
+theorem compat_start : Compat startB isVarStart :=
+  compat_of _ _ false (by decide +kernel) (high_of _ _ (by decide +kernel)) fun c hc =>
+    isVarStart_high hc
+
+/-! ### Positions -/
+
+/-- Byte position `i` of `s` is the start of the character suffix `r`. -/
+def Pos (s : String) (i : Nat) (r : List Char) : Prop :=
+  ∃ pre, s.toList = pre ++ r ∧ bl pre = i
+
+theorem Pos.start (s : String) : Pos s 0 s.toList := ⟨[], by simp, rfl⟩
+
+theorem Pos.drop {s : String} {i : Nat} {r : List Char} (h : Pos s i r) :
+    (bytes s.toList).drop i = bytes r := by
+  obtain ⟨pre, h1, h2⟩ := h
+  rw [h1, bytes_append, ← h2, show bl pre = (bytes pre).length from rfl, List.drop_left]
+
+theorem Pos.len {s : String} {i : Nat} {r : List Char} (h : Pos s i r) :
+    i + bl r = (bytes s.toList).length := by
+  obtain ⟨pre, h1, h2⟩ := h
+  rw [h1, bytes_append, List.length_append, ← h2]; rfl
+
+theorem Pos.size {s : String} {i : Nat} {r : List Char} (h : Pos s i r) :
+    s.utf8ByteSize = i + bl r := by
+  rw [utf8ByteSize_eq, h.len]
+
+theorem Pos.append {s : String} {i : Nat} {l r : List Char} (h : Pos s i (l ++ r)) :
+    Pos s (i + bl l) r := by
+  obtain ⟨pre, h1, h2⟩ := h
+  exact ⟨pre ++ l, by rw [h1, List.append_assoc], by simp [h2]⟩
+
+theorem bl_ascii {c : Char} (h : c.toNat < 128) : bl [c] = 1 := by simp [utf8Size_one h]
+
+theorem bl_pos {c : Char} {l : List Char} : 0 < bl (c :: l) := by
+  rw [bl_cons]
+  have := Char.utf8Size_pos c
+  omega
+
+theorem bl_eq_zero {l : List Char} : bl l = 0 ↔ l = [] := by
+  cases l with
+  | nil => simp
+  | cons c l => simp only [reduceCtorEq, iff_false]; have := @bl_pos c l; omega
+
+theorem Pos.cons {s : String} {i : Nat} {c : Char} {r : List Char} (h : Pos s i (c :: r)) :
+    Pos s (i + bl [c]) r := Pos.append (l := [c]) h
+
+theorem byteAt_add (s : String) (i k : Nat) :
+    byteAt s (i + k) = (((bytes s.toList).drop i)[k]?).getD 0 := by
+  rw [byteAt_eq, List.getElem?_drop, List.getD_eq_getElem?_getD]
+
+/-- The byte at a position is the first byte of the character there. -/
+theorem Pos.byteAt_head {s : String} {i : Nat} {c : Char} {r : List Char}
+    (h : Pos s i (c :: r)) : ∃ bs, String.utf8EncodeChar c = byteAt s i :: bs := by
+  obtain ⟨b, bs, he⟩ := List.exists_cons_of_ne_nil (enc_ne_nil c)
+  refine ⟨bs, ?_⟩
+  have := byteAt_add s i 0
+  rw [Nat.add_zero, h.drop, bytes_cons, he] at this
+  simp only [List.cons_append, List.getElem?_cons_zero, Option.getD_some] at this
+  rw [he, this]
+
+theorem Pos.byteAt_ascii {s : String} {i : Nat} {c : Char} {r : List Char}
+    (h : Pos s i (c :: r)) (hc : c.toNat < 128) : byteAt s i = c.toNat.toUInt8 := by
+  obtain ⟨bs, he⟩ := h.byteAt_head
+  rw [enc_ascii hc] at he
+  simp only [List.cons.injEq] at he
+  exact he.1.symm
+
+theorem Pos.compat {s : String} {i : Nat} {c : Char} {r : List Char} (h : Pos s i (c :: r))
+    {P : UInt8 → Bool} {Q : Char → Bool} (hc : Compat P Q) : P (byteAt s i) = Q c := by
+  obtain ⟨bs, he⟩ := h.byteAt_head
+  exact hc c _ (by rw [he]; exact List.mem_cons_self)
+
+theorem Pos.byteAt_high {s : String} {i : Nat} {c : Char} {r : List Char}
+    (h : Pos s i (c :: r)) (hc : 128 ≤ c.toNat) : 128 ≤ (byteAt s i).toNat := by
+  obtain ⟨bs, he⟩ := h.byteAt_head
+  exact enc_high hc _ (by rw [he]; exact List.mem_cons_self)
+
+theorem Pos.lt {s : String} {i : Nat} {c : Char} {r : List Char} (h : Pos s i (c :: r)) :
+    i < s.utf8ByteSize := by
+  rw [h.size]; have := @bl_pos c r; omega
+
+theorem Pos.nil {s : String} {i : Nat} (h : Pos s i []) : s.utf8ByteSize = i := by
+  rw [h.size]; simp
+
+theorem Pos.skipWs {s : String} {i : Nat} {r : List Char} (h : Pos s i r) :
+    OPB.skipWs s i = i + bl (r.takeWhile isBlank) ∧
+      Pos s (OPB.skipWs s i) (r.dropWhile isBlank) := by
+  have he : OPB.skipWs s i = i + bl (r.takeWhile isBlank) := by
+    rw [skipWs_eq, h.drop, takeWhile_bytes compat_ws]; rfl
+  refine ⟨he, ?_⟩
+  rw [he]
+  apply Pos.append
+  rw [List.takeWhile_append_dropWhile]; exact h
+
+theorem Pos.lineEnd {s : String} {i : Nat} {r : List Char} (h : Pos s i r) :
+    OPB.lineEnd s i = i + bl (r.takeWhile (· != '\n')) := by
+  rw [lineEnd_eq, h.drop, takeWhile_bytes compat_lf]; rfl
+
+/-- `pieceEnd` from the byte after the first byte of a non-separator `c`. -/
+theorem Pos.pieceEnd {s : String} {i : Nat} {c : Char} {r : List Char} (h : Pos s i (c :: r))
+    (hc : isSep c = false) :
+    OPB.pieceEnd s (i + 1) = i + bl (c :: r.takeWhile (!isSep ·)) := by
+  rw [pieceEnd_eq]
+  obtain ⟨b, bs, he⟩ := List.exists_cons_of_ne_nil (enc_ne_nil c)
+  have hd : (bytes s.toList).drop (i + 1) = bs ++ bytes r := by
+    rw [← List.drop_drop, h.drop, bytes_cons, he]; simp
+  rw [hd, List.takeWhile_append_of_pos, takeWhile_bytes compat_sep]
+  · have hl := enc_length c
+    rw [he, List.length_cons] at hl
+    simp only [bl_cons, List.length_append, length_bytes]; omega
+  · intro b' hb'
+    have := compat_sep c b' (by rw [he]; exact List.mem_cons_of_mem _ hb')
+    simp only at this
+    rw [this, hc]; rfl
+
+/-! ### Words: the characters of a byte range -/
+
+/-- The byte range `[a, e)` of `s` holds the characters `w`. -/
+def WordAt (s : String) (a e : Nat) (w : List Char) : Prop :=
+  ∃ post, Pos s a (w ++ post) ∧ e = a + bl w
+
+theorem WordAt.take {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w) :
+    ((bytes s.toList).drop a).take (e - a) = bytes w := by
+  obtain ⟨post, hp, rfl⟩ := h
+  rw [hp.drop, bytes_append, show a + bl w - a = (bytes w).length by simp, List.take_left]
+
+theorem WordAt.le {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w) :
+    e ≤ (bytes s.toList).length := by
+  obtain ⟨post, hp, rfl⟩ := h
+  have := hp.len; rw [bl_append] at this; omega
+
+theorem WordAt.cons {s : String} {a e : Nat} {c : Char} {w : List Char}
+    (h : WordAt s a e (c :: w)) : WordAt s (a + bl [c]) e w := by
+  obtain ⟨post, hp, rfl⟩ := h
+  exact ⟨post, Pos.cons hp, by simp; omega⟩
+
+theorem WordAt.pos {s : String} {a e : Nat} {c : Char} {w : List Char}
+    (h : WordAt s a e (c :: w)) : ∃ r, Pos s a (c :: r) := by
+  obtain ⟨post, hp, _⟩ := h
+  exact ⟨w ++ post, hp⟩
+
+theorem WordAt.all {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w)
+    {P : UInt8 → Bool} {Q : Char → Bool} (hc : Compat P Q) :
+    (((bytes s.toList).drop a).take (e - a)).all P = w.all Q := by
+  rw [h.take, all_bytes hc]
+
+theorem WordAt.allDigits {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w) :
+    OPB.allDigits s a e = w.all Char.isDigit := by
+  rw [allDigits_eq s a e h.le, h.all compat_digit]
+
+theorem WordAt.allVarBytes {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w) :
+    OPB.allVarBytes s a e = w.all isVarChar := by
+  rw [allVarBytes_eq s a e h.le, h.all compat_var]
+
+theorem WordAt.allLabelBytes {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w) :
+    OPB.allLabelBytes s a e = w.all (fun c => isVarChar c && c != '-') := by
+  rw [allLabelBytes_eq s a e h.le, h.all compat_label]
+
+theorem isDigit_ascii {c : Char} (h : c.isDigit) : c.toNat < 128 := by
+  rcases Nat.lt_or_ge c.toNat 128 with h' | h'
+  · exact h'
+  · simp [isDigit_high h'] at h
+
+theorem bytes_ascii : ∀ w : List Char, (∀ c ∈ w, c.toNat < 128) →
+    bytes w = w.map fun c => c.toNat.toUInt8
+  | [], _ => rfl
+  | c :: w, h => by
+    rw [bytes_cons, enc_ascii (h c List.mem_cons_self),
+      bytes_ascii w fun c hc => h c (List.mem_cons_of_mem _ hc)]
+    rfl
+
+theorem WordAt.digitsVal {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w)
+    (hd : w.all Char.isDigit) : OPB.digitsVal s a e 0 = dval w := by
+  rw [digitsVal_eq s e h.le, h.take, bytes_ascii w fun c hc =>
+    isDigit_ascii (List.all_eq_true.mp hd c hc)]
+  have key : ∀ (w : List Char) (acc : Nat), w.all Char.isDigit →
+      (w.map fun c => c.toNat.toUInt8).foldl (fun a b => a * 10 + (b - 48).toNat) acc =
+        w.foldl (fun n d => 10 * n + (d.toNat - '0'.toNat)) acc := by
+    intro w
+    induction w with
+    | nil => simp
+    | cons c w ih =>
+      intro acc hw
+      simp only [List.all_cons, Bool.and_eq_true] at hw
+      simp only [List.map_cons, List.foldl_cons]
+      rw [ih _ hw.2]
+      congr 1
+      have := isDigit_toNat hw.1
+      have h0 : '0'.toNat = 48 := rfl
+      rw [Nat.mul_comm, h0]
+      congr 1
+      rw [UInt8.toNat_sub_of_le]
+      · simp [Nat.toUInt8, UInt8.toNat_ofNat]; omega
+      · rw [UInt8.le_iff_toNat_le]; simp [Nat.toUInt8, UInt8.toNat_ofNat]; omega
+  exact key w 0 hd
 
 end PBCatcher.OPBRefine
