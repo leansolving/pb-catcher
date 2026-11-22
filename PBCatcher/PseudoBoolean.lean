@@ -70,6 +70,39 @@ def coeffSumR : List Term → Nat
   | [] => 0
   | (c, _) :: rest => c + coeffSumR rest
 
+/-! Runtime forms of the recursive sums over a term list. `evalSum` and
+`coeffSumR` recurse once per term (structural recursion for the proofs), so
+their compiled code needs stack depth proportional to the length of the
+list and overflowed the default stack on constraints of about 200,000
+terms. The `@[csimp]` rules below make compiled code run left folds with an
+accumulator instead (`List.foldl` is tail-recursive), kernel-checked equal. -/
+
+/-- Runtime form of `evalSum`. -/
+def evalSumTR (v : Valuation) (ts : List Term) : Nat :=
+  ts.foldl (fun acc t => acc + t.1 * evalLit v t.2) 0
+
+theorem evalSum_foldl (v : Valuation) : ∀ (ts : List Term) (acc : Nat),
+    ts.foldl (fun acc t => acc + t.1 * evalLit v t.2) acc = acc + evalSum v ts
+  | [], acc => by simp [evalSum]
+  | (c, l) :: rest, acc => by
+    rw [List.foldl_cons, evalSum_foldl v rest, evalSum]; dsimp only; omega
+
+@[csimp] theorem evalSum_eq_tr : @evalSum = @evalSumTR := by
+  funext v ts; rw [evalSumTR, evalSum_foldl]; simp
+
+/-- Runtime form of `coeffSumR`. -/
+def coeffSumTR (ts : List Term) : Nat :=
+  ts.foldl (fun acc t => acc + t.1) 0
+
+theorem coeffSumR_foldl : ∀ (ts : List Term) (acc : Nat),
+    ts.foldl (fun acc t => acc + t.1) acc = acc + coeffSumR ts
+  | [], acc => by simp [coeffSumR]
+  | (c, l) :: rest, acc => by
+    rw [List.foldl_cons, coeffSumR_foldl rest, coeffSumR]; dsimp only; omega
+
+@[csimp] theorem coeffSumR_eq_tr : @coeffSumR = @coeffSumTR := by
+  funext ts; rw [coeffSumTR, coeffSumR_foldl]; simp
+
 /-- A pseudo-Boolean constraint: `Σ aᵢ·lᵢ ≥ d`. -/
 structure Constr where
   terms : List Term
@@ -1013,6 +1046,37 @@ def substRemainingTerms (subst : List (Nat × SubstVal)) :
     match (applySubstTerm subst a l).2 with
     | none => substRemainingTerms subst rest
     | some t => t :: substRemainingTerms subst rest
+
+/-- Runtime form of `substConstSum` (a left fold, see `evalSumTR`). -/
+def substConstSumTR (subst : List (Nat × SubstVal)) (ts : List Term) : Nat :=
+  ts.foldl (fun acc t => acc + (applySubstTerm subst t.1 t.2).1) 0
+
+theorem substConstSum_foldl (subst : List (Nat × SubstVal)) : ∀ (ts : List Term) (acc : Nat),
+    ts.foldl (fun acc t => acc + (applySubstTerm subst t.1 t.2).1) acc =
+      acc + substConstSum subst ts
+  | [], acc => by simp [substConstSum]
+  | (a, l) :: rest, acc => by
+    rw [List.foldl_cons, substConstSum_foldl subst rest, substConstSum]; dsimp only; omega
+
+@[csimp] theorem substConstSum_eq_tr : @substConstSum = @substConstSumTR := by
+  funext subst ts; rw [substConstSumTR, substConstSum_foldl]; simp
+
+/-- Runtime form of `substRemainingTerms`: `List.filterMap`, which compiled
+code runs without recursion (`List.filterMap_eq_filterMapTR`). -/
+def substRemainingTermsTR (subst : List (Nat × SubstVal)) (ts : List Term) : List Term :=
+  ts.filterMap fun t => (applySubstTerm subst t.1 t.2).2
+
+theorem substRemainingTerms_filterMap (subst : List (Nat × SubstVal)) : ∀ ts : List Term,
+    substRemainingTerms subst ts = ts.filterMap fun t => (applySubstTerm subst t.1 t.2).2
+  | [] => rfl
+  | (a, l) :: rest => by
+    rw [substRemainingTerms, List.filterMap_cons, substRemainingTerms_filterMap subst rest]
+    dsimp only
+    cases (applySubstTerm subst a l).2 <;> rfl
+
+@[csimp] theorem substRemainingTerms_eq_tr :
+    @substRemainingTerms = @substRemainingTermsTR := by
+  funext subst ts; rw [substRemainingTermsTR, substRemainingTerms_filterMap]
 
 /-- Apply a substitution to a constraint: substitute variables,
     accumulate constants, adjust degree. -/

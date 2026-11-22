@@ -466,6 +466,20 @@ def impCostSum (T : List Sat.PB.Term) (B : Nat) : List Sat.PB.Term → Nat
   | [] => 0
   | (s, l) :: rest => impCost T B s l + impCostSum T B rest
 
+/-- Runtime form of `impCostSum`: a left fold (stack depth independent of the
+length of the source, see `Sat.PB.evalSumTR`). -/
+def impCostSumTR (T : List Sat.PB.Term) (B : Nat) (ss : List Sat.PB.Term) : Nat :=
+  ss.foldl (fun acc t => acc + impCost T B t.1 t.2) 0
+
+theorem impCostSum_foldl (T : List Sat.PB.Term) (B : Nat) : ∀ (ss : List Sat.PB.Term) (acc : Nat),
+    ss.foldl (fun acc t => acc + impCost T B t.1 t.2) acc = acc + impCostSum T B ss
+  | [], acc => by simp [impCostSum]
+  | (s, l) :: rest, acc => by
+    rw [List.foldl_cons, impCostSum_foldl T B rest, impCostSum]; dsimp only; omega
+
+@[csimp] theorem impCostSum_eq_tr : @impCostSum = @impCostSumTR := by
+  funext T B ss; rw [impCostSumTR, impCostSum_foldl]; simp
+
 /-- Syntactic implication `S ⊢ T` (VeriPB `implies`, CakePB `imp`). -/
 def impliesSyntactic (S T : Constr) : Bool :=
   T.degree == 0 || decide (S.coeffSum < S.degree) ||
