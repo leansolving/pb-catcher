@@ -804,12 +804,13 @@ def TB2Inv (c : FConstr) (k : Nat) (st : TBState) : Prop :=
 theorem litOfCode_ne_of {a b : Nat} (h : a ≠ b) : litOfCode a ≠ litOfCode b :=
   fun e => h (litOfCode_inj e)
 
-theorem twoBlocksDense_inv (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
-    (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
-    (hb2 : BlockOn c c.split c.coeffs.size) : FInv (normalizeTwoBlocksDense c) := by
+theorem twoBlocksWith_inv (sp : Unit → FConstr) (c : FConstr) (hwf : FWF c)
+    (_h0 : 0 < c.split) (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
+    (hb2 : BlockOn c c.split c.coeffs.size) (hsp : FInv (sp ())) :
+    FInv (normalizeTwoBlocksWith sp c) := by
   have hwf' : c.coeffs.size = c.lits.size := hwf
   have hgen := normalizeGeneralF_inv c hwf
-  unfold normalizeTwoBlocksDense
+  unfold normalizeTwoBlocksWith
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
     normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
@@ -819,7 +820,7 @@ theorem twoBlocksDense_inv (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
   generalize List.foldl (fun (b : Nat) a => if c.lits[a]! > b then c.lits[a]! else b) 0
     (List.range' 0 c.coeffs.size) = M at hMb ⊢
   split
-  · exact hgen
+  · exact hsp
   · have hI := tb_idx c (M + 2) (fun k hk => by have := hMb k hk; omega) (by omega)
     have hR0 := tb_rem0 c
     generalize List.foldl (fun (r : Array Nat) j => r.set! c.lits[j]! j)
@@ -1026,6 +1027,11 @@ theorem twoBlocksDense_inv (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
         simp only [List.mem_filter, decide_eq_true_eq, List.mem_range'_1] at hj
         exact Pr j (by omega) (by omega) (by omega) u hu
 
+theorem twoBlocksDense_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
+    (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
+    (hb2 : BlockOn c c.split c.coeffs.size) : FInv (normalizeTwoBlocksDense c) :=
+  twoBlocksWith_inv _ c hwf h0 h1 hb1 hb2 (normalizeGeneralF_inv c hwf)
+
 /-! ### Two-block normalization on renamed literal codes -/
 
 /-- The facts behind the renaming branch of `normalizeTwoBlocks`: the dense
@@ -1063,8 +1069,11 @@ theorem twoBlocks_eq (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
     (hb2 : BlockOn c c.split c.coeffs.size) :
     fromFConstr (normalizeTwoBlocks c) = normalizeConstr (fromFConstr c) := by
   unfold normalizeTwoBlocks
+  refine twoBlocksWith_eq _ c hwf h0 h1 hb1 hb2 ?_
+  show fromFConstr (normalizeTwoBlocksSparse c) = _
+  unfold normalizeTwoBlocksSparse
   split
-  · exact twoBlocksDense_eq c hwf h0 h1 hb1 hb2
+  · exact normalizeGeneralF_eq c hwf
   · split
     · rename_i ds inv hR
       have hn : c.coeffs.size = c.lits.size := hwf
@@ -1077,14 +1086,17 @@ theorem twoBlocks_eq (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
         fromFConstr_dec]
       show (⟨decA r.coeffs (r.lits.map (renCode inv)), r.degree⟩ : Constr) = _
       rw [decA_mapRen _ _ _ (Nat.le_of_eq hwr)]
-    · exact twoBlocksDense_eq c hwf h0 h1 hb1 hb2
+    · exact normalizeGeneralF_eq c hwf
 
 theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
     (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
     (hb2 : BlockOn c c.split c.coeffs.size) : FInv (normalizeTwoBlocks c) := by
   unfold normalizeTwoBlocks
+  refine twoBlocksWith_inv _ c hwf h0 h1 hb1 hb2 ?_
+  show FInv (normalizeTwoBlocksSparse c)
+  unfold normalizeTwoBlocksSparse
   split
-  · exact twoBlocksDense_inv c hwf h0 h1 hb1 hb2
+  · exact normalizeGeneralF_inv c hwf
   · split
     · rename_i ds inv hR
       have hn : c.coeffs.size = c.lits.size := hwf
@@ -1100,7 +1112,7 @@ theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
       exact SplitInv_transfer (c := r) rfl rfl
         (fun s e he hb => BlockOn_renMap r inv _ hinj (by omega)
           (fun p hp => hP p (by omega)) hb) hinv.2
-    · exact twoBlocksDense_inv c hwf h0 h1 hb1 hb2
+    · exact normalizeGeneralF_inv c hwf
 
 /-- **Main theorem.** The fast-path normalizer on `FConstr` computes the
 verified normalizer, for well-formed input with a truthful block flag. -/

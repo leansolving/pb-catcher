@@ -14,7 +14,8 @@ general normalization, identity on a block, or the linear two-block merge
 `normalizeTwoBlocks`. This module proves the general case
 (`normalizeGeneralF_eq`), the block case (`R_block`) and the two-block merge on
 its literal codes (`twoBlocksDense_eq`), for well-formed input (`FWF`) whose
-flag is truthful (`SplitInv`). The renaming of sparse codes in
+flag is truthful (`SplitInv`), with the sparse fallback of the merge as a
+hypothesis (`twoBlocksWith_eq`). The renaming of sparse codes in
 `normalizeTwoBlocks` and the assembly `normalizeFConstr_eq` are in
 `FConstrRefine.lean`, which also proves that the output arrays have equal size.
 -/
@@ -549,14 +550,15 @@ theorem sumOf_eq_mcoef (c : FConstr) (idx V : Array Nat) (L : Nat)
       intro _ e
       exact hnone x (by omega) (by omega) (litOfCode_inj e)
 
-theorem twoBlocksDense_eq (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
+theorem twoBlocksWith_eq (sp : Unit → FConstr) (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
     (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
-    (hb2 : BlockOn c c.split c.coeffs.size) :
-    fromFConstr (normalizeTwoBlocksDense c) = normalizeConstr (fromFConstr c) := by
+    (hb2 : BlockOn c c.split c.coeffs.size)
+    (hsp : fromFConstr (sp ()) = normalizeConstr (fromFConstr c)) :
+    fromFConstr (normalizeTwoBlocksWith sp c) = normalizeConstr (fromFConstr c) := by
   have hwf' : c.coeffs.size = c.lits.size := hwf
   have hgen := normalizeGeneralF_eq c hwf
-  rw [normalizeConstr_eq_R, fromFConstr_dec c] at hgen ⊢
-  unfold normalizeTwoBlocksDense
+  rw [normalizeConstr_eq_R, fromFConstr_dec c] at hgen hsp ⊢
+  unfold normalizeTwoBlocksWith
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
     normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
@@ -566,7 +568,7 @@ theorem twoBlocksDense_eq (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
   generalize List.foldl (fun (b : Nat) a => if c.lits[a]! > b then c.lits[a]! else b) 0
     (List.range' 0 c.coeffs.size) = M at hMb ⊢
   split
-  · exact hgen
+  · exact hsp
   · have hI := tb_idx c (M + 2) (fun k hk => by have := hMb k hk; omega) (by omega)
     have hR0 := tb_rem0 c
     generalize List.foldl (fun (r : Array Nat) j => r.set! c.lits[j]! j)
@@ -964,5 +966,11 @@ theorem twoBlocksDense_eq (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
             apply Classical.byContradiction; intro hne
             exact hEx ⟨p', hp', hne, e⟩)
           rw [hrem]
+
+theorem twoBlocksDense_eq (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
+    (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
+    (hb2 : BlockOn c c.split c.coeffs.size) :
+    fromFConstr (normalizeTwoBlocksDense c) = normalizeConstr (fromFConstr c) :=
+  twoBlocksWith_eq _ c hwf h0 h1 hb1 hb2 (normalizeGeneralF_eq c hwf)
 
 end PBCatcher.Reflect.Fast
