@@ -1299,8 +1299,10 @@ def findLikeTermIdx (terms : List Sat.PB.Term) : Option (Nat × Nat) :=
     (2 fuel per pair), plus zeros and like-term merges. 4 * length + 1 is safe. -/
 def normFuel (nTerms : Nat) : Nat := 4 * nTerms + 1
 
--- Exact array-based simulation of `normalizeConstr` (used at runtime via
--- @[implemented_by], and by the fast reflection checker in ReflectFast.lean).
+-- Exact array-based simulation of `normalizeConstr` (run in place of it in
+-- compiled code through the kernel-checked `@[csimp]` rule
+-- `NormRefine.normalizeConstr_eq_fast`, and called by the fast reflection
+-- checker in ReflectFast.lean).
 -- Literal codes: `2*v` for `x_v`, `2*v+1` for `¬x_v`.
 
 /-- `while j < n && ls[j]! != x do j := j + 1`: the first position `≥ j`
@@ -1671,6 +1673,12 @@ def normalizeArrays (coeffs lits : Array Nat) (degree : Nat) :
   if l % 2 == 0 then .pos (l / 2) else .neg (l / 2)
 
 -- Runtime implementation of `normalizeConstr` (exact, see `normalizeArrays`).
+-- The `@[csimp]` theorem `NormRefine.normalizeConstr_eq_fast`
+-- (NormalizeRefine.lean) proves `normalizeConstr = normalizeConstrFast`, and
+-- the compiler then replaces `normalizeConstr` by this function in every
+-- definition compiled in a module that imports NormalizeRefine. The
+-- definitions of this file are compiled before that theorem exists; none of
+-- them calls `normalizeConstr`.
 def normalizeConstrFast (c : Sat.PB.Constr) : Sat.PB.Constr :=
   let ts := c.terms.toArray
   let (cs, ls, d) := normalizeArrays (ts.map (·.1)) (ts.map (litCode ·.2)) c.degree
@@ -1679,8 +1687,10 @@ def normalizeConstrFast (c : Sat.PB.Constr) : Sat.PB.Constr :=
 
 /-- Normalize a PB constraint: remove zeros, cancel complementary pairs (with
     `min a b ≤ degree` guard matching Expr-level `buildNormalization`), merge like terms.
-    Uses the same iterative approach as the metaprogram layer to ensure consistency. -/
-@[implemented_by normalizeConstrFast]
+    Uses the same iterative approach as the metaprogram layer to ensure consistency.
+    Compiled code of modules that import `PBCatcher.NormalizeRefine` runs
+    `normalizeConstrFast` instead, by the proved `@[csimp]` rule
+    `NormRefine.normalizeConstr_eq_fast`. -/
 def normalizeConstr (c : Sat.PB.Constr) : Sat.PB.Constr :=
   let rec go (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat) : Sat.PB.Constr :=
     match fuel with

@@ -9,7 +9,8 @@ import PBCatcher.FromVeriPB
 # Normalizer exactness test
 
 `PBCatcher.normalizeConstr` is the verified normalizer (List-based, used by the
-soundness proofs). At runtime it is replaced through `@[implemented_by]` by
+soundness proofs). In compiled code it is replaced, through the `@[csimp]`
+rule `NormRefine.normalizeConstr_eq_fast`, by
 `PBCatcher.normalizeConstrFast`, which calls `PBCatcher.normalizeArrays`, and
 the fast reflection checker calls `normalizeArrays` directly. The runtime
 replacement is proved equal to the verified definition

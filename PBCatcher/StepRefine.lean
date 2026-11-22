@@ -40,10 +40,10 @@ uses this inside its proof term: the native axiom states `Fast.checkProofBoolFas
 `Fast.checkProofClaimBoolFast … = true`), `checkProofBoolFast_eq` (or
 `checkProofClaimBoolFast_eq`) rewrites it to the statement about the verified
 checker, and `checkProof_sound` (or `checkProofClaim_sound`) concludes; the
-kernel checks each step. The one project-level `@[implemented_by]` that the
-compiled fast code reaches, `normalizeConstr` → `normalizeConstrFast`, is
-covered by `NormRefine.normalizeConstrFast_eq`, which is not part of the
-produced proof terms.
+kernel checks each step. No project-level `@[implemented_by]` remains on
+the compiled path: the compiled fast code runs `normalizeConstr` as
+`normalizeConstrFast` through the kernel-checked `@[csimp]` rule
+`NormRefine.normalizeConstr_eq_fast`.
 
 **What it does not establish.** The Lean compiler, the runtime (including
 the C implementations of `Array`, `ByteArray`, `String` and `Nat`

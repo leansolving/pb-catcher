@@ -20,11 +20,13 @@ produced by `veripb_reflect` states that `Fast.checkProofBoolFast` (or
 produced proof term rewrites this with `StepRefine.checkProofBoolFast_eq`
 (or `StepRefine.checkProofClaimBoolFast_eq`) to the statement about the
 verified checker and applies its soundness theorem, so the kernel checks the
-link. The one `@[implemented_by]` of the project that the compiled fast code
-still reaches is `PBCatcher.normalizeConstr` → `normalizeConstrFast` (called
-here and in shared functions such as `rupNegate`, `substGoal` and
-`conclusionClaim`); it is proved equal by `NormRefine.normalizeConstrFast_eq`
-(`NormalizeRefine.lean`), a theorem outside the produced proof terms. Every operation below mirrors
+link. No project-level `@[implemented_by]` remains on the compiled path.
+The verified normalizer `PBCatcher.normalizeConstr` (called here and in
+shared functions such as `rupNegate`, `substGoal` and `conclusionClaim`)
+runs as `normalizeConstrFast` in compiled code through the `@[csimp]` rule
+`NormRefine.normalizeConstr_eq_fast` (`NormalizeRefine.lean`, imported via
+`ReflectCheck.lean`): Lean accepts such a rule only for a theorem
+`@f = @g`, which the kernel checks. Every operation below mirrors
 its verified counterpart in `ReflectCheck.lean` step by step, including term order:
 normalization happens at the same points, produces the same term order
 (`PBCatcher.normalizeArrays` is an exact simulation of `PBCatcher.normalizeConstr`),

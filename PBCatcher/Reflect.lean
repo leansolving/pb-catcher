@@ -52,10 +52,12 @@ The kernel-checked equality `StepRefine.checkProofBoolFast_eq` (or
 `StepRefine.checkProofClaimBoolFast_eq`) inside the proof term transfers this
 to the verified checker, and `checkProof_sound` (or `checkProofClaim_sound`)
 concludes. Trusted: the compiler, the runtime, the core-library primitives,
-and the parser's `partial` functions, which both checkers share. The compiled
-fast code reaches one project-level `@[implemented_by]`, on
-`PBCatcher.normalizeConstr`, proved equal to its replacement by
-`NormRefine.normalizeConstrFast_eq` (outside the produced proof terms).
+and the parser's `partial` functions, which both checkers share. No
+project-level `@[implemented_by]` remains: compiled code runs
+`PBCatcher.normalizeConstr` as `normalizeConstrFast` through the
+kernel-checked `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast`. The
+verified checker `checkProofBool`, when called directly (as in the
+differential tests), runs with the same proved replacement.
 
 ## Main definitions
 

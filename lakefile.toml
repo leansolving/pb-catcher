@@ -20,10 +20,13 @@ roots = ["AxiomAudit"]
 # checker as native code so the fast checker (Fast.checkProofBoolFast) that
 # the theorem-producing commands evaluate runs compiled (like bv_decide)
 # instead of interpreted. Declared LAST: Lake resolves module ownership
-# with findSomeRev? (last lib wins), and this lib must own these six
-# modules (Dominance because ReflectCheck imports it); otherwise the PBCatcher
-# lib claims them via its root-name prefix and precompilation causes build
-# cycles through PBCatcher:shared.
+# with findSomeRev? (last lib wins), and this lib must own these seven
+# modules (Dominance and NormalizeRefine because ReflectCheck imports them);
+# otherwise the PBCatcher lib claims them via its root-name prefix and
+# precompilation causes build cycles through PBCatcher:shared.
+# NormalizeRefine holds the @[csimp] theorem normalizeConstr_eq_fast, which
+# makes the compiled checker code run normalizeConstrFast in place of
+# normalizeConstr. No project-level @[implemented_by] remains.
 [[lean_lib]]
 name = "PBCatcherReflect"
 roots = ["PBCatcher.Reflect"]
@@ -31,6 +34,7 @@ globs = [
   "PBCatcher.PseudoBoolean",
   "PBCatcher.Dominance",
   "PBCatcher.FromVeriPB",
+  "PBCatcher.NormalizeRefine",
   "PBCatcher.ReflectCheck",
   "PBCatcher.ReflectFast",
   "PBCatcher.Reflect",

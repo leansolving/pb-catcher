@@ -24,11 +24,14 @@ that `Lean.Meta.nativeEqTrue` records after evaluating the fast checker
 (`ReflectFast.lean`, compiled into the precompiled library `PBCatcherReflect`)
 natively. The native evaluation is about the function that is compiled and
 run, under its own name; the kernel checks the equality with the verified
-checker (`StepRefine.lean`) and the soundness theorem (`Reflect.lean`). One
+checker (`StepRefine.lean`) and the soundness theorem (`Reflect.lean`). No
 project-level `@[implemented_by]` remains on the compiled path: the fast
-checker calls `normalizeConstr`, which runs `normalizeConstrFast`; their
-equality is proved by `NormRefine.normalizeConstrFast_eq`, a theorem beside
-the produced theorems, not part of their proof terms.
+checker calls `normalizeConstr`, which compiled code runs as
+`normalizeConstrFast` through the `@[csimp]` rule
+`NormRefine.normalizeConstr_eq_fast`, a kernel-checked theorem that the
+compiler applies (it is not part of the produced proof terms, and need not
+be: the evaluation axiom is about `Fast.checkProofBoolFast` as a Lean
+function, and the rule only selects equal code for it).
 
 This module is not precompiled: it imports the refinement proofs
 (`PBCatcher.StepRefine`), which belong to the library `PBCatcher`, and a

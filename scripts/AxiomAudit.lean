@@ -67,7 +67,13 @@ def eqBoolTrue? (ty : Expr) : Option Expr :=
 
 /-- The constants whose code `c` can run: the value of a definition or opaque
 constant and its `@[implemented_by]` target (which covers the `_unsafe_rec`
-implementation of a `partial` function). -/
+implementation of a `partial` function).
+
+`@[csimp]` replacements (such as `NormRefine.normalizeConstr_eq_fast`, which
+makes compiled code run `normalizeConstrFast` for `normalizeConstr`) are not
+followed: a `@[csimp]` rule is a kernel-checked theorem `@f = @g`, so the
+replacement computes the same function as the definition whose body is
+followed here. -/
 def codeDeps (env : Environment) (c : Name) : Array Name :=
   let fromValue := match env.find? c with
     | some (.defnInfo i) => i.value.getUsedConstants

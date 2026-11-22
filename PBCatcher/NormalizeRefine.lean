@@ -8,8 +8,16 @@ import PBCatcher.FromVeriPB
 /-!
 # The array normalizer equals the verified normalizer
 
-`normalizeConstrFast` (the `@[implemented_by]` replacement of `normalizeConstr`)
-computes exactly `normalizeConstr`: `normalizeConstrFast_eq`.
+`normalizeConstrFast` (the runtime implementation of `normalizeConstr`)
+computes exactly `normalizeConstr`: `normalizeConstrFast_eq`. The function
+equality `normalizeConstr_eq_fast` derived from it is a `@[csimp]` rule: in
+every definition compiled after it (in this module's importers: the
+checker modules `ReflectCheck`, `ReflectFast`, `Reflect` and everything
+above them) the compiler replaces `normalizeConstr` by
+`normalizeConstrFast`. Lean accepts a `@[csimp]` rule only for a theorem
+`@f = @g`, which the kernel checks, so this replacement is proved, unlike
+an `@[implemented_by]` attribute. This module is therefore owned by the
+precompiled library `PBCatcherReflect` (see `lakefile.toml`).
 
 Structure of the proof:
 1. The verified loop `normalizeConstr.go` is independent of its fuel above the
@@ -1904,5 +1912,13 @@ theorem normalizeConstrFast_eq (c : Sat.PB.Constr) :
   rw [show R c.terms c.degree = ⟨(R c.terms c.degree).terms, (R c.terms c.degree).degree⟩
     from rfl, ← e2, ← e3]
   rfl
+
+/-- Compiler replacement rule: compiled code runs the array normalizer
+`normalizeConstrFast` wherever a definition compiled after this theorem
+calls the verified normalizer `normalizeConstr`. Kernel-checked, from
+`normalizeConstrFast_eq`. -/
+@[csimp] theorem normalizeConstr_eq_fast :
+    @normalizeConstr = @normalizeConstrFast :=
+  funext fun c => (normalizeConstrFast_eq c).symm
 
 end PBCatcher.NormRefine

@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Stefan Szeider
 -/
 import PBCatcher.FromVeriPB
+import PBCatcher.NormalizeRefine
 
 /-!
 # Diverse Kernel Rule Tests
@@ -94,11 +95,13 @@ end PBCatcher.Tests.Diverse
 /-!
 ## Normalization consistency tests
 
-These verify that `normalizeConstr` (which at runtime uses the
-array-based `@[implemented_by]` fast path) produces the expected
-results matching the slow fuel-based definition. The fast path is proved
-equal to the definition (`NormRefine.normalizeConstrFast_eq`); these
-remain as regression tests.
+These verify that `normalizeConstr` (which compiled code runs as the
+array-based `normalizeConstrFast`, by the `@[csimp]` rule
+`NormRefine.normalizeConstr_eq_fast`; this file imports
+`PBCatcher.NormalizeRefine` so that the `#guard`s below evaluate that
+replacement) produces the expected results matching the slow fuel-based
+definition. The replacement is proved equal to the definition
+(`NormRefine.normalizeConstrFast_eq`); these remain as regression tests.
 -/
 
 namespace PBCatcher.Tests.Normalization

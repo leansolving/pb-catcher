@@ -16,8 +16,9 @@ step function `execStepsFuel` and the fast step function
 `Fast.execFStepsFuel` side by side, one proof step at a time, and
 requires identical constraint databases (ids, terms in order, degrees) after
 every step. The verified pipeline itself uses `normalizeConstr`, whose
-runtime replacement `normalizeConstrFast` is proved equal to it
-(`NormRefine.normalizeConstrFast_eq`) and also tested in `Tests/Normalize.lean`.
+compiled code runs `normalizeConstrFast` through the kernel-checked
+`@[csimp]` rule `NormRefine.normalizeConstr_eq_fast` (a proved replacement);
+the array normalizer is also tested in `Tests/Normalize.lean`.
 
 The same harness on the large `applications/` proofs (up to Paley(101),
 62,922 steps) is run before releases; see `applications/difftest.lean`.

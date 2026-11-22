@@ -7,6 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
+import PBCatcher.NormalizeRefine
 import PBCatcher.Dominance
 
 /-!
@@ -23,6 +24,14 @@ next to its soundness proofs in `PBCatcher.Reflect`, because those
 proofs rewrite with hypotheses about the `match` expressions inside it and
 Lean's matcher cache is not shared across modules.  The array-based runtime
 replacement lives in `PBCatcher.ReflectFast`.
+
+`PBCatcher.NormalizeRefine` is imported for its `@[csimp]` theorem
+`NormRefine.normalizeConstr_eq_fast`: the compiled code of the functions
+below (and of every module that imports this one) runs the array normalizer
+`normalizeConstrFast` where the definitions call `normalizeConstr`. The
+import must stay before the first definition that calls `normalizeConstr`;
+code compiled without the rule in scope runs the list normalizer, which is
+correct but roughly cubic.
 -/
 
 namespace PBCatcher.Reflect
@@ -412,9 +421,9 @@ literals are pairwise distinct by `normalizeConstr_nodup` and
 `rupNegate_nodup` (Reflect.lean), and `impliesSyntactic_sound` takes the
 property as a hypothesis. `impliesSyntactic_eq_checked` (Reflect.lean)
 records that the earlier version with the test agrees on these sources. The
-normalizer that `@[implemented_by]` runs in place of `normalizeConstr`,
-`normalizeConstrFast`, is proved equal to it
-(`NormRefine.normalizeConstrFast_eq`). -/
+normalizer that compiled code runs in place of `normalizeConstr`,
+`normalizeConstrFast`, is proved equal to it, and the replacement itself is
+the kernel-checked `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast`. -/
 
 /-- Coefficient of the first occurrence of literal `l` in a term list. -/
 def coeffOf (l : Sat.PB.Literal) : List Sat.PB.Term → Option Nat
