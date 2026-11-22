@@ -2552,4 +2552,173 @@ theorem stmts_fold (b : Nat) : ∀ (sts : List Stmt) (S : RState),
           simp only [finishObj, normObjective, hacc, a3, a4, List.reverse_reverse, Nat.zero_add]
           cases m <;> simp [negSum_negTerms, negSum_eq, negAbs_negTerms, map_negTerms] <;> omega
 
+theorem normStmt_congr {f g : String → Nat} {st : Stmt} (h : ∀ t ∈ st.terms, f t.name = g t.name) :
+    normStmt f st = normStmt g st := by
+  have hm : ∀ ts : List RawTerm, (∀ t ∈ ts, f t.name = g t.name) →
+      ts.map (fun t => normTerm t.coeff (t.lit f)) = ts.map (fun t => normTerm t.coeff (t.lit g)) :=
+    fun ts h => List.map_congr_left fun t ht => by rw [lit_congr (h t ht)]
+  have hn : ∀ ts : List RawTerm, (∀ t ∈ ts, f t.name = g t.name) →
+      ∀ t ∈ negTerms ts, f t.name = g t.name := fun ts h t ht => by
+    simp only [negTerms, List.mem_map] at ht
+    obtain ⟨t', h1, rfl⟩ := ht; exact h t' h1
+  cases st with
+  | objective => rfl
+  | constraint ts r d =>
+    simp only [Stmt.terms] at h
+    cases r <;> simp [normStmt, geForm, hm ts h, hm _ (hn ts h)]
+
+theorem normObjective_congr {f g : String → Nat} {m : Bool} {ts : List RawTerm} {k : Int}
+    (h : ∀ t ∈ ts, f t.name = g t.name) : normObjective f (m, ts, k) = normObjective g (m, ts, k) := by
+  have hm : ∀ ts : List RawTerm, (∀ t ∈ ts, f t.name = g t.name) →
+      ts.map (fun t => normTerm t.coeff (t.lit f)) = ts.map (fun t => normTerm t.coeff (t.lit g)) :=
+    fun ts h => List.map_congr_left fun t ht => by rw [lit_congr (h t ht)]
+  have hn : ∀ t ∈ negTerms ts, f t.name = g t.name := fun t ht => by
+    simp only [negTerms, List.mem_map] at ht
+    obtain ⟨t', h1, rfl⟩ := ht; exact h t' h1
+  cases m <;> simp [normObjective, hm ts h, hm _ hn]
+
+theorem flatMap_congr' {α β} {f g : α → List β} : ∀ {l : List α}, (∀ x ∈ l, f x = g x) →
+    l.flatMap f = l.flatMap g
+  | [], _ => rfl
+  | a :: l, h => by
+    simp only [List.flatMap_cons, h a List.mem_cons_self,
+      flatMap_congr' fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+/-- The instance from the parser state of a run with base `b`, when the index
+map of that run agrees with the variable table on the names of the file. -/
+theorem instance_of_run {sts : List Stmt} {b : Nat} {st : OPB.St}
+    (hS : StRel b st (sts.foldl (stmtStep b) RState.init))
+    (hidx : ∀ x ∈ termNames sts, idxB b (otherNames sts) x = varIndex sts x)
+    (hnames : ∀ k, k < (otherNames sts).length → b + k = xBound sts + k) :
+    ({ numVars := st.maxX + st.order.size, constrs := st.constrs, objective := st.objective,
+       names := st.order.toList } : OPBInstance) = instanceOf sts := by
+  obtain ⟨⟨hN1, -, -⟩, -, hM, hC, hO⟩ := hS
+  obtain ⟨f1, f2, f3⟩ := stmts_fold b sts RState.init
+  have f1' : (sts.foldl (stmtStep b) RState.init).seen = otherNames sts := f1
+  have f2' : (sts.foldl (stmtStep b) RState.init).maxX = xBound sts := f2
+  obtain ⟨g1, g2⟩ := f3 _ ⟨[], (List.append_nil _).symm⟩
+  rw [f1'] at g1 g2 hN1
+  have g1' : (sts.foldl (stmtStep b) RState.init).constrs =
+      sts.flatMap (normStmt (idxB b (otherNames sts))) := by rw [g1]; rfl
+  have g2' : (sts.foldl (stmtStep b) RState.init).objective =
+      (lastObjective sts).map (normObjective (idxB b (otherNames sts))) := by
+    rw [g2]; cases lastObjective sts <;> rfl
+  have hcon : ∀ st ∈ sts, normStmt (idxB b (otherNames sts)) st = normStmt (varIndex sts) st :=
+    fun st hst => normStmt_congr fun t ht => hidx _ (OPBSpec.mem_termNames hst ht)
+  have hobj : (lastObjective sts).map (normObjective (idxB b (otherNames sts))) =
+      (lastObjective sts).map (normObjective (varIndex sts)) := by
+    cases hl : lastObjective sts with
+    | none => rfl
+    | some o =>
+      obtain ⟨m, ts, k⟩ := o
+      obtain ⟨st', hst', hts⟩ := OPBSpec.lastObjective_terms sts m ts k hl
+      simp only [Option.map_some, Option.some.injEq]
+      exact normObjective_congr fun t ht => hidx _ (OPBSpec.mem_termNames hst' (hts ▸ ht))
+  unfold instanceOf
+  congr 1
+  · rw [hM, f2', ← Array.length_toList, hN1, List.length_mapIdx]
+  · rw [← Array.toArray_toList (xs := st.constrs), hC, g1', flatMap_congr' hcon]
+  · rw [hO, g2', hobj]
+  · rw [hN1]
+    unfold nameTable
+    apply List.ext_getElem (by simp)
+    intro k h1 h2
+    simp only [List.getElem_mapIdx, Prod.mk.injEq, true_and]
+    exact hnames k (by simpa using h1)
+
+/-- **The parser refines the specification**: `parseOPBNamed` succeeds
+exactly when the specification reader does, with the same instance. -/
+theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSpec s := by
+  have h0 := parseWith_agree s 0
+  unfold parseOPBNamed opbSpec
+  cases hr : readFile s with
+  | none =>
+    rw [hr] at h0
+    revert h0
+    cases OPB.parseWith s 0 <;> simp [Agree, Except.toOption, bind, Except.bind]
+  | some sts =>
+    rw [hr] at h0
+    revert h0
+    cases hp : OPB.parseWith s 0 with
+    | error msg => simp [Agree]
+    | ok st0 =>
+      intro h0
+      simp only [Agree] at h0
+      have hS0 := h0
+      obtain ⟨⟨hN1, -, hN3⟩, -, hM, -, -⟩ := h0
+      obtain ⟨f1, f2, -⟩ := stmts_fold 0 sts RState.init
+      have f1' : (sts.foldl (stmtStep 0) RState.init).seen = otherNames sts := f1
+      have f2' : (sts.foldl (stmtStep 0) RState.init).maxX = xBound sts := f2
+      have hxb : st0.maxX = xBound sts := by rw [hM, f2']
+      have hon : st0.order.toList = (otherNames sts).mapIdx fun k x => (x, 0 + k) := by
+        rw [hN1, f1']
+      simp only [bind, Except.bind, pure, Except.pure]
+      by_cases hc : (st0.order.isEmpty || st0.maxX == 0) = true
+      · rw [if_pos hc]
+        simp only [Except.toOption, Option.map_some, Option.some.injEq]
+        have hc' : otherNames sts = [] ∨ xBound sts = 0 := by
+          simp only [Bool.or_eq_true, Array.isEmpty_iff, beq_iff_eq] at hc
+          rcases hc with h | h
+          · left
+            have := congrArg Array.toList h
+            rw [hon] at this
+            simpa using this
+          · right; rw [← hxb, h]
+        refine instance_of_run hS0 (fun x hx => ?_) (fun k hk => ?_)
+        · unfold idxB varIndex
+          cases hxi : xIndex? x with
+          | some i => rfl
+          | none =>
+            rcases hc' with h | h
+            · have := OPBSpec.nameStep_fold_mem _ [] x hx hxi
+              exact absurd (show x ∈ otherNames sts from this) (by rw [h]; simp)
+            · simp [h]
+        · rcases hc' with h | h
+          · rw [h] at hk; simp at hk
+          · rw [h]
+      · rw [if_neg hc]
+        have h1 := parseWith_agree s st0.maxX
+        rw [hr] at h1
+        revert h1
+        cases hp1 : OPB.parseWith s st0.maxX with
+        | error msg => simp [Agree]
+        | ok st1 =>
+          intro h1
+          simp only [Agree] at h1
+          simp only [Except.toOption, Option.map_some, Option.some.injEq]
+          rw [hxb] at h1
+          refine instance_of_run h1 (fun x hx => ?_) (fun k hk => rfl)
+          unfold idxB varIndex
+          cases xIndex? x <;> rfl
+
+/-- **Parser soundness against the specification**: a successful parse is the
+instance the specification reads from the text. -/
+theorem parseOPBNamed_denotes {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I) :
+    OPBDenotes s I := by
+  have := parseOPBNamed_toOption s
+  rw [h] at this
+  exact this.symm
+
+/-- **Parser completeness against the specification**: the parser accepts
+every text the specification reads, with the same instance. -/
+theorem parseOPBNamed_of_denotes {s : String} {I : OPBInstance} (h : OPBDenotes s I) :
+    parseOPBNamed s = .ok I := by
+  have := parseOPBNamed_toOption s
+  unfold OPBDenotes at h
+  rw [h] at this
+  revert this
+  cases parseOPBNamed s <;> simp [Except.toOption]
+
+/-- A parse that the checker proves unsatisfiable: no assignment of the
+variable names satisfies the constraint lines of the text. -/
+theorem parseOPBNamed_unsat {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I)
+    (hu : PBCatcher.Reflect.formulaUnsat I.constrs) : OPBUnsat s :=
+  (parseOPBNamed_denotes h).unsat hu
+
+/-- A checker claim about a parse is the same claim about the text. -/
+theorem parseOPBNamed_claim {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I)
+    {c : PBCatcher.Reflect.Claim} (hc : c.holds I.constrs I.objTerms I.objOffset) :
+    claimMeaning s c :=
+  (parseOPBNamed_denotes h).claim hc
+
 end PBCatcher.OPBRefine
