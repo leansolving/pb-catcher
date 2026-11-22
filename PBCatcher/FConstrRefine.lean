@@ -19,8 +19,9 @@ relation `DBRel`.
 
 Main results:
 * conversion: `fromFConstr_toFConstr`, `toFConstr_inv` (via `isBlock_spec`);
-* normalization: `normalizeFConstr_inv` (with `normalizeFConstr_eq` of
-  `NormalizeFRefine.lean`), `normalizeFConstr_toFConstr`;
+* normalization: `normalizeFConstr_eq`, `normalizeFConstr_inv`,
+  `normalizeFConstr_toFConstr`, via `twoBlocksWith_eq` (in
+  `NormalizeFRefine.lean`), `twoBlocksWith_inv` and `twoBlocks_ren`;
 * operations: `addFConstrs_eq`, `mulFConstr_eq`, `divFConstr_eq`,
   `saturateFConstr_eq`, `weakenFConstr_eq`, `lowerRhs_eq`, `litAxiomF_eq`,
   `cgDivFConstr_eq`, `mirFConstr_eq`, `mirVarFConstr_eq`, `stripZeroF_eq`,
@@ -31,7 +32,9 @@ Main results:
   `weakenRunF_rel`, `weakSteps_blk`, `normalizeConstr_blk`), `execFPolRPNBool_eq`;
 * helpers for the step loop: `DBRel_insert` and relatives, `fromConstrs_rel`,
   `mkFDBRec_rel`, `insertAllF_rel`, `redGoalOfF_eq`, `allIdsF_contains`,
-  `DBRel_keys_all`, `checkSolutionValsF_eq`, `rup_step_eq`, `pbc_neg_eq`.
+  `DBRel_keys_all`, `checkSolutionValsF_eq`, `rup_step_eq`, `pbc_neg_eq`
+  (the hash-set solution check at the conclusion, `conclusionClaimF_eq`, is
+  proved in `StepRefine.lean`).
 -/
 
 namespace PBCatcher.Reflect.Fast
@@ -178,9 +181,6 @@ theorem boolArr_getElem!_replicate (n j : Nat) : (Array.replicate n false)[j]! =
   simp only [boolArr_getElem!_eq, Array.getElem?_replicate]
   split <;> rfl
 
-theorem xor_one_div_two (l : Nat) : (l ^^^ 1) / 2 = l / 2 := by
-  rw [Nat.xor_div_two]; simp
-
 theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
     (h : isBlockDense coeffs lits = true) : BlockOn ⟨coeffs, lits, d, s⟩ 0 coeffs.size := by
   unfold isBlockDense at h
@@ -273,7 +273,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
             simp at h
           · intro p q hpq hq
             have hv := hP2 p (by omega) q hpq hq
-            refine ⟨fun e => hv (by rw [e]), fun e => hv (by rw [e, xor_one_div_two])⟩
+            refine ⟨fun e => hv (by rw [e]), fun e => hv (by rw [e, xor_one_div])⟩
         · generalize hr4 : forIn (m := Id) (List.range' 0 coeffs.size)
             (⟨none, Array.replicate (M + 2) false⟩ : MProd (Option Bool) (Array Bool)) _ = r4 at h
           have H4 : r4.fst = some false ∨ (r4.fst = none ∧ r4.snd.size = M + 2 ∧
@@ -499,7 +499,7 @@ theorem normDense_blk (cs ls : Array Nat) (deg L : Nat) (hL : ∀ k : Nat, ls[k]
       obtain ⟨f1, f2, f3⟩ := hh2 l hl
       exact ⟨f1, f2, fun q hq e => absurd e (f3 q hq)⟩,
      fun p q hp => absurd hp (Nat.not_lt_zero _)⟩
-  obtain ⟨o1, o2, o3⟩ := hout
+  obtain ⟨o1, -, o3⟩ := hout
   split
   · intro h; simp at h
   · rename_i hnb
@@ -507,7 +507,7 @@ theorem normDense_blk (cs ls : Array Nat) (deg L : Nat) (hL : ∀ k : Nat, ls[k]
     have hnb' : (normPhaseB ls (normChains ls cs.size L).2 cs.size
         (normChains_next ls cs.size L hL) cs
         (normChains ls cs.size L).1 deg 0 rfl).2.2 = false := by simpa using hnb
-    obtain ⟨c1, c2⟩ := phaseC_spec
+    obtain ⟨-, c2⟩ := phaseC_spec
       (normPhaseB ls (normChains ls cs.size L).2 cs.size
         (normChains_next ls cs.size L hL) cs
         (normChains ls cs.size L).1 deg 0 rfl).1 ls cs.size L o1 hL
@@ -1740,7 +1740,7 @@ theorem weakenByF_spec (c : FConstr) (hwf : FWF c) (rm : Nat → Bool) :
       r.snd.snd.fst = Sat.PB.coeffSumR ((T.take k).filter (fun t => rm t.2.var)) ∧
       r.snd.snd.snd = ((T.take (min k c.split)).filter (fun t => rm t.2.var)).length)
       _ 0 c.lits.size _
-      ⟨by simp [Array.mkEmpty], by simp [decA, Array.mkEmpty], by simp; rfl, by simp⟩ ?_
+      ⟨by simp [Array.mkEmpty], by simp [decA, Array.mkEmpty], by simp [Sat.PB.coeffSumR], by simp⟩ ?_
     · intro k r _ hk ⟨g1, g2, g3, g4⟩
       have hkT : k < T.length := by omega
       have hvar : (T[k]'hkT).2.var = c.lits[k]! / 2 := by rw [hTk]; exact decLit_var _

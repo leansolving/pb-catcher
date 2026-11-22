@@ -1908,9 +1908,6 @@ theorem litRen_negate (h : Nat → Nat) (l : Sat.PB.Literal) :
 theorem negate_var (l : Sat.PB.Literal) : l.negate.var = l.var := by
   cases l <;> rfl
 
-theorem litRen_var (h : Nat → Nat) (l : Sat.PB.Literal) : (litRen h l).var = h l.var := by
-  cases l <;> rfl
-
 theorem litRen_eq_iff (h : Nat → Nat) {a b : Sat.PB.Literal}
     (hi : h a.var = h b.var → a.var = b.var) : litRen h a = litRen h b ↔ a = b := by
   constructor
@@ -1994,10 +1991,9 @@ theorem fvc_go_ren (T : List Term) (d : Nat) :
     cases rest.findIdx? (fun x => x.2 == l.negate) with
     | none => rfl
     | some off =>
-      have e : ((T.map (termRen h)).get!Internal (i + 1 + off)).fst =
-          (T.get!Internal (i + 1 + off)).fst := getElem!_map_ren_fst h T (i + 1 + off)
-      simp only
-      rw [e]
+      have e : ((T.map (termRen h))[i + 1 + off]!).fst = (T[i + 1 + off]!).fst :=
+        getElem!_map_ren_fst h T (i + 1 + off)
+      simp only [List.get!Internal_eq_getElem!, e]
 
 theorem flt_go_ren :
     ∀ (rest : List Term) (i : Nat), VarsIn P rest →
@@ -2053,7 +2049,7 @@ theorem R_ren : ∀ (m : Nat) (T : List Term) (d : Nat), pot T = m → VarsIn P 
       cases hc : PBCatcher.findValidCompPairIdx T d with
       | some pq =>
         obtain ⟨i, j⟩ := pq
-        obtain ⟨hi, hj, hij, hlit, hle, hR⟩ := R_cancel_step T d i j hz hc
+        obtain ⟨hi, hj, hij, _, _, hR⟩ := R_cancel_step T d i j hz hc
         obtain ⟨hi', hj', _, _, _, hR'⟩ := R_cancel_step (T.map (termRen h)) d i j hz'
           (hfvc.trans hc)
         have hp := pot_cancel_step T i j hi hj hij hz
@@ -2075,7 +2071,7 @@ theorem R_ren : ∀ (m : Nat) (T : List Term) (d : Nat), pot T = m → VarsIn P 
         cases hl : PBCatcher.findLikeTermIdx T with
         | some pq =>
           obtain ⟨i, j⟩ := pq
-          obtain ⟨hi, hj, hij, hlit, hR⟩ := R_merge_step T d i j hz hc hl
+          obtain ⟨hi, hj, hij, _, hR⟩ := R_merge_step T d i j hz hc hl
           obtain ⟨hi', hj', _, _, hR'⟩ := R_merge_step (T.map (termRen h)) d i j hz'
             (hfvc.trans hc) (hflt.trans hl)
           have hp := pot_merge_step T i j hi hj hij (T[i].1 + T[j].1, T[i].2)
@@ -2111,7 +2107,7 @@ theorem R_vars (P : Nat → Prop) : ∀ (m : Nat) (T : List Term) (d : Nat), pot
       cases hc : PBCatcher.findValidCompPairIdx T d with
       | some pq =>
         obtain ⟨i, j⟩ := pq
-        obtain ⟨hi, hj, hij, hlit, hle, hR⟩ := R_cancel_step T d i j hz hc
+        obtain ⟨hi, hj, hij, _, _, hR⟩ := R_cancel_step T d i j hz hc
         have hp := pot_cancel_step T i j hi hj hij hz
           (T[i].1 - min T[i].1 T[j].1, T[i].2) (T[j].1 - min T[i].1 T[j].1, T[j].2)
           (by simp only; omega)
@@ -2128,7 +2124,7 @@ theorem R_vars (P : Nat → Prop) : ∀ (m : Nat) (T : List Term) (d : Nat), pot
         cases hl : PBCatcher.findLikeTermIdx T with
         | some pq =>
           obtain ⟨i, j⟩ := pq
-          obtain ⟨hi, hj, hij, hlit, hR⟩ := R_merge_step T d i j hz hc hl
+          obtain ⟨hi, hj, hij, _, hR⟩ := R_merge_step T d i j hz hc hl
           have hp := pot_merge_step T i j hi hj hij (T[i].1 + T[j].1, T[i].2)
           rw [take_set_drop_erase T i j _ hij hj] at hp
           rw [hR]

@@ -26,12 +26,18 @@ shared functions such as `rupNegate`, `substGoal` and `conclusionClaim`)
 runs as `normalizeConstrFast` in compiled code through the `@[csimp]` rule
 `NormRefine.normalizeConstr_eq_fast` (`NormalizeRefine.lean`, imported via
 `ReflectCheck.lean`): Lean accepts such a rule only for a theorem
-`@f = @g`, which the kernel checks. Every operation below mirrors
-its verified counterpart in `ReflectCheck.lean` step by step, including term order:
-normalization happens at the same points, produces the same term order
-(`PBCatcher.normalizeArrays` is an exact simulation of `PBCatcher.normalizeConstr`),
-weakening normalizes and then removes every term of the variable, and RUP
-propagation makes the same single pass over the same hint constraints.
+`@f = @g`, which the kernel checks.
+
+The fast path computes the same results as the verified loop (proved, see
+above) and takes the same steps, with two exceptions: a run of consecutive
+weakenings in a pol step is normalized once and done in one pass on a block
+(`weakenRunF`), and the solution check at the conclusion uses a hash set
+(`conclusionClaimF`). Otherwise every operation below mirrors its verified
+counterpart in `ReflectCheck.lean`, including term order: normalization
+happens at the same points and produces the same term order
+(`PBCatcher.normalizeArrays` is an exact simulation of
+`PBCatcher.normalizeConstr`), and RUP propagation makes the same single pass
+over the same hint constraints.
 
 **Representation.** A constraint is stored as two parallel `Array Nat`
 fields: coefficients and literal codes (`2*v` for `x_v`, `2*v+1` for
@@ -546,7 +552,8 @@ def execFPolOps (db : Std.HashMap Nat FConstr) :
 termination_by ops => ops.length
 decreasing_by
   all_goals simp_wf
-  · have := (List.dropWhile_suffix (l := rest) (p := fun o => (weakVarOf? o).isSome)).length_le
+  all_goals
+    have := (List.dropWhile_suffix (l := rest) (p := fun o => (weakVarOf? o).isSome)).length_le
     omega
 
 def execFPolRPNBool (ops : List PBCatcher.PolOp)
