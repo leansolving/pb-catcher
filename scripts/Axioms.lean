@@ -12,8 +12,10 @@ fails the run with a nonzero exit code.
 
 The theorems in `strictTheorems` (`scripts/AxiomAudit.lean`: the fast path
 equals the verified checker, the soundness corollaries of the fast checker,
-and the `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast` that the
-compiler applies to the checker code) must not use native evaluation either:
+and the `@[csimp]` rules that the compiler applies to the checker code:
+`NormRefine.normalizeConstr_eq_fast` and the stack-safe runtime forms of
+recursive definitions such as `Reflect.mkDBRec_eq_tr`) must not use native
+evaluation either:
 they may depend only on `propext`, `Classical.choice` and `Quot.sound`.
 
 Every `@[csimp]` candidate of the project must be in `strictTheorems`, so a
@@ -34,8 +36,8 @@ the project has no `native_decide` axiom. `scripts/AxiomsNeg.lean` checks
 each decision function of this audit on positive and negative controls.
 
 No project constant may carry `@[implemented_by]` or `@[extern]`: compiled
-code of the project runs its own definitions, apart from the `@[csimp]` rule
-above, whose replacement is proved equal.
+code of the project runs its own definitions, apart from the `@[csimp]` rules
+above, whose replacements are proved equal.
 
 The normalizer check concerns speed, not soundness: the `@[csimp]` rule only
 affects definitions compiled after it, so a definition compiled without it in

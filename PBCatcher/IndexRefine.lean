@@ -26,7 +26,10 @@ through two indices kept in the state (`occIdx`, `normIdx`, grown by
   of `checkRedundance` / `checkRedOrder` (`dbGoalsCoveredF_eq`, state forms
   `dbGoalsCoveredF_red`, `dbGoalsCoveredF_delc`), `dbGoalsCoveredDomF` = the
   core-goal conjunct of `checkDominance` (`dbGoalsCoveredDomF_eq`,
-  `dbGoalsCoveredDomF_dom`).
+  `dbGoalsCoveredDomF_dom`); the linear goal tests equal the verified ones
+  (`trivialByPairF_eq`, `impliesSyntacticL_eq`, `hashGoalsCoveredF_eq`,
+  `domHashCoveredF_eq`, `domOrderGoalsCoveredF_eq`, `domObjCoveredF_eq`,
+  `objuGoalCoveredF_eq`).
 
 The only assumption on the database contents is `DBInv` (every stored fast
 constraint is well-formed and has a truthful block flag, `FInv`), used to
@@ -89,6 +92,88 @@ structure IdxInvC (db : Std.HashMap Nat FConstr) (nextId : Nat) (occ : OccIdx)
 /-- The index invariant of a fast state. -/
 def IdxInv (s : FBoolCheckState) : Prop :=
   IdxInvC s.db s.nextId s.occIdx s.normIdx s.idxUpTo
+
+/-! ### Linear goal tests
+
+`trivialByPairF`, `impliesSyntacticL` and the goal tests built from them
+(ReflectFast.lean) equal the verified tests. -/
+
+theorem litCode_negate (l : Sat.PB.Literal) : litCode l.negate = litCode l ^^^ 1 := by
+  apply NormRefine.litOfCode_inj
+  rw [NormRefine.litOfCode_xor, NormRefine.litOfCode_litCode, NormRefine.litOfCode_litCode]
+
+theorem trivialByPair_iff (G : Constr) :
+    trivialByPair G = true ↔ ∃ t ∈ G.terms, ∃ u ∈ G.terms,
+      u.2 = t.2.negate ∧ G.degree ≤ t.1 ∧ G.degree ≤ u.1 := by
+  unfold trivialByPair
+  simp only [List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq, Nat.le_min]
+
+/-- The linear pair test equals the verified one. -/
+theorem trivialByPairF_eq (G : Constr) : trivialByPairF G = trivialByPair G := by
+  unfold trivialByPairF
+  split
+  · rfl
+  · apply Bool.eq_iff_iff.mpr
+    rw [trivialByPair_iff]
+    simp only [Std.HashSet.contains_ofList, List.any_eq_true, List.contains_iff_mem,
+      List.mem_map, List.mem_filter, decide_eq_true_eq]
+    constructor
+    · rintro ⟨c, ⟨t, ⟨ht, h1⟩, rfl⟩, ⟨u, ⟨hu, h2⟩, e⟩⟩
+      refine ⟨t, ht, u, hu, ?_, h1, h2⟩
+      have := congrArg litOfCode e
+      rw [NormRefine.litOfCode_xor, NormRefine.litOfCode_litCode,
+        NormRefine.litOfCode_litCode] at this
+      exact this
+    · rintro ⟨t, ht, u, hu, e, h1, h2⟩
+      refine ⟨encLit t.2, ⟨t, ⟨ht, h1⟩, rfl⟩, ⟨u, ⟨hu, h2⟩, ?_⟩⟩
+      show litCode u.2 = litCode t.2 ^^^ 1
+      rw [e, litCode_negate]
+
+theorem fromFConstr_rawFConstr (c : Constr) : fromFConstr (rawFConstr c) = c :=
+  fromFConstr_toFConstr c
+
+/-- The implication test on long constraints through the hash map equals the
+verified one. -/
+theorem impliesSyntacticL_eq (S T : Constr) : impliesSyntacticL S T = impliesSyntactic S T := by
+  unfold impliesSyntacticL
+  split
+  · rfl
+  · have hw : ∀ c : Constr, FWF (rawFConstr c) := fun c => by
+      show (c.terms.toArray.map (·.1)).size = (c.terms.toArray.map (encLit ·.2)).size; simp
+    rw [impliesSyntacticF_eq _ _ (hw S) (hw T), fromFConstr_rawFConstr, fromFConstr_rawFConstr]
+
+theorem hashGoalsCoveredF_eq (subst : List (Nat × Sat.PB.SubstVal)) (C nC : Constr)
+    (obj : Objective) (proved : List (String × Constr)) :
+    hashGoalsCoveredF subst C nC obj proved = hashGoalsCovered subst C nC obj proved := by
+  unfold hashGoalsCoveredF hashGoalsCovered
+  simp only [trivialByPairF_eq, impliesSyntacticL_eq]
+
+theorem domHashCoveredF_eq (nC : Constr)
+    (proved : List (String × Constr × Option PBCatcher.ScopeKind)) (gid : String) (G : Constr) :
+    domHashCoveredF nC proved gid G = domHashCovered nC proved gid G := by
+  unfold domHashCoveredF domHashCovered
+  simp only [trivialByPairF_eq, impliesSyntacticL_eq]
+
+theorem domOrderGoalsCoveredF_eq (nC : Constr)
+    (proved : List (String × Constr × Option PBCatcher.ScopeKind)) :
+    ∀ (j : Nat) (gs : List Constr),
+      domOrderGoalsCoveredF nC proved j gs = domOrderGoalsCovered nC proved j gs
+  | _, [] => rfl
+  | j, G :: gs => by
+    unfold domOrderGoalsCoveredF domOrderGoalsCovered
+    rw [domHashCoveredF_eq, domOrderGoalsCoveredF_eq nC proved (j + 1) gs]
+
+theorem domObjCoveredF_eq (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
+    (obj : Objective) (proved : List (String × Constr × Option PBCatcher.ScopeKind))
+    (gid : String) :
+    domObjCoveredF subst nC obj proved gid = domObjCovered subst nC obj proved gid := by
+  unfold domObjCoveredF domObjCovered
+  rw [domHashCoveredF_eq]
+
+theorem objuGoalCoveredF_eq (gid : String) (G : Constr) (proved : List (String × Constr)) :
+    objuGoalCoveredF gid G proved = objuGoalCovered gid G proved := by
+  unfold objuGoalCoveredF objuGoalCovered
+  rw [trivialByPairF_eq]
 
 /-! ### Generic loop lemmas -/
 
@@ -412,9 +497,9 @@ after the "all touched literals set true" test. -/
 def dbGoalOkF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
     (lookupDb : Std.HashMap Nat FConstr) (nidx : KeyIdx) (proved : List (String × Constr))
     (c : FConstr) : Bool :=
-  (trivialByPair (substGoal subst (fromFConstr c)) ||
-      impliesSyntactic (normalizeConstr (fromFConstr c)) (substGoal subst (fromFConstr c)) ||
-      impliesSyntactic nC (substGoal subst (fromFConstr c)) ||
+  (trivialByPairF (substGoal subst (fromFConstr c)) ||
+      impliesSyntacticL (normalizeConstr (fromFConstr c)) (substGoal subst (fromFConstr c)) ||
+      impliesSyntacticL nC (substGoal subst (fromFConstr c)) ||
       proved.any fun p => !p.fst.startsWith "#" &&
         constrMatchNorm (substGoal subst (fromFConstr c)) p.snd) ||
     inDbIdx nidx lookupDb (normalizeConstr (substGoal subst (fromFConstr c)))
@@ -547,9 +632,9 @@ after the "all touched literals set true" test. -/
 def dbGoalOkDomF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
     (goalDb lookupDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool) (nidx : KeyIdx) (proved : List (String × Constr × Option PBCatcher.ScopeKind))
     (c : FConstr) : Bool :=
-  (trivialByPair (substGoal subst (fromFConstr c)) ||
-      impliesSyntactic (normalizeConstr (fromFConstr c)) (substGoal subst (fromFConstr c)) ||
-      impliesSyntactic nC (substGoal subst (fromFConstr c)) ||
+  (trivialByPairF (substGoal subst (fromFConstr c)) ||
+      impliesSyntacticL (normalizeConstr (fromFConstr c)) (substGoal subst (fromFConstr c)) ||
+      impliesSyntacticL nC (substGoal subst (fromFConstr c)) ||
       proved.any (fun p => provLeqOk p.2.2 &&
         (!p.1.startsWith "#" && match p.1.toNat? with
           | some n => goalDb.contains n && goalOk n
@@ -727,7 +812,8 @@ theorem dbGoalCovered_fromF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr
       (c.lits.toList.all (fun l => litSetTrue subst (decLit l)) ||
         dbGoalOkF subst nC lookupDb nidx proved c) := by
   unfold dbGoalCovered dbGoalOkF
-  rw [touchedSatisfied_fromF subst c hwf, inDbIdx_eq nidx lookupDb lookupDbV _ hrelL hinvL hkcov hkauth]
+  rw [touchedSatisfied_fromF subst c hwf, inDbIdx_eq nidx lookupDb lookupDbV _ hrelL hinvL hkcov hkauth,
+    trivialByPairF_eq, impliesSyntacticL_eq, impliesSyntacticL_eq]
 
 /-- **Database goals of `red` and checked `delc`.** Under coverage of the
 occurrence index for the goal database and coverage plus authenticity of the
@@ -832,7 +918,8 @@ theorem dbGoalCoveredDom_fromF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Con
       (c.lits.toList.all (fun l => litSetTrue subst (decLit l)) ||
         dbGoalOkDomF subst nC goalDb lookupDb goalOk nidx proved c) := by
   unfold dbGoalCoveredDom dbGoalOkDomF
-  rw [touchedSatisfied_fromF subst c hwf, inDbIdx_eq nidx lookupDb lookupDbV _ hrelL hinvL hkcov hkauth]
+  rw [touchedSatisfied_fromF subst c hwf, inDbIdx_eq nidx lookupDb lookupDbV _ hrelL hinvL hkcov hkauth,
+    trivialByPairF_eq, impliesSyntacticL_eq, impliesSyntacticL_eq]
   have hany : ∀ G : Constr,
       (proved.any fun p => provLeqOk p.2.2 && idInDb (goalDbV.filter fun i _ => goalOk i) p.1 &&
         constrMatchNorm G p.2.1) =

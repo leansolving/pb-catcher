@@ -137,6 +137,30 @@ def mkDBRec : List Constr → Nat → Std.HashMap Nat Constr
   | [], _ => {}
   | c :: rest, i => (mkDBRec rest (i + 1)).insert i c
 
+/-- Runtime form of `mkDBRec`: the same insertions in the same order (last
+element first), by a right fold, which the compiler runs without recursion
+(`List.foldr_eq_foldrTR`). `mkDBRec` recurses once per list element, and
+its compiled code overflowed the stack on a formula of 300,000 constraints. -/
+def mkDBTR (l : List Constr) (i : Nat) : Std.HashMap Nat Constr :=
+  (l.foldr (fun c (p : Std.HashMap Nat Constr × Nat) => (p.1.insert (p.2 - 1) c, p.2 - 1))
+    ({}, i + l.length)).1
+
+theorem mkDBTR_foldr : ∀ (l : List Constr) (i : Nat),
+    l.foldr (fun c (p : Std.HashMap Nat Constr × Nat) => (p.1.insert (p.2 - 1) c, p.2 - 1))
+      ({}, i + l.length) = (mkDBRec l i, i)
+  | [], i => rfl
+  | c :: rest, i => by
+    rw [List.foldr_cons, List.length_cons, show i + (rest.length + 1) = (i + 1) + rest.length by omega,
+      mkDBTR_foldr rest (i + 1)]
+    rfl
+
+/-- Compiler replacement rule: compiled code runs `mkDBTR` in place of
+`mkDBRec` (kernel-checked equality). -/
+@[csimp] theorem mkDBRec_eq_tr : @mkDBRec = @mkDBTR := by
+  funext l i
+  unfold mkDBTR
+  rw [mkDBTR_foldr]
+
 /-- Initialize check state from an array of constraints and an objective. -/
 def BoolCheckState.fromConstrs (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int := 0) : BoolCheckState :=
@@ -441,6 +465,20 @@ def impCost (T : List Sat.PB.Term) (B s : Nat) (l : Sat.PB.Literal) : Nat :=
 def impCostSum (T : List Sat.PB.Term) (B : Nat) : List Sat.PB.Term → Nat
   | [] => 0
   | (s, l) :: rest => impCost T B s l + impCostSum T B rest
+
+/-- Runtime form of `impCostSum`: a left fold (stack depth independent of the
+length of the source, see `Sat.PB.evalSumTR`). -/
+def impCostSumTR (T : List Sat.PB.Term) (B : Nat) (ss : List Sat.PB.Term) : Nat :=
+  ss.foldl (fun acc t => acc + impCost T B t.1 t.2) 0
+
+theorem impCostSum_foldl (T : List Sat.PB.Term) (B : Nat) : ∀ (ss : List Sat.PB.Term) (acc : Nat),
+    ss.foldl (fun acc t => acc + impCost T B t.1 t.2) acc = acc + impCostSum T B ss
+  | [], acc => by simp [impCostSum]
+  | (s, l) :: rest, acc => by
+    rw [List.foldl_cons, impCostSum_foldl T B rest, impCostSum]; dsimp only; omega
+
+@[csimp] theorem impCostSum_eq_tr : @impCostSum = @impCostSumTR := by
+  funext T B ss; rw [impCostSumTR, impCostSum_foldl]; simp
 
 /-- Syntactic implication `S ⊢ T` (VeriPB `implies`, CakePB `imp`). -/
 def impliesSyntactic (S T : Constr) : Bool :=

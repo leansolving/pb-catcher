@@ -29,10 +29,11 @@ runs as `normalizeConstrFast` in compiled code through the `@[csimp]` rule
 `@f = @g`, which the kernel checks.
 
 The fast path computes the same results as the verified loop (proved, see
-above) and takes the same steps, with two exceptions: a run of consecutive
+above) and takes the same steps, with three exceptions: a run of consecutive
 weakenings in a pol step is normalized once and done in one pass on a block
-(`weakenRunF`), and the solution check at the conclusion uses a hash set
-(`conclusionClaimF`). Otherwise every operation below mirrors its verified
+(`weakenRunF`), the solution check at the conclusion uses a hash set
+(`conclusionClaimF`), and the goal tests of `red`, `dom` and `obju` on long
+goals use hash tables (`trivialByPairF`, `impliesSyntacticL`). Otherwise every operation below mirrors its verified
 counterpart in `ReflectCheck.lean`, including term order: normalization
 happens at the same points and produces the same term order
 (`PBCatcher.normalizeArrays` is an exact simulation of
@@ -305,7 +306,9 @@ def normalizeGeneralF (c : FConstr) : FConstr :=
   let (cs, ls, d, isBlk) := PBCatcher.normalizeArraysCore c.coeffs c.lits c.degree
   ⟨cs, ls, d, if isBlk then cs.size else blockOf cs ls⟩
 
-/-- Exact normalization of a two-block constraint (see `FConstr.split`).
+/-- Exact normalization of a two-block constraint (see `FConstr.split`),
+given the position `look l` of each literal `l` in the second block
+(`c.coeffs.size` if it does not occur there).
 
 On `c1 ++ c2` with both parts blocks, the verified normalizer
 (`PBCatcher.normalizeConstr`) proceeds as follows: for each term of `c1` in
@@ -317,24 +320,12 @@ merged into their first occurrence, i.e. each `c2` term whose literal occurs
 in `c1` is added to that `c1` term. The result lists the surviving `c1`
 terms in order, then the surviving `c2` terms in order. A blocked pair
 falls back to `PBCatcher.normalizeArraysCore` on the unmodified constraint;
-partial cancellations are discarded. Literal codes too sparse for the index
-array of size `maxLit + 2` (`PBCatcher.normDenseOk`) are handed to
-`sparse` (see `normalizeTwoBlocks`), so the largest code is computed once,
-in the first pass. -/
-def normalizeTwoBlocksWith (sparse : Unit → FConstr) (c : FConstr) : FConstr := Id.run do
+partial cancellations are discarded. -/
+@[specialize] def normalizeTwoBlocksLook (look : Nat → Nat) (c : FConstr) : FConstr := Id.run do
   let n := c.coeffs.size
   let split := c.split
   let n2 := n - split
-  let mut maxLit := 0
-  for i in [:n] do
-    if c.lits[i]! > maxLit then maxLit := c.lits[i]!
-  if !PBCatcher.normDenseOk n (maxLit + 2) then
-    return sparse ()
   let noIdx := n
-  -- index of each c2 literal
-  let mut idx : Array Nat := Array.replicate (maxLit + 2) noIdx
-  for j in [split:n] do
-    idx := idx.set! c.lits[j]! j
   -- remaining c2 coefficients after cancellation / merging (0 = consumed)
   let mut rem : Array Nat := Array.mkEmpty n2
   for j in [split:n] do
@@ -345,7 +336,7 @@ def normalizeTwoBlocksWith (sparse : Unit → FConstr) (c : FConstr) : FConstr :
   for i in [:split] do
     let l := c.lits[i]!
     let mut a := c.coeffs[i]!
-    let j := idx[l ^^^ 1]!
+    let j := look (l ^^^ 1)
     if j != noIdx then
       let b := rem[j - split]!
       let m := min a b
@@ -356,7 +347,7 @@ def normalizeTwoBlocksWith (sparse : Unit → FConstr) (c : FConstr) : FConstr :
       rem := rem.set! (j - split) (b - m)
       deg := deg - m
     if a > 0 then
-      let j' := idx[l]!
+      let j' := look l
       if j' != noIdx then
         a := a + rem[j' - split]!
         rem := rem.set! (j' - split) 0
@@ -369,16 +360,47 @@ def normalizeTwoBlocksWith (sparse : Unit → FConstr) (c : FConstr) : FConstr :
       outL := outL.push c.lits[j]!
   return ⟨outC, outL, deg, outC.size⟩
 
+/-- `normalizeTwoBlocksLook` with an index array of size `maxLit + 2` as the
+lookup. Literal codes too sparse for it (`PBCatcher.normDenseOk`) are handed
+to `sparse` (see `normalizeTwoBlocks`), so the largest code is computed once,
+in the first pass. -/
+def normalizeTwoBlocksWith (sparse : Unit → FConstr) (c : FConstr) : FConstr := Id.run do
+  let n := c.coeffs.size
+  let split := c.split
+  let mut maxLit := 0
+  for i in [:n] do
+    if c.lits[i]! > maxLit then maxLit := c.lits[i]!
+  if !PBCatcher.normDenseOk n (maxLit + 2) then
+    return sparse ()
+  let noIdx := n
+  -- index of each c2 literal
+  let mut idx : Array Nat := Array.replicate (maxLit + 2) noIdx
+  for j in [split:n] do
+    idx := idx.set! c.lits[j]! j
+  return normalizeTwoBlocksLook (fun l => idx[l]!) c
+
 /-- `normalizeTwoBlocksWith` with the general algorithm for sparse codes. -/
 def normalizeTwoBlocksDense (c : FConstr) : FConstr :=
   normalizeTwoBlocksWith (fun _ => normalizeGeneralF c) c
 
-/-- Sparse fallback of `normalizeTwoBlocks`: from `PBCatcher.normRenameMinLen`
-terms on, `normalizeTwoBlocksDense` on densely renamed literal codes (the
-output codes are mapped back), so the time is linear in the number of terms;
-the general algorithm on shorter constraints. -/
+/-- The first position `j' ≥ j` below `n` holding the literal code `l`, else `n`. -/
+def twoScanPos (lits : Array Nat) (l n j : Nat) : Nat :=
+  if _ : j < n then (if lits[j]! == l then j else twoScanPos lits l n (j + 1)) else n
+termination_by n - j
+
+/-- Term count below which `normalizeTwoBlocksSparse` finds the second-block
+positions by a linear scan of the second block (`twoScanPos`, O(n₁ n₂)
+comparisons and no scratch array) instead of renaming the literal codes. -/
+def twoScanMaxLen : Nat := 40
+
+/-- Sparse fallback of `normalizeTwoBlocks`: below `twoScanMaxLen` terms the
+merge with a linear scan of the second block as the lookup; otherwise
+`normalizeTwoBlocksDense` on densely renamed literal codes (the output codes
+are mapped back), so the time is linear in the number of terms plus the
+renaming (`PBCatcher.denseRename`). -/
 def normalizeTwoBlocksSparse (c : FConstr) : FConstr :=
-  if c.coeffs.size < PBCatcher.normRenameMinLen then normalizeGeneralF c
+  if c.coeffs.size < twoScanMaxLen then
+    normalizeTwoBlocksLook (fun l => twoScanPos c.lits l c.coeffs.size c.split) c
   else match PBCatcher.denseRename c.lits with
     | some (ds, inv) =>
       let r := normalizeTwoBlocksDense { c with lits := ds }
@@ -386,7 +408,8 @@ def normalizeTwoBlocksSparse (c : FConstr) : FConstr :=
     | none => normalizeGeneralF c
 
 /-- Exact normalization of a two-block constraint: the linear merge on dense
-literal codes, `normalizeTwoBlocksSparse` on sparse ones. -/
+literal codes, `normalizeTwoBlocksSparse` (a scan of the second block below
+`twoScanMaxLen` terms, else renaming) on sparse ones. -/
 def normalizeTwoBlocks (c : FConstr) : FConstr :=
   normalizeTwoBlocksWith (fun _ => normalizeTwoBlocksSparse c) c
 
@@ -717,6 +740,88 @@ def impliesSyntacticF (S T : FConstr) : Bool := Id.run do
     | some t => if t < sc && t < B then cost := cost + (sc - t)
   return decide (B + cost ≤ S.degree)
 
+/-! ### Goal tests in linear time
+
+The goal checks of `red`, checked `delc`, `dom` and `obju` call the verified
+tests `trivialByPair` (a pairwise scan over the goal's terms) and
+`impliesSyntactic` (a scan of the target per source term). Both are
+quadratic in the length of the goal, which dominates the check of
+certificates whose redundance goals have thousands of terms (an objective
+bound over every item of a knapsack instance). The fast path uses the
+equivalents below on long goals; each is proved equal to the verified test
+(`IndexRefine.trivialByPairF_eq`, `IndexRefine.impliesSyntacticL_eq`), and
+so are the goal tests built from them (`IndexRefine.hashGoalsCoveredF_eq`
+and the other `_eq` lemmas there). -/
+
+/-- Term count up to which `trivialByPairF` and `impliesSyntacticL` run the
+verified quadratic test (cheaper than building a hash table). -/
+def goalScanMaxLen : Nat := 16
+
+/-- `trivialByPair` in linear expected time: the literal codes of the terms
+with coefficient at least the degree go into a hash set; the goal is true by
+a pair iff the complement of one of them is in the set. Short goals use
+`trivialByPair` itself. -/
+def trivialByPairF (G : Constr) : Bool :=
+  if G.terms.length ≤ goalScanMaxLen then trivialByPair G
+  else
+    let big := (G.terms.filter fun t => decide (G.degree ≤ t.1)).map fun t => encLit t.2
+    let s : Std.HashSet Nat := Std.HashSet.ofList big
+    big.any fun c => s.contains (c ^^^ 1)
+
+/-- The parallel-array form of a constraint without the block test of
+`toFConstr` (block flag `0`, nothing known). -/
+def rawFConstr (c : Constr) : FConstr :=
+  let ts := c.terms.toArray
+  ⟨ts.map (·.1), ts.map (encLit ·.2), c.degree, 0⟩
+
+/-- `impliesSyntactic S T` through the hash-map test `impliesSyntacticF` when
+both constraints are long, else the verified test itself. -/
+def impliesSyntacticL (S T : Constr) : Bool :=
+  if S.terms.length ≤ goalScanMaxLen || T.terms.length ≤ goalScanMaxLen then
+    impliesSyntactic S T
+  else impliesSyntacticF (rawFConstr S) (rawFConstr T)
+
+/-- Mirrors `hashGoalsCovered` with the linear goal tests. -/
+def hashGoalsCoveredF (subst : List (Nat × Sat.PB.SubstVal)) (C nC : Constr)
+    (obj : Objective) (proved : List (String × Constr)) : Bool :=
+  (let G1 := substGoal subst C
+   trivialByPairF G1 ||
+   proved.any (fun p => p.1 == "#1" && constrMatchNorm G1 p.2) ||
+     impliesSyntacticL nC G1) &&
+  (!Sat.PB.termsAffected subst obj ||
+    (let G2 := objGoalConstr subst obj
+     trivialByPairF G2 ||
+     proved.any (fun p => p.1 == "#2" && constrMatchNorm G2 p.2) ||
+       impliesSyntacticL nC G2))
+
+/-- Mirrors `domHashCovered` with the linear goal tests. -/
+def domHashCoveredF (nC : Constr)
+    (proved : List (String × Constr × Option PBCatcher.ScopeKind))
+    (gid : String) (G : Constr) : Bool :=
+  trivialByPairF G ||
+    proved.any (fun p => p.1 == gid && provLeqOk p.2.2 && constrMatchNorm G p.2.1) ||
+    impliesSyntacticL nC G
+
+/-- Mirrors `domOrderGoalsCovered`. -/
+def domOrderGoalsCoveredF (nC : Constr)
+    (proved : List (String × Constr × Option PBCatcher.ScopeKind)) :
+    Nat → List Constr → Bool
+  | _, [] => true
+  | j, G :: gs => domHashCoveredF nC proved ("#" ++ toString j) G &&
+      domOrderGoalsCoveredF nC proved (j + 1) gs
+
+/-- Mirrors `domObjCovered`. -/
+def domObjCoveredF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
+    (obj : Objective) (proved : List (String × Constr × Option PBCatcher.ScopeKind))
+    (gid : String) : Bool :=
+  !Sat.PB.termsAffected subst obj || domHashCoveredF nC proved gid (objGoalConstr subst obj)
+
+/-- Mirrors `objuGoalCovered`. -/
+def objuGoalCoveredF (gid : String) (G : Constr)
+    (proved : List (String × Constr)) : Bool :=
+  G.degree == 0 || trivialByPairF G ||
+    proved.any fun p => p.1 == gid && constrMatchNorm G p.2
+
 /-- Mirrors `checkSolutionVals`: the same literal conversion, with the valuation
 `solValuation` stored as the hash set of the variables whose positive
 literal is listed (a variable is true iff it is in the set). -/
@@ -854,9 +959,9 @@ def dbGoalsCoveredF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if allTrue then continue
         let D := fromFConstr c
         let G := substGoal subst D
-        let ok := trivialByPair G ||
-          impliesSyntactic (PBCatcher.normalizeConstr D) G ||
-           impliesSyntactic nC G ||
+        let ok := trivialByPairF G ||
+          impliesSyntacticL (PBCatcher.normalizeConstr D) G ||
+           impliesSyntacticL nC G ||
           proved.any (fun p => !p.1.startsWith "#" && constrMatchNorm G p.2) ||
           inDbIdx nidx lookupDb (PBCatcher.normalizeConstr G)
         if !ok then return false
@@ -916,7 +1021,7 @@ def checkFRedundance
         | some c => c.isContra
         | none => false
       | none =>
-        hashGoalsCovered subst C nC st0.curObj proved &&
+        hashGoalsCoveredF subst C nC st0.curObj proved &&
         dbGoalsCoveredF subst nC goalDb lookupDb goalOk st0.occIdx st0.normIdx proved
     if ok then some fin.nextId else none
 
@@ -1044,11 +1149,11 @@ def checkFRedOrder
         | some c => c.isContra
         | none => false
       | none =>
-        domHashCovered nC proved "#1" (substGoal subst C) &&
+        domHashCoveredF nC proved "#1" (substGoal subst C) &&
           (untouchedOrder z subst ||
-            domOrderGoalsCovered nC proved 2
+            domOrderGoalsCoveredF nC proved 2
               (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst)))) &&
-          domObjCovered subst nC st0.curObj proved ("#" ++ toString (O.defs.length + 2)) &&
+          domObjCoveredF subst nC st0.curObj proved ("#" ++ toString (O.defs.length + 2)) &&
           dbGoalsCoveredF subst nC goalDb lookupDb goalOk st0.occIdx st0.normIdx
             (leqProved proved)
     if ok then some fin.nextId else none
@@ -1110,7 +1215,7 @@ def objuFStep
         { state with db := coreDb, coreOnly := true } items [] with
     | none => none
     | some (fin, proved) =>
-      if objuGoalCovered "#1" G1 proved && objuGoalCovered "#2" G2 proved then
+      if objuGoalCoveredF "#1" G1 proved && objuGoalCoveredF "#2" G2 proved then
         some { state with curObj := nw.1, curOffset := nw.2, nextId := fin.nextId }
       else none
 
@@ -1178,9 +1283,9 @@ def dbGoalsCoveredDomF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if allTrue then continue
         let D := fromFConstr c
         let G := substGoal subst D
-        let ok := trivialByPair G ||
-          impliesSyntactic (PBCatcher.normalizeConstr D) G ||
-           impliesSyntactic nC G ||
+        let ok := trivialByPairF G ||
+          impliesSyntacticL (PBCatcher.normalizeConstr D) G ||
+           impliesSyntacticL nC G ||
           proved.any (fun p => provLeqOk p.2.2 &&
             (!p.1.startsWith "#" && match p.1.toNat? with
               | some n => goalDb.contains n && goalOk n
@@ -1211,10 +1316,10 @@ def checkFDominance
         | some c => c.isContra
         | none => false
       | none =>
-        domOrderGoalsCovered nC proved 1
+        domOrderGoalsCoveredF nC proved 1
             (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst))) &&
           contras.any provGeqOk &&
-          domObjCovered subst nC st0.curObj proved ("#" ++ toString (k + 2)) &&
+          domObjCoveredF subst nC st0.curObj proved ("#" ++ toString (k + 2)) &&
           dbGoalsCoveredDomF subst nC st0.db st0.db (fun id => st0.coreIds.contains id)
             st0.occIdx st0.normIdx proved
     if ok then some fin.nextId else none

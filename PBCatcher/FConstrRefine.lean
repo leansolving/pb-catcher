@@ -540,38 +540,52 @@ theorem normalizeArraysCore_blk (coeffs lits : Array Nat) (deg : Nat)
     (_hs : coeffs.size = lits.size) (hb : (normalizeArraysCore coeffs lits deg).2.2.2 = true) :
     IsBlkL (decA (normalizeArraysCore coeffs lits deg).1
       (normalizeArraysCore coeffs lits deg).2.1) := by
-  obtain ⟨hA1, -⟩ := phaseA_spec coeffs lits
+  obtain ⟨hA1, hA2⟩ := phaseA_spec coeffs lits
   have hmax := normPhaseA_maxLit coeffs lits
   revert hb
   unfold normalizeArraysCore
   split
   rename_i cs ls maxLit hA
-  rw [hA] at hA1 hmax
-  simp only at hA1 hmax
+  rw [hA] at hA1 hA2 hmax
+  simp only at hA1 hA2 hmax
   dsimp only
   split
   · exact normDense_blk cs ls deg (maxLit + 2) _ (fun k => by have := hmax k; omega)
   · split
+    · rename_i ds inv hR
+      split
+      · rename_i hid
+        intro _
+        have hd := denseRename_distinct ls ds inv hR hid
+        refine ⟨fun t ht => ?_, ?_⟩
+        · rw [hA2] at ht
+          have := filter_live_all _ t ht
+          simpa [lv] using this
+        · rw [List.pairwise_iff_getElem]
+          intro p r hp hr hpr
+          simp only [List.length_map, decA_length] at hp hr
+          simp only [List.getElem_map, decA_getElem]
+          refine ⟨fun e => hd p r hpr (by omega) ?_, fun e => hd p r hpr (by omega) ?_⟩
+          · rw [litOfCode_inj e]
+          · rw [← litOfCode_xor] at e
+            rw [litOfCode_inj e, xor_one_div]
+      have hB := denseRename_bound ls ds inv hR
+      obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
+      have hL1 : ∀ k : Nat, ds[k]! + 1 < 2 * ls.size + 3 := fun k => by have := hB k; omega
+      obtain ⟨e1, e2, -⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _ hL1
+        (by rw [hds]; exact hA1)
+      have hblk := normDense_blk cs ds deg (2 * ls.size + 3)
+        (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) hL1
+      obtain ⟨-, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
+      generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 hblk
+      obtain ⟨outC, outD, d', b⟩ := r
+      simp only at e1 e2 hblk ⊢
+      intro hbt
+      rw [decA_mapRen _ _ _ (Nat.le_of_eq e1)]
+      apply IsBlkL_ren _ _ hinj _ (hblk hbt)
+      rw [e2]
+      exact R_vars _ _ _ deg rfl hvars
     · intro h; simp at h
-    · split
-      · rename_i ds inv hR
-        have hB := denseRename_bound ls ds inv hR
-        obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
-        have hL1 : ∀ k : Nat, ds[k]! + 1 < 2 * ls.size + 3 := fun k => by have := hB k; omega
-        obtain ⟨e1, e2, -⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _ hL1
-          (by rw [hds]; exact hA1)
-        have hblk := normDense_blk cs ds deg (2 * ls.size + 3)
-          (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) hL1
-        obtain ⟨-, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
-        generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 hblk
-        obtain ⟨outC, outD, d', b⟩ := r
-        simp only at e1 e2 hblk ⊢
-        intro hbt
-        rw [decA_mapRen _ _ _ (Nat.le_of_eq e1)]
-        apply IsBlkL_ren _ _ hinj _ (hblk hbt)
-        rw [e2]
-        exact R_vars _ _ _ deg rfl hvars
-      · intro h; simp at h
 
 /-! ### Negation -/
 
@@ -804,12 +818,221 @@ def TB2Inv (c : FConstr) (k : Nat) (st : TBState) : Prop :=
 theorem litOfCode_ne_of {a b : Nat} (h : a ≠ b) : litOfCode a ≠ litOfCode b :=
   fun e => h (litOfCode_inj e)
 
+/-- The two-block merge with any lookup that answers for the literals it
+asks for gives a well-formed constraint with a truthful block flag. -/
+theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
+    (_h0 : 0 < c.split) (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
+    (hb2 : BlockOn c c.split c.coeffs.size) (hI : LookSpec c look) :
+    FInv (normalizeTwoBlocksLook look c) := by
+  have hwf' : c.coeffs.size = c.lits.size := hwf
+  have hgen := normalizeGeneralF_inv c hwf
+  unfold normalizeTwoBlocksLook
+  simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
+    normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
+    Nat.div_one]
+  have hR0 := tb_rem0 c
+  generalize List.foldl (fun (r : Array Nat) j => r.push c.coeffs[j]!)
+    (Array.mkEmpty (c.coeffs.size - c.split))
+    (List.range' c.split (c.coeffs.size - c.split)) = rem0 at hR0 ⊢
+  generalize hr : forIn (m := Id) (List.range' 0 c.split) _ _ = r
+  have H : r.fst = some (normalizeGeneralF c) ∨ TB2Inv c c.split r := by
+    rw [← hr]
+    refine forIn_range'_done0 (TB2Inv c) (fun d => d.fst = some (normalizeGeneralF c)) _ _ _
+      ?_ ?_
+    · refine ⟨rfl, by simp [Array.mkEmpty], hR0.1, ⟨by simp [decA, Array.mkEmpty],
+        by simp [decA, Array.mkEmpty]⟩, by simp [decA, Array.mkEmpty],
+        fun q _ _ _ t ht => by simp [decA, Array.mkEmpty] at ht⟩
+    · intro k st hk hP
+      obtain ⟨hnone, Po1, Prs, PB, Pl, Pr⟩ := hP
+      rcases st with ⟨fst, deg, outC, outL, rem⟩
+      simp only at hnone Po1 Prs PB Pl Pr
+      subst hnone
+      have hkn : k < c.coeffs.size := by omega
+      have hak : c.coeffs[k]! ≠ 0 := hb1.1 k (Nat.zero_le _) hk
+      -- a new output literal `lits[k]` is compatible with the old outputs
+      have hnew : ∀ u ∈ decA outC outL, litOfCode c.lits[k]! ≠ u.2 ∧
+          litOfCode c.lits[k]! ≠ u.2.negate := by
+        intro u hu
+        obtain ⟨p, hp, hpu⟩ := Pl u hu
+        obtain ⟨g1, g2⟩ := blk_ne hb1 (Nat.zero_le _) (by omega : p < c.split) (Nat.zero_le _) hk
+          (by omega : p ≠ k)
+        rw [hpu, ← litOfCode_xor]
+        exact ⟨litOfCode_ne_of g1, litOfCode_ne_of g2⟩
+      have hpush : ∀ (a : Nat), a ≠ 0 → IsBlkL (decA (outC.push a) (outL.push c.lits[k]!)) ∧
+          ∀ t ∈ decA (outC.push a) (outL.push c.lits[k]!), ∃ p, p < k + 1 ∧
+            t.2 = litOfCode c.lits[p]! := by
+        intro a ha
+        rw [decA_push _ _ _ _ Po1]
+        refine ⟨IsBlkL_append _ _ PB (IsBlkL_single _ ha) (fun u hu v hv => ?_), fun t ht => ?_⟩
+        · simp only [List.mem_singleton] at hv; subst hv; exact hnew u hu
+        · rcases List.mem_append.mp ht with h | h
+          · obtain ⟨p, hp, e⟩ := Pl t h; exact ⟨p, by omega, e⟩
+          · simp only [List.mem_singleton] at h; subst h; exact ⟨k, by omega, rfl⟩
+      -- the positions of the literal and of its complement in the second block
+      have hidxC : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! = c.lits[k]! ^^^ 1 →
+          look (c.lits[k]! ^^^ 1) = q := fun q h1 h2 h3 => look_unique (hI k hk).2 hb2 h1 h2 h3
+      have hidxL : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! = c.lits[k]! →
+          look (c.lits[k]!) = q := fun q h1 h2 h3 => look_unique (hI k hk).1 hb2 h1 h2 h3
+      have hidx1 : look (c.lits[k]! ^^^ 1) = c.coeffs.size ∨
+          (c.split ≤ look (c.lits[k]! ^^^ 1) ∧ look (c.lits[k]! ^^^ 1) < c.coeffs.size) := by
+        rcases (hI k hk).2 with ⟨h, -⟩ | ⟨h1, h2, -⟩
+        · exact Or.inl h
+        · exact Or.inr ⟨h1, h2⟩
+      have hidx0 : look (c.lits[k]!) = c.coeffs.size ∨
+          (c.split ≤ look (c.lits[k]!) ∧ look (c.lits[k]!) < c.coeffs.size) := by
+        rcases (hI k hk).1 with ⟨h, -⟩ | ⟨h1, h2, -⟩
+        · exact Or.inl h
+        · exact Or.inr ⟨h1, h2⟩
+      have hne01 : look (c.lits[k]!) ≠ look (c.lits[k]! ^^^ 1) ∨ look (c.lits[k]!) = c.coeffs.size := by
+        rcases hidx0 with h | ⟨h1, h2⟩
+        · exact Or.inr h
+        · left; intro e
+          rcases (hI k hk).1 with ⟨h, -⟩ | ⟨-, -, h3⟩
+          · omega
+          · rcases (hI k hk).2 with ⟨h', -⟩ | ⟨-, -, h3'⟩
+            · omega
+            · rw [e] at h3; rw [h3] at h3'; exact xor_one_ne _ h3'.symm
+      have stepNo : ∀ (deg' : Nat) (rem' : Array Nat), rem'.size = rem.size →
+          (∀ x : Nat, rem'[x]! ≠ 0 → rem[x]! ≠ 0) → TB2Inv c (k + 1) ⟨none, deg', outC, outL, rem'⟩ := by
+        intro deg' rem' hs hle
+        refine ⟨rfl, Po1, by simp only; omega, PB, fun t ht => ?_, fun q hq1 hq2 hq t ht =>
+          Pr q hq1 hq2 (hle _ hq) t ht⟩
+        obtain ⟨p, hp, e⟩ := Pl t ht; exact ⟨p, by omega, e⟩
+      have stepPush : ∀ (deg' a' : Nat) (rem' : Array Nat), a' ≠ 0 → rem'.size = rem.size →
+          (∀ x : Nat, rem'[x]! ≠ 0 → rem[x]! ≠ 0) →
+          (∀ q, c.split ≤ q → q < c.coeffs.size → rem'[q - c.split]! ≠ 0 →
+            c.lits[q]! ≠ c.lits[k]! ∧ c.lits[q]! ≠ c.lits[k]! ^^^ 1) →
+          TB2Inv c (k + 1) ⟨none, deg', outC.push a', outL.push c.lits[k]!, rem'⟩ := by
+        intro deg' a' rem' ha' hs hle hq'
+        obtain ⟨hp1, hp2⟩ := hpush a' ha'
+        refine ⟨rfl, by simp [Po1], by simp only; omega, hp1, hp2, fun q hq1 hq2 hq t ht => ?_⟩
+        simp only at ht hq
+        rw [decA_push _ _ _ _ Po1] at ht
+        rcases List.mem_append.mp ht with h | h
+        · exact Pr q hq1 hq2 (hle _ hq) t h
+        · simp only [List.mem_singleton] at h; subst h
+          obtain ⟨g1, g2⟩ := hq' q hq1 hq2 hq
+          refine ⟨litOfCode_ne_of g1, ?_⟩
+          simp only
+          rw [← litOfCode_xor]; exact litOfCode_ne_of g2
+      dsimp only
+      split
+      · rename_i hA
+        have hA' : look (c.lits[k]! ^^^ 1) ≠ c.coeffs.size := by simpa using hA
+        obtain ⟨hj1, hj2⟩ := hidx1.resolve_left hA'
+        generalize hJ : look (c.lits[k]! ^^^ 1) = j at hj1 hj2 hidxC hne01 ⊢
+        split
+        · left; exact ⟨_, rfl, rfl⟩
+        · rename_i hnb
+          right; refine ⟨_, rfl, ?_⟩
+          have hjr : j - c.split < rem.size := by omega
+          have hrem1 : ∀ x : Nat, (rem.set! (j - c.split) (rem[j - c.split]! -
+              min c.coeffs[k]! rem[j - c.split]!))[x]! ≠ 0 → rem[x]! ≠ 0 := by
+            intro x hx
+            rw [natArr_getElem!_set!] at hx
+            split at hx
+            · rename_i he; rw [← he.1]; omega
+            · exact hx
+          split
+          · rename_i hpos
+            have hb0 : rem[j - c.split]! - min c.coeffs[k]! rem[j - c.split]! = 0 := by omega
+            have hrem1j : (rem.set! (j - c.split) (rem[j - c.split]! -
+                min c.coeffs[k]! rem[j - c.split]!))[j - c.split]! = 0 := by
+              rw [natArr_getElem!_set!, if_pos ⟨rfl, hjr⟩, hb0]
+            split
+            · rename_i hMg
+              have hMg' : look (c.lits[k]!) ≠ c.coeffs.size := by simpa using hMg
+              obtain ⟨hj1', hj2'⟩ := hidx0.resolve_left hMg'
+              generalize hJ' : look (c.lits[k]!) = j' at hj1' hj2' hidxL hne01 ⊢
+              apply stepPush _ _ _ (by omega) (by simp)
+              · intro x hx
+                rw [natArr_getElem!_set!] at hx
+                split at hx
+                · exact absurd rfl hx
+                · exact hrem1 x hx
+              · intro q hq1 hq2 hq
+                refine ⟨fun e => ?_, fun e => ?_⟩
+                · have := hidxL q hq1 hq2 e; subst this
+                  rw [natArr_getElem!_set!, if_pos ⟨rfl, by simp; omega⟩] at hq
+                  exact hq rfl
+                · have := hidxC q hq1 hq2 e; subst this
+                  rw [natArr_getElem!_set!] at hq
+                  split at hq
+                  · exact hq rfl
+                  · exact hq hrem1j
+            · rename_i hMg
+              have hMg' : look (c.lits[k]!) = c.coeffs.size := by simpa using hMg
+              apply stepPush _ _ _ (by omega) (by simp) hrem1
+              intro q hq1 hq2 hq
+              refine ⟨fun e => ?_, fun e => ?_⟩
+              · have := hidxL q hq1 hq2 e; omega
+              · have := hidxC q hq1 hq2 e; subst this
+                exact hq hrem1j
+          · exact stepNo _ _ (by simp) hrem1
+      · rename_i hB
+        have hB' : look (c.lits[k]! ^^^ 1) = c.coeffs.size := by simpa using hB
+        have hnoc : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! ≠ c.lits[k]! ^^^ 1 :=
+          fun q hq1 hq2 e => by have := hidxC q hq1 hq2 e; omega
+        right; refine ⟨_, rfl, ?_⟩
+        split
+        · split
+          · rename_i _ hMg
+            have hMg' : look (c.lits[k]!) ≠ c.coeffs.size := by simpa using hMg
+            obtain ⟨hj1', hj2'⟩ := hidx0.resolve_left hMg'
+            generalize hJ' : look (c.lits[k]!) = j' at hj1' hj2' hidxL hne01 ⊢
+            apply stepPush _ _ _ (by omega) (by simp)
+            · intro x hx
+              rw [natArr_getElem!_set!] at hx
+              split at hx
+              · exact absurd rfl hx
+              · exact hx
+            · intro q hq1 hq2 hq
+              refine ⟨fun e => ?_, hnoc q hq1 hq2⟩
+              have := hidxL q hq1 hq2 e; subst this
+              rw [natArr_getElem!_set!, if_pos ⟨rfl, by omega⟩] at hq
+              exact hq rfl
+          · rename_i _ hMg
+            have hMg' : look (c.lits[k]!) = c.coeffs.size := by simpa using hMg
+            apply stepPush _ _ _ hak rfl (fun _ h => h)
+            intro q hq1 hq2 _
+            exact ⟨fun e => by have := hidxL q hq1 hq2 e; omega, hnoc q hq1 hq2⟩
+        · exact stepNo _ _ rfl (fun _ h => h)
+  rcases H with hd | hP
+  · have hd' : (Id.run r).fst = some (normalizeGeneralF c) := hd
+    simp only [Id.run_bind, hd']
+    exact hgen
+  · obtain ⟨hnone, Po1, Prs, PB, Pl, Pr⟩ := hP
+    have hnone' : (Id.run r).fst = none := hnone
+    simp only [Id.run_bind, hnone', Id.run_pure]
+    unfold Id.run
+    obtain ⟨f1, f2⟩ := final_fold r.2.2.2.2 c.lits r.2.2.1 r.2.2.2.1 c.split c.coeffs.size
+      (by omega) Po1
+    generalize List.foldl _ (⟨r.2.2.fst, r.2.2.2.fst⟩ : MProd (Array Nat) (Array Nat)) (List.range' c.split (c.coeffs.size - c.split))
+      = out at f1 f2 ⊢
+    refine ⟨f1, Or.inr (Or.inl ⟨rfl, BlockOn_of_IsBlkL _ _ _ _ ?_⟩)⟩
+    rw [f2]
+    refine IsBlkL_append _ _ PB ?_ ?_
+    · refine ⟨fun t ht => ?_, ?_⟩
+      · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ht
+        simp only [List.mem_filter, decide_eq_true_eq] at hj
+        exact Nat.ne_of_gt hj.2
+      · rw [List.map_map, List.pairwise_map]
+        refine ((List.pairwise_lt_range' (s := c.split) (n := c.coeffs.size - c.split)).filter
+          _).imp_of_mem ?_
+        intro a b ha hb hab
+        simp only [List.mem_filter, List.mem_range'_1] at ha hb
+        obtain ⟨g1, g2⟩ := hb2.2 a b (by omega) hab (by omega)
+        simp only [Function.comp]
+        exact ⟨litOfCode_ne_of g1, by rw [← litOfCode_xor]; exact litOfCode_ne_of g2⟩
+    · intro u hu v hv
+      obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hv
+      simp only [List.mem_filter, decide_eq_true_eq, List.mem_range'_1] at hj
+      exact Pr j (by omega) (by omega) (by omega) u hu
+
 theorem twoBlocksWith_inv (sp : Unit → FConstr) (c : FConstr) (hwf : FWF c)
     (_h0 : 0 < c.split) (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
     (hb2 : BlockOn c c.split c.coeffs.size) (hsp : FInv (sp ())) :
     FInv (normalizeTwoBlocksWith sp c) := by
-  have hwf' : c.coeffs.size = c.lits.size := hwf
-  have hgen := normalizeGeneralF_inv c hwf
   unfold normalizeTwoBlocksWith
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
     normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
@@ -822,210 +1045,11 @@ theorem twoBlocksWith_inv (sp : Unit → FConstr) (c : FConstr) (hwf : FWF c)
   split
   · exact hsp
   · have hI := tb_idx c (M + 2) (fun k hk => by have := hMb k hk; omega) (by omega)
-    have hR0 := tb_rem0 c
     generalize List.foldl (fun (r : Array Nat) j => r.set! c.lits[j]! j)
       (Array.replicate (M + 2) c.coeffs.size)
       (List.range' c.split (c.coeffs.size - c.split)) = idx at hI ⊢
-    generalize List.foldl (fun (r : Array Nat) j => r.push c.coeffs[j]!)
-      (Array.mkEmpty (c.coeffs.size - c.split))
-      (List.range' c.split (c.coeffs.size - c.split)) = rem0 at hR0 ⊢
-    generalize hr : forIn (m := Id) (List.range' 0 c.split) _ _ = r
-    have H : r.fst = some (normalizeGeneralF c) ∨ TB2Inv c c.split r := by
-      rw [← hr]
-      refine forIn_range'_done0 (TB2Inv c) (fun d => d.fst = some (normalizeGeneralF c)) _ _ _
-        ?_ ?_
-      · refine ⟨rfl, by simp [Array.mkEmpty], hR0.1, ⟨by simp [decA, Array.mkEmpty],
-          by simp [decA, Array.mkEmpty]⟩, by simp [decA, Array.mkEmpty],
-          fun q _ _ _ t ht => by simp [decA, Array.mkEmpty] at ht⟩
-      · intro k st hk hP
-        obtain ⟨hnone, Po1, Prs, PB, Pl, Pr⟩ := hP
-        rcases st with ⟨fst, deg, outC, outL, rem⟩
-        simp only at hnone Po1 Prs PB Pl Pr
-        subst hnone
-        have hkn : k < c.coeffs.size := by omega
-        have hak : c.coeffs[k]! ≠ 0 := hb1.1 k (Nat.zero_le _) hk
-        have hlk : c.lits[k]! ≤ M := hMb k hkn
-        have hlk1 : c.lits[k]! ^^^ 1 < M + 2 := by have := xor_one_le c.lits[k]!; omega
-        have hlk0 : c.lits[k]! < M + 2 := by omega
-        -- a new output literal `lits[k]` is compatible with the old outputs
-        have hnew : ∀ u ∈ decA outC outL, litOfCode c.lits[k]! ≠ u.2 ∧
-            litOfCode c.lits[k]! ≠ u.2.negate := by
-          intro u hu
-          obtain ⟨p, hp, hpu⟩ := Pl u hu
-          obtain ⟨g1, g2⟩ := blk_ne hb1 (Nat.zero_le _) (by omega : p < c.split) (Nat.zero_le _) hk
-            (by omega : p ≠ k)
-          rw [hpu, ← litOfCode_xor]
-          exact ⟨litOfCode_ne_of g1, litOfCode_ne_of g2⟩
-        have hpush : ∀ (a : Nat), a ≠ 0 → IsBlkL (decA (outC.push a) (outL.push c.lits[k]!)) ∧
-            ∀ t ∈ decA (outC.push a) (outL.push c.lits[k]!), ∃ p, p < k + 1 ∧
-              t.2 = litOfCode c.lits[p]! := by
-          intro a ha
-          rw [decA_push _ _ _ _ Po1]
-          refine ⟨IsBlkL_append _ _ PB (IsBlkL_single _ ha) (fun u hu v hv => ?_), fun t ht => ?_⟩
-          · simp only [List.mem_singleton] at hv; subst hv; exact hnew u hu
-          · rcases List.mem_append.mp ht with h | h
-            · obtain ⟨p, hp, e⟩ := Pl t h; exact ⟨p, by omega, e⟩
-            · simp only [List.mem_singleton] at h; subst h; exact ⟨k, by omega, rfl⟩
-        -- the positions of the literal and of its complement in the second block
-        have hidxC : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! = c.lits[k]! ^^^ 1 →
-            idx[c.lits[k]! ^^^ 1]! = q := fun q h1 h2 h3 => idx_unique hI hb2 hlk1 h1 h2 h3
-        have hidxL : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! = c.lits[k]! →
-            idx[c.lits[k]!]! = q := fun q h1 h2 h3 => idx_unique hI hb2 hlk0 h1 h2 h3
-        have hidx1 : idx[c.lits[k]! ^^^ 1]! = c.coeffs.size ∨
-            (c.split ≤ idx[c.lits[k]! ^^^ 1]! ∧ idx[c.lits[k]! ^^^ 1]! < c.coeffs.size) := by
-          rcases hI.2 _ hlk1 with ⟨h, -⟩ | ⟨h1, h2, -⟩
-          · exact Or.inl h
-          · exact Or.inr ⟨h1, h2⟩
-        have hidx0 : idx[c.lits[k]!]! = c.coeffs.size ∨
-            (c.split ≤ idx[c.lits[k]!]! ∧ idx[c.lits[k]!]! < c.coeffs.size) := by
-          rcases hI.2 _ hlk0 with ⟨h, -⟩ | ⟨h1, h2, -⟩
-          · exact Or.inl h
-          · exact Or.inr ⟨h1, h2⟩
-        have hne01 : idx[c.lits[k]!]! ≠ idx[c.lits[k]! ^^^ 1]! ∨ idx[c.lits[k]!]! = c.coeffs.size := by
-          rcases hidx0 with h | ⟨h1, h2⟩
-          · exact Or.inr h
-          · left; intro e
-            rcases hI.2 _ hlk0 with ⟨h, -⟩ | ⟨-, -, h3⟩
-            · omega
-            · rcases hI.2 _ hlk1 with ⟨h', -⟩ | ⟨-, -, h3'⟩
-              · omega
-              · rw [e] at h3; rw [h3] at h3'; exact xor_one_ne _ h3'.symm
-        have stepNo : ∀ (deg' : Nat) (rem' : Array Nat), rem'.size = rem.size →
-            (∀ x : Nat, rem'[x]! ≠ 0 → rem[x]! ≠ 0) → TB2Inv c (k + 1) ⟨none, deg', outC, outL, rem'⟩ := by
-          intro deg' rem' hs hle
-          refine ⟨rfl, Po1, by simp only; omega, PB, fun t ht => ?_, fun q hq1 hq2 hq t ht =>
-            Pr q hq1 hq2 (hle _ hq) t ht⟩
-          obtain ⟨p, hp, e⟩ := Pl t ht; exact ⟨p, by omega, e⟩
-        have stepPush : ∀ (deg' a' : Nat) (rem' : Array Nat), a' ≠ 0 → rem'.size = rem.size →
-            (∀ x : Nat, rem'[x]! ≠ 0 → rem[x]! ≠ 0) →
-            (∀ q, c.split ≤ q → q < c.coeffs.size → rem'[q - c.split]! ≠ 0 →
-              c.lits[q]! ≠ c.lits[k]! ∧ c.lits[q]! ≠ c.lits[k]! ^^^ 1) →
-            TB2Inv c (k + 1) ⟨none, deg', outC.push a', outL.push c.lits[k]!, rem'⟩ := by
-          intro deg' a' rem' ha' hs hle hq'
-          obtain ⟨hp1, hp2⟩ := hpush a' ha'
-          refine ⟨rfl, by simp [Po1], by simp only; omega, hp1, hp2, fun q hq1 hq2 hq t ht => ?_⟩
-          simp only at ht hq
-          rw [decA_push _ _ _ _ Po1] at ht
-          rcases List.mem_append.mp ht with h | h
-          · exact Pr q hq1 hq2 (hle _ hq) t h
-          · simp only [List.mem_singleton] at h; subst h
-            obtain ⟨g1, g2⟩ := hq' q hq1 hq2 hq
-            refine ⟨litOfCode_ne_of g1, ?_⟩
-            simp only
-            rw [← litOfCode_xor]; exact litOfCode_ne_of g2
-        dsimp only
-        split
-        · rename_i hA
-          have hA' : idx[c.lits[k]! ^^^ 1]! ≠ c.coeffs.size := by simpa using hA
-          obtain ⟨hj1, hj2⟩ := hidx1.resolve_left hA'
-          generalize hJ : idx[c.lits[k]! ^^^ 1]! = j at hj1 hj2 hidxC hne01 ⊢
-          split
-          · left; exact ⟨_, rfl, rfl⟩
-          · rename_i hnb
-            right; refine ⟨_, rfl, ?_⟩
-            have hjr : j - c.split < rem.size := by omega
-            have hrem1 : ∀ x : Nat, (rem.set! (j - c.split) (rem[j - c.split]! -
-                min c.coeffs[k]! rem[j - c.split]!))[x]! ≠ 0 → rem[x]! ≠ 0 := by
-              intro x hx
-              rw [natArr_getElem!_set!] at hx
-              split at hx
-              · rename_i he; rw [← he.1]; omega
-              · exact hx
-            split
-            · rename_i hpos
-              have hb0 : rem[j - c.split]! - min c.coeffs[k]! rem[j - c.split]! = 0 := by omega
-              have hrem1j : (rem.set! (j - c.split) (rem[j - c.split]! -
-                  min c.coeffs[k]! rem[j - c.split]!))[j - c.split]! = 0 := by
-                rw [natArr_getElem!_set!, if_pos ⟨rfl, hjr⟩, hb0]
-              split
-              · rename_i hMg
-                have hMg' : idx[c.lits[k]!]! ≠ c.coeffs.size := by simpa using hMg
-                obtain ⟨hj1', hj2'⟩ := hidx0.resolve_left hMg'
-                generalize hJ' : idx[c.lits[k]!]! = j' at hj1' hj2' hidxL hne01 ⊢
-                apply stepPush _ _ _ (by omega) (by simp)
-                · intro x hx
-                  rw [natArr_getElem!_set!] at hx
-                  split at hx
-                  · exact absurd rfl hx
-                  · exact hrem1 x hx
-                · intro q hq1 hq2 hq
-                  refine ⟨fun e => ?_, fun e => ?_⟩
-                  · have := hidxL q hq1 hq2 e; subst this
-                    rw [natArr_getElem!_set!, if_pos ⟨rfl, by simp; omega⟩] at hq
-                    exact hq rfl
-                  · have := hidxC q hq1 hq2 e; subst this
-                    rw [natArr_getElem!_set!] at hq
-                    split at hq
-                    · exact hq rfl
-                    · exact hq hrem1j
-              · rename_i hMg
-                have hMg' : idx[c.lits[k]!]! = c.coeffs.size := by simpa using hMg
-                apply stepPush _ _ _ (by omega) (by simp) hrem1
-                intro q hq1 hq2 hq
-                refine ⟨fun e => ?_, fun e => ?_⟩
-                · have := hidxL q hq1 hq2 e; omega
-                · have := hidxC q hq1 hq2 e; subst this
-                  exact hq hrem1j
-            · exact stepNo _ _ (by simp) hrem1
-        · rename_i hB
-          have hB' : idx[c.lits[k]! ^^^ 1]! = c.coeffs.size := by simpa using hB
-          have hnoc : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! ≠ c.lits[k]! ^^^ 1 :=
-            fun q hq1 hq2 e => by have := hidxC q hq1 hq2 e; omega
-          right; refine ⟨_, rfl, ?_⟩
-          split
-          · split
-            · rename_i _ hMg
-              have hMg' : idx[c.lits[k]!]! ≠ c.coeffs.size := by simpa using hMg
-              obtain ⟨hj1', hj2'⟩ := hidx0.resolve_left hMg'
-              generalize hJ' : idx[c.lits[k]!]! = j' at hj1' hj2' hidxL hne01 ⊢
-              apply stepPush _ _ _ (by omega) (by simp)
-              · intro x hx
-                rw [natArr_getElem!_set!] at hx
-                split at hx
-                · exact absurd rfl hx
-                · exact hx
-              · intro q hq1 hq2 hq
-                refine ⟨fun e => ?_, hnoc q hq1 hq2⟩
-                have := hidxL q hq1 hq2 e; subst this
-                rw [natArr_getElem!_set!, if_pos ⟨rfl, by omega⟩] at hq
-                exact hq rfl
-            · rename_i _ hMg
-              have hMg' : idx[c.lits[k]!]! = c.coeffs.size := by simpa using hMg
-              apply stepPush _ _ _ hak rfl (fun _ h => h)
-              intro q hq1 hq2 _
-              exact ⟨fun e => by have := hidxL q hq1 hq2 e; omega, hnoc q hq1 hq2⟩
-          · exact stepNo _ _ rfl (fun _ h => h)
-    rcases H with hd | hP
-    · have hd' : (Id.run r).fst = some (normalizeGeneralF c) := hd
-      simp only [Id.run_bind, hd']
-      exact hgen
-    · obtain ⟨hnone, Po1, Prs, PB, Pl, Pr⟩ := hP
-      have hnone' : (Id.run r).fst = none := hnone
-      simp only [Id.run_bind, hnone', Id.run_pure]
-      unfold Id.run
-      obtain ⟨f1, f2⟩ := final_fold r.2.2.2.2 c.lits r.2.2.1 r.2.2.2.1 c.split c.coeffs.size
-        (by omega) Po1
-      generalize List.foldl _ (⟨r.2.2.fst, r.2.2.2.fst⟩ : MProd (Array Nat) (Array Nat)) (List.range' c.split (c.coeffs.size - c.split))
-        = out at f1 f2 ⊢
-      refine ⟨f1, Or.inr (Or.inl ⟨rfl, BlockOn_of_IsBlkL _ _ _ _ ?_⟩)⟩
-      rw [f2]
-      refine IsBlkL_append _ _ PB ?_ ?_
-      · refine ⟨fun t ht => ?_, ?_⟩
-        · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ht
-          simp only [List.mem_filter, decide_eq_true_eq] at hj
-          exact Nat.ne_of_gt hj.2
-        · rw [List.map_map, List.pairwise_map]
-          refine ((List.pairwise_lt_range' (s := c.split) (n := c.coeffs.size - c.split)).filter
-            _).imp_of_mem ?_
-          intro a b ha hb hab
-          simp only [List.mem_filter, List.mem_range'_1] at ha hb
-          obtain ⟨g1, g2⟩ := hb2.2 a b (by omega) hab (by omega)
-          simp only [Function.comp]
-          exact ⟨litOfCode_ne_of g1, by rw [← litOfCode_xor]; exact litOfCode_ne_of g2⟩
-      · intro u hu v hv
-        obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hv
-        simp only [List.mem_filter, decide_eq_true_eq, List.mem_range'_1] at hj
-        exact Pr j (by omega) (by omega) (by omega) u hu
+    exact twoBlocksLook_inv _ c hwf _h0 h1 hb1 hb2
+      (idx_lookSpec c (M + 2) idx hI (fun k hk => by have := hMb k (by omega); omega))
 
 theorem twoBlocksDense_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
     (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
@@ -1073,20 +1097,20 @@ theorem twoBlocks_eq (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
   show fromFConstr (normalizeTwoBlocksSparse c) = _
   unfold normalizeTwoBlocksSparse
   split
+  · exact twoBlocksLook_eq _ c hwf h0 h1 hb1 hb2 (twoScan_lookSpec c)
+  split
+  · rename_i ds inv hR
+    have hn : c.coeffs.size = c.lits.size := hwf
+    obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
+    obtain ⟨e, hinv, -⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
+    generalize normalizeTwoBlocksDense { c with lits := ds } = r at e hinv
+    have hwr : r.coeffs.size = r.lits.size := hinv.1
+    rw [normalizeConstr_eq_R, fromFConstr_dec c, hdec,
+      R_ren (fun k => inv[k]!) _ hinj _ _ c.degree rfl hvars, ← e, fromFConstr_dec,
+      fromFConstr_dec]
+    show (⟨decA r.coeffs (r.lits.map (renCode inv)), r.degree⟩ : Constr) = _
+    rw [decA_mapRen _ _ _ (Nat.le_of_eq hwr)]
   · exact normalizeGeneralF_eq c hwf
-  · split
-    · rename_i ds inv hR
-      have hn : c.coeffs.size = c.lits.size := hwf
-      obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
-      obtain ⟨e, hinv, -⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
-      generalize normalizeTwoBlocksDense { c with lits := ds } = r at e hinv
-      have hwr : r.coeffs.size = r.lits.size := hinv.1
-      rw [normalizeConstr_eq_R, fromFConstr_dec c, hdec,
-        R_ren (fun k => inv[k]!) _ hinj _ _ c.degree rfl hvars, ← e, fromFConstr_dec,
-        fromFConstr_dec]
-      show (⟨decA r.coeffs (r.lits.map (renCode inv)), r.degree⟩ : Constr) = _
-      rw [decA_mapRen _ _ _ (Nat.le_of_eq hwr)]
-    · exact normalizeGeneralF_eq c hwf
 
 theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
     (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
@@ -1096,23 +1120,23 @@ theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
   show FInv (normalizeTwoBlocksSparse c)
   unfold normalizeTwoBlocksSparse
   split
+  · exact twoBlocksLook_inv _ c hwf h0 h1 hb1 hb2 (twoScan_lookSpec c)
+  split
+  · rename_i ds inv hR
+    have hn : c.coeffs.size = c.lits.size := hwf
+    obtain ⟨-, hinj, -⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
+    obtain ⟨-, hinv, hvr⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
+    generalize normalizeTwoBlocksDense { c with lits := ds } = r at hinv hvr
+    have hwr : r.coeffs.size = r.lits.size := hinv.1
+    have hP : ∀ p, p < r.coeffs.size → ∃ q, q < c.lits.size ∧ ds[q]! / 2 = r.lits[p]! / 2 := by
+      intro p hp
+      have := hvr _ (List.getElem_mem (l := decA r.coeffs r.lits) (n := p) (by simpa using hp))
+      simpa [litOfCode_var] using this
+    refine ⟨by show r.coeffs.size = (r.lits.map _).size; simp [hwr], ?_⟩
+    exact SplitInv_transfer (c := r) rfl rfl
+      (fun s e he hb => BlockOn_renMap r inv _ hinj (by omega)
+        (fun p hp => hP p (by omega)) hb) hinv.2
   · exact normalizeGeneralF_inv c hwf
-  · split
-    · rename_i ds inv hR
-      have hn : c.coeffs.size = c.lits.size := hwf
-      obtain ⟨-, hinj, -⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
-      obtain ⟨-, hinv, hvr⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
-      generalize normalizeTwoBlocksDense { c with lits := ds } = r at hinv hvr
-      have hwr : r.coeffs.size = r.lits.size := hinv.1
-      have hP : ∀ p, p < r.coeffs.size → ∃ q, q < c.lits.size ∧ ds[q]! / 2 = r.lits[p]! / 2 := by
-        intro p hp
-        have := hvr _ (List.getElem_mem (l := decA r.coeffs r.lits) (n := p) (by simpa using hp))
-        simpa [litOfCode_var] using this
-      refine ⟨by show r.coeffs.size = (r.lits.map _).size; simp [hwr], ?_⟩
-      exact SplitInv_transfer (c := r) rfl rfl
-        (fun s e he hb => BlockOn_renMap r inv _ hinj (by omega)
-          (fun p hp => hP p (by omega)) hb) hinv.2
-    · exact normalizeGeneralF_inv c hwf
 
 /-- **Main theorem.** The fast-path normalizer on `FConstr` computes the
 verified normalizer, for well-formed input with a truthful block flag. -/

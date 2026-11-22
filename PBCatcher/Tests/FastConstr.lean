@@ -397,6 +397,58 @@ def runWeakEdge : IO Unit := do
       throw <| IO.userError s!"weakening edge case accepted: {repr ops}"
   IO.println s!"weakening edge cases: {progs.length} programs rejected by both"
 
+/-- Random goal constraint with `len` terms over `nv` variables (both
+polarities, so complementary pairs and repeated literals occur unless `nv`
+is large), coefficients `1..maxC` and a degree below `maxD`; with
+`pairAt`, a complementary pair with coefficients at least the degree is
+placed at the end. -/
+def randGoal (r : Rng) (len nv maxC maxD : Nat) (pairAt : Bool) : Constr × Rng := Id.run do
+  let mut r := r
+  let mut ts : Array Term := Array.mkEmpty (len + 2)
+  for _ in [:len] do
+    let (v, r1) := r.below nv; r := r1
+    let (sgn, r2) := r.below 2; r := r2
+    let (a, r3) := r.below maxC; r := r3
+    ts := ts.push (a + 1, if sgn == 0 then .pos v else .neg v)
+  let (d, r4) := r.below maxD; r := r4
+  if pairAt then
+    ts := ts.push (d + 1, .pos nv) |>.push (d + 1, .neg nv)
+  return (⟨ts.toList, d⟩, r)
+
+/-- The linear goal tests of the fast path (`trivialByPairF`,
+`impliesSyntacticL`) against the verified quadratic ones on long random
+goals: pairs present or absent, sources and targets over few or many
+variables. Prints how often each test was true. -/
+def runGoalTests (seed : UInt64) (rounds : Nat) : IO Unit := do
+  let mut r : Rng := ⟨seed⟩
+  let mut pairs := 0
+  let mut imps := 0
+  for k in [:rounds] do
+    let (len, r1) := r.below 400; r := r1
+    let (wide, r2) := r.below 3; r := r2
+    let nv := if wide == 0 then 20 else if wide == 1 then 400 else 1000000
+    let (g, r3) := randGoal r (len + 1) nv 6 8 (k % 5 == 0); r := r3
+    let t := PBCatcher.Reflect.trivialByPair g
+    if trivialByPairF g != t then
+      throw <| IO.userError s!"trivialByPairF mismatch (seed {seed}) on {repr g}"
+    if t then pairs := pairs + 1
+    let (sLen, r4) := r.below 300; r := r4
+    let (s0, r5) := randGoal r (sLen + 1) nv 6 (4 * sLen + 4) false; r := r5
+    let src := PBCatcher.normalizeConstr s0
+    let tgt := PBCatcher.normalizeConstr g
+    let i := PBCatcher.Reflect.impliesSyntactic src tgt
+    if impliesSyntacticL src tgt != i then
+      throw <| IO.userError s!"impliesSyntacticL mismatch (seed {seed}) on {repr src}, {repr tgt}"
+    -- a target implied by construction: the source itself with a lower degree
+    let tgt2 : Constr := ⟨src.terms, src.degree / 2⟩
+    let i2 := PBCatcher.Reflect.impliesSyntactic src tgt2
+    if impliesSyntacticL src tgt2 != i2 then
+      throw <| IO.userError s!"impliesSyntacticL mismatch (seed {seed}) on {repr src}"
+    if i then imps := imps + 1
+  IO.println s!"goal tests: seed {seed}, {rounds} long random goals, trivialByPairF = \
+    trivialByPair ({pairs} true), impliesSyntacticL = impliesSyntactic (random target implied in \
+    {imps} rounds, the weakened source in every round)"
+
 end PBCatcher.Tests.FastConstr
 
 open PBCatcher.Tests.FastConstr in
@@ -416,3 +468,4 @@ open PBCatcher.Tests.FastConstr in
   runWeakRuns 41 4000 6 12 40 400
   runWeakRuns 42 1000 30 60 200 2000
   runWeakEdge
+  runGoalTests 51 3000

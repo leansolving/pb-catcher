@@ -1368,9 +1368,8 @@ priorities (drop first zero; cancel the first complementary pair whose
 most `4n + 1` passes (cubic in the worst case). Used by
 `normalizeArraysCore` when its one-pass fast path meets a cancellation that
 is blocked by the degree guard (which can happen only for trivially
-satisfied constraints), for constraints with fewer than `normRenameMinLen`
-terms and sparse literal codes, and if the check of the dense renaming
-fails (which the renaming rules out); also called directly by
+satisfied constraints) and if the check of the dense renaming fails (which
+the renaming rules out); also called directly by
 `Tests/Normalize.lean`. -/
 def normalizeArraysGeneral (coeffs lits : Array Nat) (degree : Nat) :
     Array Nat × Array Nat × Nat :=
@@ -1651,8 +1650,10 @@ def normDense (cs ls : Array Nat) (degree L : Nat) (hL : ∀ k : Nat, ls[k]! < L
 so the linear-time paths run with scratch arrays of size O(n) whatever the
 range of the original codes. The variable numbers are kept in an
 open-addressing hash table (two arrays of a power-of-two size at least
-`2 * ls.size`, linear probing). The renaming is checked as it is applied
-(`renCodes`); nothing about the table is assumed by the proofs. -/
+`2 * ls.size`, linear probing); below `renScanMaxLen` terms a variable is
+numbered by the position of its first occurrence, found by a linear scan.
+The renaming is checked as it is applied (`renCodes`); nothing about the
+table or the scan is assumed by the proofs. -/
 
 /-- Original literal code of the renamed code `d` under the variable table `inv`. -/
 @[inline] def renCode (inv : Array Nat) (d : Nat) : Nat := 2 * inv[d / 2]! + d % 2
@@ -1704,38 +1705,64 @@ def renCollect (ls : Array Nat) (mask : Nat) (k : Nat) (keys vals inv : Array Na
 termination_by ls.size - k
 
 /-- Second pass of `denseRename` from position `k`: the renamed code of each
-position, checked to be below `B` and to map back to the original code;
-`none` if a check fails (which the first pass rules out). -/
-def renCodes (ls inv keys vals : Array Nat) (mask B k : Nat) (acc : Array Nat) :
-    Option (Array Nat) :=
+position (variable number `look v` for the variable `v`), checked to be below
+`B` and to map back to the original code; `none` if a check fails (which the
+construction of `look` and `inv` rules out). -/
+@[specialize] def renCodes (look : Nat → Nat) (ls inv : Array Nat) (B k : Nat)
+    (acc : Array Nat) : Option (Array Nat) :=
   if _ : k < ls.size then
     let l := ls[k]!
-    let d := 2 * renLookup keys vals mask (l / 2) + l % 2
-    if d < B && renCode inv d == l then renCodes ls inv keys vals mask B (k + 1) (acc.push d)
+    let d := 2 * look (l / 2) + l % 2
+    if d < B && renCode inv d == l then renCodes look ls inv B (k + 1) (acc.push d)
     else none
   else some acc
 termination_by ls.size - k
 
-/-- Dense renaming of the literal codes `ls` (see above): `some (ds, inv)`. -/
-def denseRename (ls : Array Nat) : Option (Array Nat × Array Nat) :=
-  let cap := renCap (2 * ls.size) 16 64
-  let mask := cap - 1
-  let (keys, vals, inv) := renCollect ls mask 0 (Array.replicate cap 0) (Array.replicate cap 0)
-    (Array.mkEmpty ls.size)
-  match renCodes ls inv keys vals mask (2 * ls.size + 2) 0 (Array.mkEmpty ls.size) with
-  | some ds => some (ds, inv)
-  | none => none
+/-- First position `q ≥ k` whose literal code has the variable `v`
+(`ls.size` if there is none). -/
+def renFirstVar (ls : Array Nat) (v k : Nat) : Nat :=
+  if _ : k < ls.size then
+    if ls[k]! / 2 == v then k else renFirstVar ls v (k + 1)
+  else ls.size
+termination_by ls.size - k
 
-private theorem renCodes_bound (ls inv keys vals : Array Nat) (mask B : Nat)
+/-- Number of terms below which `denseRename` numbers each variable by the
+position of its first occurrence (a linear scan, O(n²) comparisons and no
+hash table) instead of using the hash table. -/
+def renScanMaxLen : Nat := 32
+
+/-- Dense renaming of the literal codes `ls` (see above): `some (ds, inv)`.
+Below `renScanMaxLen` terms the variable of position `p` gets the number of
+the first position `q` with the same variable (`renFirstVar`), and `inv` is
+the variable of each position; otherwise the hash table numbers the
+variables by first occurrence. Both are checked by `renCodes`. -/
+def denseRename (ls : Array Nat) : Option (Array Nat × Array Nat) :=
+  if ls.size < renScanMaxLen then
+    let inv := ls.map (· / 2)
+    match renCodes (fun v => renFirstVar ls v 0) ls inv (2 * ls.size + 2) 0
+      (Array.mkEmpty ls.size) with
+    | some ds => some (ds, inv)
+    | none => none
+  else
+    let cap := renCap (2 * ls.size) 16 64
+    let mask := cap - 1
+    let (keys, vals, inv) := renCollect ls mask 0 (Array.replicate cap 0) (Array.replicate cap 0)
+      (Array.mkEmpty ls.size)
+    match renCodes (renLookup keys vals mask) ls inv (2 * ls.size + 2) 0
+      (Array.mkEmpty ls.size) with
+    | some ds => some (ds, inv)
+    | none => none
+
+private theorem renCodes_bound (look : Nat → Nat) (ls inv : Array Nat) (B : Nat)
     (k : Nat) (acc ds : Array Nat) (hacc : ∀ j : Nat, acc[j]! < B)
-    (h : renCodes ls inv keys vals mask B k acc = some ds) : ∀ j : Nat, ds[j]! < B := by
+    (h : renCodes look ls inv B k acc = some ds) : ∀ j : Nat, ds[j]! < B := by
   rw [renCodes] at h
   by_cases hk : k < ls.size
   · rw [dif_pos hk] at h
     dsimp only at h
     split at h
     · rename_i hc
-      apply renCodes_bound ls inv keys vals mask B (k + 1) _ ds _ h
+      apply renCodes_bound look ls inv B (k + 1) _ ds _ h
       intro j
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
       rw [natArr_getElem!_eq, Array.getElem?_push]
@@ -1753,17 +1780,27 @@ theorem denseRename_bound (ls ds inv : Array Nat) (h : denseRename ls = some (ds
   unfold denseRename at h
   dsimp only at h
   split at h
-  · rename_i ds' hds
-    cases h
-    exact renCodes_bound ls _ _ _ _ _ 0 _ _ (fun j => by simp) hds
-  · cases h
+  · split at h
+    · rename_i ds' hds
+      cases h
+      exact renCodes_bound _ ls _ _ 0 _ _ (fun j => by simp) hds
+    · cases h
+  · split at h
+    · rename_i ds' hds
+      cases h
+      exact renCodes_bound _ ls _ _ 0 _ _ (fun j => by simp) hds
+    · cases h
 
-/-- A term count from which `normalizeArraysCore` renames sparse literal codes
-instead of running the general algorithm `normalizeArraysGeneral` (below it
-the general algorithm is faster on constraints without repeated variables;
-measured). The general algorithm takes O(n²) time per pass on `n` terms and
-at most `4n + 1` passes, so it is cubic in the worst case. -/
+/-- A term count below which `Fast.isBlock` tests sparse literal codes by a
+pairwise scan instead of renaming them first. -/
 def normRenameMinLen : Nat := 32
+
+/-- `true` iff every renamed code from position `k` on has the variable
+number of its own position, that is, each variable occurs once (the
+renaming numbers variables by first occurrence). -/
+def renIdentity (ds : Array Nat) (k : Nat) : Bool :=
+  if _ : k < ds.size then ds[k]! / 2 == k && renIdentity ds (k + 1) else true
+termination_by ds.size - k
 
 /-- `true` iff the literal codes below `L` are dense enough for scratch
 arrays of size `L` in a constraint with `n` terms (no renaming): `L` at most
@@ -1778,10 +1815,15 @@ zero coefficient, no repeated literal, no complementary pair).
 
 Phase A drops zero coefficients and finds the largest literal code. When
 the codes are dense (`normDenseOk`), `normDense` runs on the arrays
-directly; otherwise, for at least `normRenameMinLen` terms, it runs on the
-densely renamed codes (`denseRename`) and the output codes are mapped back,
-so the time is linear in the number of terms (plus the hash table) whatever
-the variable range. Short sparse constraints use `normalizeArraysGeneral`.
+directly; otherwise it runs on the densely renamed codes (`denseRename`)
+and the output codes are mapped back, so the time is linear in the number
+of terms (plus the renaming: a hash table, or below `renScanMaxLen` terms a
+quadratic scan without allocation) whatever the variable range. When the
+renaming shows that every variable occurs once (`renIdentity`), the
+zero-free arrays are returned as they are. The general
+algorithm `normalizeArraysGeneral` (O(n²) per pass, at most `4n + 1` passes)
+runs only after a cancellation blocked by the degree guard and if the check
+of the renaming fails (which the renaming rules out).
 Proved equal to the verified normalizer (`NormRefine.normalizeArraysCore_eq`)
 and property-tested against a verbatim copy of `normalizeConstr`
 (`Tests/Normalize.lean`). -/
@@ -1794,12 +1836,12 @@ def normalizeArraysCore (coeffs lits : Array Nat) (degree : Nat) :
       normDense cs ls degree (maxLit + 2) (fun k => by
         have := normPhaseA_maxLit coeffs lits k
         rw [hA] at this; simp only at this; omega)
-    else if n < normRenameMinLen then
-      let (cs', ls', d') := normalizeArraysGeneral cs ls degree
-      (cs', ls', d', false)
     else
       match hR : denseRename ls with
       | some (ds, inv) =>
+        -- every variable occurs once: no zero, no repeated literal, no
+        -- complementary pair, so the input is already normalized (a block)
+        if renIdentity ds 0 then (cs, ls, degree, true) else
         match normDense cs ds degree (2 * ls.size + 3)
           (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) with
         | (outC, outD, d', b) => (outC, outD.map (renCode inv), d', b)

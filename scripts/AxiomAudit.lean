@@ -70,9 +70,13 @@ def checkerConsts : List Name :=
 
 /-- Theorems that may depend only on `propext`, `Classical.choice` and
 `Quot.sound` (no native evaluation): the refinement theorems of the fast path,
-the soundness corollaries of the fast checker, and the `@[csimp]` rule
-`NormRefine.normalizeConstr_eq_fast` that the compiler applies to the checker
-code. Every `@[csimp]` candidate of the project must be in this list. -/
+the soundness corollaries of the fast checker, and the `@[csimp]` rules that
+the compiler applies to the checker code: `NormRefine.normalizeConstr_eq_fast`
+(array normalizer) and the stack-safe runtime forms of recursive definitions
+(`Reflect.mkDBRec_eq_tr`, `Sat.PB.evalSum_eq_tr`, `Sat.PB.coeffSumR_eq_tr`,
+`Sat.PB.substConstSum_eq_tr`, `Sat.PB.substRemainingTerms_eq_tr`,
+`Reflect.impCostSum_eq_tr`). Every `@[csimp]` candidate of the project must
+be in this list. -/
 def strictTheorems : List Name :=
   [`PBCatcher.Reflect.Fast.StepRefine.checkProofBoolFast_eq,
    `PBCatcher.Reflect.Fast.StepRefine.proofClaimFast?_eq,
@@ -94,7 +98,13 @@ def strictTheorems : List Name :=
    `PBCatcher.OPBSpec.OPBDenotes.unsat,
    `PBCatcher.OPBSpec.OPBDenotes.satisfiable,
    `PBCatcher.OPBSpec.OPBDenotes.bounds,
-   `PBCatcher.OPBSpec.OPBDenotes.claim]
+   `PBCatcher.OPBSpec.OPBDenotes.claim,
+   `PBCatcher.Reflect.mkDBRec_eq_tr,
+   `Sat.PB.evalSum_eq_tr,
+   `Sat.PB.coeffSumR_eq_tr,
+   `Sat.PB.substConstSum_eq_tr,
+   `Sat.PB.substRemainingTerms_eq_tr,
+   `PBCatcher.Reflect.impCostSum_eq_tr]
 
 /-- The list normalizer and the proof-side definition that calls it. Compiled
 code may call them only from themselves and their compiler-generated

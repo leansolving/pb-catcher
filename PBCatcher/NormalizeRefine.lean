@@ -2166,13 +2166,13 @@ theorem decA_mapRen (cs ds inv : Array Nat) (hs : cs.size ≤ ds.size) :
 
 /-- Specification of `renCodes`: every produced code is the image of the
 original code under one function of its variable and maps back to it. -/
-private theorem renCodes_spec (ls inv : Array Nat) (keys vals : Array Nat) (mask : Nat) (B : Nat)
+private theorem renCodes_spec (look : Nat → Nat) (ls inv : Array Nat) (B : Nat)
     (k : Nat) (acc ds : Array Nat) (hk : k ≤ ls.size) (hacc : acc.size = k)
-    (hP : ∀ p, p < k → acc[p]! = 2 * renLookup keys vals mask (ls[p]! / 2) + ls[p]! % 2 ∧
+    (hP : ∀ p, p < k → acc[p]! = 2 * look (ls[p]! / 2) + ls[p]! % 2 ∧
       renCode inv acc[p]! = ls[p]!)
-    (h : renCodes ls inv keys vals mask B k acc = some ds) :
+    (h : renCodes look ls inv B k acc = some ds) :
     ds.size = ls.size ∧ ∀ p, p < ls.size →
-      ds[p]! = 2 * renLookup keys vals mask (ls[p]! / 2) + ls[p]! % 2 ∧ renCode inv ds[p]! = ls[p]! := by
+      ds[p]! = 2 * look (ls[p]! / 2) + ls[p]! % 2 ∧ renCode inv ds[p]! = ls[p]! := by
   rw [renCodes] at h
   by_cases hk' : k < ls.size
   · rw [dif_pos hk'] at h
@@ -2180,7 +2180,7 @@ private theorem renCodes_spec (ls inv : Array Nat) (keys vals : Array Nat) (mask
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
-      apply renCodes_spec ls inv keys vals mask B (k + 1) _ ds (by omega) (by simp [hacc]) _ h
+      apply renCodes_spec look ls inv B (k + 1) _ ds (by omega) (by simp [hacc]) _ h
       intro p hp
       rw [natArr_getElem!_push]
       by_cases hpk : p = k
@@ -2197,17 +2197,30 @@ termination_by ls.size - k
 theorem denseRename_spec (ls ds inv : Array Nat) (h : denseRename ls = some (ds, inv)) :
     ds.size = ls.size ∧ (∀ p, p < ls.size → renCode inv ds[p]! = ls[p]!) ∧
     ∀ p q, p < ls.size → q < ls.size → ls[p]! / 2 = ls[q]! / 2 → ds[p]! / 2 = ds[q]! / 2 := by
-  unfold denseRename at h
-  dsimp only at h
-  split at h
-  · rename_i ds' hds
-    cases h
-    obtain ⟨h1, h2⟩ := renCodes_spec ls _ _ _ _ _ 0 _ _ (Nat.zero_le _) (by simp)
+  have key : ∀ (look : Nat → Nat) (inv' ds' : Array Nat),
+      renCodes look ls inv' (2 * ls.size + 2) 0 (Array.mkEmpty ls.size) = some ds' →
+      ds'.size = ls.size ∧ (∀ p, p < ls.size → renCode inv' ds'[p]! = ls[p]!) ∧
+      ∀ p q, p < ls.size → q < ls.size → ls[p]! / 2 = ls[q]! / 2 →
+        ds'[p]! / 2 = ds'[q]! / 2 := by
+    intro look inv' ds' hds
+    obtain ⟨h1, h2⟩ := renCodes_spec look ls _ _ 0 _ _ (Nat.zero_le _) (by simp)
       (fun p hp => absurd hp (Nat.not_lt_zero _)) hds
     refine ⟨h1, fun p hp => (h2 p hp).2, fun p q hp hq e => ?_⟩
     rw [(h2 p hp).1, (h2 q hq).1, e]
     omega
-  · cases h
+  unfold denseRename at h
+  dsimp only at h
+  split at h
+  · split at h
+    · rename_i ds' hds
+      cases h
+      exact key _ _ _ hds
+    · cases h
+  · split at h
+    · rename_i ds' hds
+      cases h
+      exact key _ _ _ hds
+    · cases h
 
 /-- Under a dense renaming, the original term list is the renamed list with
 the variables mapped back by `inv`, and `inv` is injective on the renamed
@@ -2272,6 +2285,82 @@ theorem renCode_inj (inv : Array Nat) (P : Nat → Prop)
     rw [← renCode_div, ← renCode_div, h]
   · rw [← renCode_mod inv a, ← renCode_mod inv b, h]
 
+theorem flt_go_none (U : List Term)
+    (h : ∀ p (hp : p < U.length) r (hr : r < U.length), p < r → U[r].2 ≠ U[p].2) :
+    ∀ k s, U.length - s = k → PBCatcher.findLikeTermIdx.go s (U.drop s) = none := by
+  intro k
+  induction k with
+  | zero =>
+    intro s hk
+    rw [List.drop_eq_nil_of_le (by omega)]
+    rfl
+  | succ k ih =>
+    intro s hk
+    rw [List.drop_eq_getElem_cons (by omega)]
+    rw [show U[s] = (U[s].1, U[s].2) from rfl, PBCatcher.findLikeTermIdx.go, pred_snd_eq]
+    have hf : (U.drop (s + 1)).findIdx? (fun t => t.2 == U[s].2) = none := by
+      rw [List.findIdx?_eq_none_iff]
+      intro t ht
+      rw [List.mem_iff_getElem] at ht
+      obtain ⟨r, hr, rfl⟩ := ht
+      simp only [List.getElem_drop]
+      simp only [List.length_drop] at hr
+      rw [beq_eq_false_iff_ne]; exact h s (by omega) (s + 1 + r) (by omega) (by omega)
+    rw [hf]
+    exact ih (s + 1) (by omega)
+
+/-- On zero-free arrays whose literal codes have pairwise distinct variables
+the verified normalizer is the identity. -/
+theorem R_arr_distinct (cs ls : Array Nat) (d : Nat)
+    (hnz : ∀ t ∈ decA cs ls, lv t = true)
+    (hvar : ∀ p q, p < q → q < cs.size → ls[p]! / 2 ≠ ls[q]! / 2) :
+    R (decA cs ls) d = ⟨decA cs ls, d⟩ := by
+  apply R_fix
+  · rw [findZeroIdx_none_iff]
+    intro t ht
+    have := hnz t ht
+    simpa [lv] using this
+  · apply fvc_none
+    intro p hp r hr hpr
+    simp only [decA_length, decA_getElem, ne_eq] at hp hr ⊢
+    rw [← litOfCode_xor]
+    intro e
+    have e' := litOfCode_inj e
+    apply hvar p r hpr hr
+    rw [e', xor_one_div]
+  · apply flt_go_none _ _ _ 0 rfl
+    intro p hp r hr hpr
+    simp only [List.length_map, List.length_range, List.getElem_map, List.getElem_range,
+      ne_eq] at hp hr ⊢
+    intro e
+    exact hvar p r hpr hr (by rw [litOfCode_inj e])
+
+/-- `renIdentity ds k` means: every position from `k` on has its own number. -/
+theorem renIdentity_spec (ds : Array Nat) (k : Nat) (h : renIdentity ds k = true) :
+    ∀ p, k ≤ p → p < ds.size → ds[p]! / 2 = p := by
+  rw [renIdentity] at h
+  by_cases hk : k < ds.size
+  · rw [dif_pos hk] at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    intro p hp1 hp2
+    by_cases e : p = k
+    · subst e; exact h.1
+    · exact renIdentity_spec ds (k + 1) h.2 p (by omega) hp2
+  · intro p hp1 hp2; omega
+termination_by ds.size - k
+
+/-- A dense renaming that is the identity on variable numbers shows that the
+variables of `ls` are pairwise distinct. -/
+theorem denseRename_distinct (ls ds inv : Array Nat) (hR : denseRename ls = some (ds, inv))
+    (hid : renIdentity ds 0 = true) :
+    ∀ p q, p < q → q < ls.size → ls[p]! / 2 ≠ ls[q]! / 2 := by
+  obtain ⟨hds, -, h3⟩ := denseRename_spec ls ds inv hR
+  have hI := renIdentity_spec ds 0 hid
+  intro p q hpq hq e
+  have := h3 p q (by omega) hq e
+  rw [hI p (Nat.zero_le _) (by omega), hI q (Nat.zero_le _) (by omega)] at this
+  omega
+
 theorem normalizeArraysCore_eq (coeffs lits : Array Nat) (deg : Nat)
     (_hs : coeffs.size = lits.size) :
     Enc4 (normalizeArraysCore coeffs lits deg) (R (decA coeffs lits) deg) := by
@@ -2287,23 +2376,27 @@ theorem normalizeArraysCore_eq (coeffs lits : Array Nat) (deg : Nat)
   split
   · exact normDense_eq cs ls deg (maxLit + 2) _ (fun k => by have := hmax k; omega) hA1
   · split
+    · rename_i ds inv hR
+      split
+      · rename_i hid
+        have hnz : ∀ t ∈ decA cs ls, lv t = true := by
+          rw [hA2]; exact filter_live_all _
+        rw [R_arr_distinct cs ls deg hnz
+          (fun p q hpq hq => denseRename_distinct ls ds inv hR hid p q hpq (by omega))]
+        exact ⟨hA1, rfl, rfl⟩
+      have hB := denseRename_bound ls ds inv hR
+      obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
+      obtain ⟨e1, e2, e3⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _
+        (fun k => by have := hB k; omega) (by rw [hds]; exact hA1)
+      obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
+      generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 e3
+      obtain ⟨outC, outD, d', b⟩ := r
+      simp only at e1 e2 e3 ⊢
+      rw [hdec, R_ren (fun k => inv[k]!) _ hinj _ _ deg rfl hvars]
+      refine ⟨by simp [e1], ?_, e3⟩
+      rw [decA_mapRen _ _ _ (Nat.le_of_eq e1), e2]
     · obtain ⟨g1, g2, g3⟩ := normalizeArraysGeneral_eq cs ls deg hA1
       exact ⟨g1, g2, g3⟩
-    · split
-      · rename_i ds inv hR
-        have hB := denseRename_bound ls ds inv hR
-        obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
-        obtain ⟨e1, e2, e3⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _
-          (fun k => by have := hB k; omega) (by rw [hds]; exact hA1)
-        obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
-        generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 e3
-        obtain ⟨outC, outD, d', b⟩ := r
-        simp only at e1 e2 e3 ⊢
-        rw [hdec, R_ren (fun k => inv[k]!) _ hinj _ _ deg rfl hvars]
-        refine ⟨by simp [e1], ?_, e3⟩
-        rw [decA_mapRen _ _ _ (Nat.le_of_eq e1), e2]
-      · obtain ⟨g1, g2, g3⟩ := normalizeArraysGeneral_eq cs ls deg hA1
-        exact ⟨g1, g2, g3⟩
 /-- Every `normalizeConstrFast` input decodes to the original terms. -/
 theorem decA_encode (c : Sat.PB.Constr) :
     decA (c.terms.toArray.map (·.1)) (c.terms.toArray.map (litCode ·.2)) = c.terms := by

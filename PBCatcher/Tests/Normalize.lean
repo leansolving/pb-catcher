@@ -148,7 +148,7 @@ repeat the variable of an earlier position (same or opposite polarity, so
 duplicates and complementary pairs), zero coefficients with probability
 `1/zeroOdds`, and a degree that is small (`0..3`, which blocks cancellations)
 or large. The literal codes are sparse for every length, so
-`normalizeArraysCore` takes its renaming path from `normRenameMinLen` terms. -/
+`normalizeArraysCore` takes its renaming path. -/
 def randSparse (r : Rng) (nv maxLen maxRep zeroOdds : Nat) : Constr × Rng := Id.run do
   let mut r := r
   let (len0, r1) := r.below maxLen; r := r1
@@ -210,9 +210,14 @@ open PBCatcher.Tests.Normalize in
   runTests 5 2500 4 2 1 8
   -- sparse literal codes exercise the guard that routes to the general path
   runTests 6 2500 40 3 4 5
-  -- large variable range: the renaming path (and the general path below
-  -- `normRenameMinLen` terms), many repeated variables in short constraints
+  -- large variable range: the renaming path (scan renaming below
+  -- `renScanMaxLen` terms, hash table from there), many repeated variables
+  -- in short constraints
   runSparse 7 20000 1000000 40 30 8
+  -- short sparse constraints (1..31 terms, scan renaming) with duplicates
+  -- and complementary pairs, few and many
+  runSparse 13 40000 1000000 31 4 8
+  runSparse 14 40000 1000000 31 30 6
   runSparse 8 5000 1000000 150 60 10
   runSparse 9 800 1000000 600 25 20
   runSparse 10 150 1000000 600 400 20

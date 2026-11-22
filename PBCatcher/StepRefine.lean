@@ -999,7 +999,7 @@ theorem checkRedundance_rel
       · simp only [hf, hv, Bool.false_eq_true, if_false]
       · simp only [hf, hv, isContra_eq, hab1.nextId]
     | none =>
-      simp only [hgoals rfl, h.curObj, hab1.nextId]
+      simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.hashGoalsCoveredF_eq]
 
 theorem checkRedOrder_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1060,7 +1060,8 @@ theorem checkRedOrder_rel
         · simp only [hf, hv, Bool.false_eq_true, if_false]
         · simp only [hf, hv, isContra_eq, hab1.nextId]
       | none =>
-        simp only [hgoals rfl, h.curObj, hab1.nextId]
+        simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.domHashCoveredF_eq,
+          IndexRefine.domOrderGoalsCoveredF_eq, IndexRefine.domObjCoveredF_eq]
 
 theorem checkRedAny_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1320,7 +1321,8 @@ theorem checkDominance_rel
       · simp only [hf, hv, Bool.false_eq_true, if_false]
       · simp only [hf, hv, isContra_eq, hab1.nextId]
     | none =>
-      simp only [hgoals rfl, h.curObj, hab1.nextId]
+      simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.domOrderGoalsCoveredF_eq,
+        IndexRefine.domObjCoveredF_eq]
 
 /-- `dom` (and `strengthening dom`). -/
 theorem domStep_rel
@@ -1429,6 +1431,7 @@ theorem objuStep_rel
       simp only
       have hmono := IndexRefine.processFRedItems_mono execF hm _ _ _ _ _ _ hF
       simp only at hmono
+      simp only [IndexRefine.objuGoalCoveredF_eq]
       split
       · simp only [OptRel]
         exact { h with
