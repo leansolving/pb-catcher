@@ -292,6 +292,111 @@ def runParity (path : String) : IO Unit := do
   IO.println s!"pol cuts c/n/m: {n} reference cases equal to CakePB/VeriPB \
     ({clamped} with a negative CakePB degree, truncated to 0)"
 
+/-- A random weakening operation over the variables `0 … nv + 1` (the last
+two never occur in the operands); with probability `1/den` an invalid name,
+which both machines reject. Returns the operation and its variable. -/
+def randWeaken (r : Rng) (nv den : Nat) : (PBCatcher.PolOp × Option Nat) × Rng :=
+  let (k, r1) := r.below den
+  if k == 0 then
+    let (j, r2) := r1.below 4
+    let name := if j == 0 then "x0" else if j == 1 then "y1" else if j == 2 then "x" else "xa"
+    ((.weaken name, none), r2)
+  else
+    let (v, r2) := r1.below (nv + 2)
+    ((.weaken s!"x{v + 1}", some v), r2)
+
+/-- Random `pol` programs with long runs of weakenings (`xN w`): the operand
+`1` or `1 2 +`, a run, optionally `2 +` and a second run, optionally a
+saturation. The verified machine (`execPolRPNBool`) normalizes before every
+weakening; the fast one (`execFPolRPNBool`) executes a maximal run with
+`weakenRunF` (one pass on a block). Both are compared with a reference fold
+that uses the verbatim normalizer. The operands are raw (repeated literals,
+complementary pairs, zero coefficients), so the runs weaken variables twice,
+variables that do not occur, variables that occur with both signs, and
+coefficients above the degree (the degree truncated at `0` in between).
+Results must be identical (terms in order, degree), or all three reject.
+Requires both paths of `weakenRunF` to be exercised: a first run on a
+normalized block, and one on a normalized constraint that keeps a
+complementary pair blocked by the degree guard (step by step). -/
+def runWeakRuns (seed : UInt64) (rounds nv maxLen maxRun den : Nat) : IO Unit := do
+  let mut r : Rng := ⟨seed⟩
+  let mut blk := 0
+  let mut nonBlk := 0
+  let mut rejected := 0
+  let mut accepted := 0
+  let mut weakenings := 0
+  for _ in [:rounds] do
+    let (c1, r1) := randConstr r nv 6 8 maxLen; r := r1
+    let (c2, r2) := randConstr r nv 6 8 maxLen; r := r2
+    let f1 := toFConstr c1
+    let f2 := toFConstr c2
+    let db : Std.HashMap Nat Constr := (({} : Std.HashMap Nat Constr).insert 1 c1).insert 2 c2
+    let fdb : Std.HashMap Nat FConstr :=
+      (({} : Std.HashMap Nat FConstr).insert 1 f1).insert 2 f2
+    let mut ops : Array PBCatcher.PolOp := #[.pushId 1]
+    let mut ref : Constr := c1
+    let mut refOk := true
+    let mut top : FConstr := f1
+    let (sel, r3) := r.below 2; r := r3
+    if sel == 1 then
+      ops := (ops.push (.pushId 2)).push .add
+      ref := PBCatcher.addConstrs ref c2
+      top := addFConstrs top f2
+    let n0 := normalizeFConstr top
+    if n0.split == n0.coeffs.size then blk := blk + 1 else nonBlk := nonBlk + 1
+    for part in [:2] do
+      if part == 1 then
+        let (more, r4) := r.below 2; r := r4
+        if more == 0 then break
+        ops := (ops.push (.pushId 2)).push .add
+        ref := PBCatcher.addConstrs ref c2
+      let (k, r5) := r.below (maxRun + 1); r := r5
+      for _ in [:k + 1] do
+        let ((op, v?), r6) := randWeaken r nv den; r := r6
+        ops := ops.push op
+        weakenings := weakenings + 1
+        match v? with
+        | some v => ref := PBCatcher.weakenConstr (refNormalize ref) v
+        | none => refOk := false
+    let (sat, r7) := r.below 3; r := r7
+    if sat == 0 then
+      ops := ops.push .saturate
+      ref := PBCatcher.saturateConstr (refNormalize ref)
+    let rv := PBCatcher.Reflect.execPolRPNBool ops.toList db
+    let rf := execFPolRPNBool ops.toList fdb
+    match refOk, rv, rf with
+    | true, some a, some b =>
+      if !eqConstr a ref || !eqConstr (fromFConstr b) ref then
+        throw <| IO.userError s!"weakening run mismatch (seed {seed}): ops {repr ops}, \
+          operands {repr c1} / {repr c2}: reference {repr ref}, verified {repr a}, \
+          fast {repr (fromFConstr b)}"
+      accepted := accepted + 1
+    | false, none, none => rejected := rejected + 1
+    | _, _, _ =>
+      throw <| IO.userError s!"weakening run: acceptance differs (seed {seed}): ops \
+        {repr ops}, reference {refOk}, verified {rv.isSome}, fast {rf.isSome}"
+  if blk == 0 || nonBlk == 0 || rejected == 0 then
+    throw <| IO.userError s!"weakening runs (seed {seed}): a path is not covered: \
+      {blk} block starts, {nonBlk} non-block starts, {rejected} rejected"
+  IO.println s!"weakening runs: seed {seed}, {rounds} pol programs, {weakenings} weakenings, \
+    verified = fast = reference ({accepted} accepted, {rejected} rejected with an invalid \
+    name; first run on a block {blk}, on a non-block {nonBlk})"
+
+/-- Weakening operations on a stack whose top is not a constraint, and
+invalid names right after a run: both machines reject. -/
+def runWeakEdge : IO Unit := do
+  let c : Constr := ⟨[(2, .pos 0), (3, .neg 1)], 2⟩
+  let db : Std.HashMap Nat Constr := ({} : Std.HashMap Nat Constr).insert 1 c
+  let fdb : Std.HashMap Nat FConstr := ({} : Std.HashMap Nat FConstr).insert 1 (toFConstr c)
+  let progs : List (List PBCatcher.PolOp) :=
+    [[.weaken "x1"], [.pushNat 3, .weaken "x1"], [.pushId 1, .pushNat 3, .weaken "x1", .weaken "x2"],
+     [.pushId 1, .weaken "x1", .weaken "x0"], [.pushId 1, .weaken "x2", .weaken "z2"],
+     [.pushId 1, .weaken "x1", .weaken "x2", .add]]
+  for ops in progs do
+    if (PBCatcher.Reflect.execPolRPNBool ops db).isSome || (execFPolRPNBool ops fdb).isSome then
+      throw <| IO.userError s!"weakening edge case accepted: {repr ops}"
+  IO.println s!"weakening edge cases: {progs.length} programs rejected by both"
+
 end PBCatcher.Tests.FastConstr
 
 open PBCatcher.Tests.FastConstr in
@@ -308,3 +413,6 @@ open PBCatcher.Tests.FastConstr in
   runCuts 31 10000
   runCuts 32 10000
   runParity "PBCatcher/Tests/data/polcut/parity.tsv"
+  runWeakRuns 41 4000 6 12 40 400
+  runWeakRuns 42 1000 30 60 200 2000
+  runWeakEdge

@@ -451,13 +451,91 @@ def execFPolOne (db : Std.HashMap Nat FConstr)
       else some (.constr (mirVarFConstr (normalizeFConstr c) k) :: rest)
     | _ => none
 
+/-! ### Runs of weakenings
+
+A `pol` step may weaken the same stack top by thousands of variables in a
+row (`x1 w x2 w …`). The verified `execPolOne` normalizes before each
+weakening and `weakenFConstr` copies both arrays, so a run of `k` weakenings
+of an `n`-term constraint costs `k · n`. `execFPolOps` instead hands a
+maximal run of valid weakenings (`weakVarOf?`) to `weakenRunF`, which
+normalizes once and, when the normalized constraint is a block (the flag
+`split = size`), removes the terms of all the run's variables in one pass
+(`weakenByF`). A block has no zero coefficient, no repeated literal and no
+complementary pair, the verified normalizer is the identity on it
+(`FConstrRefine.normalizeConstr_blk`), and removing terms keeps it a
+block, so every intermediate normalization of the sequential semantics is
+the identity. The degree after the run is the degree minus the sum of the
+removed coefficients, truncated at `0`, as after the sequential steps
+(`(d - a) - b = d - (a + b)` in `Nat`). A variable weakened twice, or
+absent from the constraint, removes nothing; a variable occurring with both
+signs cannot occur in a block. A normalized constraint that is not a block
+(it keeps a complementary pair blocked by the degree guard) is weakened
+step by step, exactly as before. `FConstrRefine.execFPolOps_eq` proves the
+result equal to the verified sequential semantics. -/
+
+/-- The variable index of a weakening operation `xN w` that `execFPolOne`
+accepts (`N > 0`, index `N - 1`); `none` for every other operation. -/
+def weakVarOf? : PBCatcher.PolOp → Option Nat
+  | .weaken varName =>
+    if varName.startsWith "x" then
+      match (varName.drop 1).toString.toNat? with
+      | some n => if n > 0 then some (n - 1) else none
+      | none => none
+    else none
+  | _ => none
+
+/-- Remove every term whose variable satisfies `rm` and subtract the removed
+coefficients from the degree, truncated at 0: `weakenFConstr` for a set of
+variables (one pass). The block flag is adjusted as in `weakenFConstr`. -/
+def weakenByF (c : FConstr) (rm : Nat → Bool) : FConstr := Id.run do
+  let n := c.lits.size
+  let mut cs : Array Nat := Array.mkEmpty n
+  let mut ls : Array Nat := Array.mkEmpty n
+  let mut removed := 0
+  let mut removedBefore := 0  -- removed terms with index < c.split
+  for i in [:n] do
+    if rm (c.lits[i]! / 2) then
+      removed := removed + c.coeffs[i]!
+      if i < c.split then removedBefore := removedBefore + 1
+    else
+      cs := cs.push c.coeffs[i]!
+      ls := ls.push c.lits[i]!
+  let split := if c.split == 0 then 0 else c.split - removedBefore
+  return ⟨cs, ls, c.degree - removed, split⟩
+
+/-- The weakenings by `v` and then by each of `vs`, each applied to the
+normalized operand (the sequential semantics of `execFPolOne`). -/
+def weakenRunF (c : FConstr) (v : Nat) (vs : List Nat) : FConstr :=
+  let c0 := normalizeFConstr c
+  if c0.split == c0.coeffs.size then
+    let s : Std.HashSet Nat := (v :: vs).foldl (fun s x => s.insert x) {}
+    weakenByF c0 (fun x => s.contains x)
+  else
+    vs.foldl (fun c x => weakenFConstr (normalizeFConstr c) x) (weakenFConstr c0 v)
+
+/-- Runs `execFPolOne` over the operations, except that a maximal run of
+valid weakenings of the stack top is executed by `weakenRunF`. -/
 def execFPolOps (db : Std.HashMap Nat FConstr) :
     List PBCatcher.PolOp → List FStackElem → Option (List FStackElem)
   | [], stack => some stack
   | op :: rest, stack =>
-    match execFPolOne db stack op with
-    | some s => execFPolOps db rest s
-    | none => none
+    match weakVarOf? op with
+    | some v =>
+      match stack with
+      | .constr c :: st =>
+        let p : PBCatcher.PolOp → Bool := fun o => (weakVarOf? o).isSome
+        let vs := (rest.takeWhile p).filterMap weakVarOf?
+        execFPolOps db (rest.dropWhile p) (.constr (weakenRunF c v vs) :: st)
+      | _ => none
+    | none =>
+      match execFPolOne db stack op with
+      | some s => execFPolOps db rest s
+      | none => none
+termination_by ops => ops.length
+decreasing_by
+  all_goals simp_wf
+  · have := (List.dropWhile_suffix (l := rest) (p := fun o => (weakVarOf? o).isSome)).length_le
+    omega
 
 def execFPolRPNBool (ops : List PBCatcher.PolOp)
     (db : Std.HashMap Nat FConstr) : Option FConstr :=
@@ -498,13 +576,21 @@ def varBoundF (hs : Array FConstr) : Nat := Id.run do
 @[inline] def asgnGet (asgn : ByteArray) (v : Nat) : UInt8 :=
   if h : v < asgn.size then asgn[v] else 0
 
+/-- Zero-filled byte array of size `n`, by doubling: `O(log n)` block copies
+(`ByteArray.append` is a `memcpy`) instead of `n` single-byte pushes. -/
+def zeroBytes (n : Nat) : ByteArray :=
+  if n = 0 then ByteArray.empty
+  else
+    let h := zeroBytes (n / 2)
+    if n % 2 = 0 then h ++ h else (h ++ h).push 0
+termination_by n
+decreasing_by omega
+
 /-- One unit-propagation pass over `hs` in order from the empty assignment
 of `n` variables: `true` iff it reaches a conflict (mirrors
 `(propagateRound (Array.replicate n none) false hs).isNone`). -/
 def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
-  let mut asgn : ByteArray := ByteArray.emptyWithCapacity n
-  for _ in [:n] do
-    asgn := asgn.push 0
+  let mut asgn : ByteArray := zeroBytes n
   for c in hs do
     let k := c.lits.size
     -- pass 1: active sum (literals not false) and the largest coefficient
@@ -1467,9 +1553,71 @@ def checkProofBoolFast (constrs : Array Constr) (numVars : Nat)
       hasFUnsatConclusion proofData.steps finalState
     | none => false
 
+/-! ### Conclusion claims with the hash-set solution check
+
+`conclusionClaim` checks a witness `conclusion SAT : lits` (and the
+upper-bound witness of `conclusion BOUNDS … ub : lits`) with `checkSolution`,
+whose valuation `solValuation` looks a variable up in the literal list: time
+(formula size) × (witness length). The functions below are `satOk`,
+`upperBoundOk` and `conclusionClaim` with `checkSolution` replaced by
+`checkSolutionF`, the hash-set check of the `sol` steps
+(`checkSolutionValsF`); `StepRefine.conclusionClaimF_eq` proves them equal. -/
+
+/-- Mirrors `checkSolution` (`checkSolutionValsF` with an empty second
+objective). -/
+def checkSolutionF (F : Array Constr) (obj : Objective)
+    (lits : List PBCatcher.OPBLit) : Option Nat :=
+  (checkSolutionValsF F obj [] lits).map (·.1)
+
+/-- Mirrors `satOk`. -/
+def satOkF (F : Array Constr) (obj : Objective) (bestWit : Option Int)
+    (lits : Option (List PBCatcher.OPBLit)) : Bool :=
+  match lits with
+  | none => bestWit.isSome
+  | some ls => (checkSolutionF F obj ls).isSome
+
+/-- Mirrors `upperBoundOk`. -/
+def upperBoundOkF (F : Array Constr) (obj : Objective) (offset : Int)
+    (bestWit : Option Int) (ub : Option Int)
+    (lits : Option (List PBCatcher.OPBLit)) : Bool :=
+  match ub with
+  | none => true
+  | some u =>
+    match lits with
+    | none => match bestWit with
+      | none => false
+      | some b => decide (b ≤ u)
+    | some ls => match checkSolutionF F obj ls with
+      | none => false
+      | some val => decide ((val : Int) + offset ≤ u)
+
+/-- Mirrors `conclusionClaim`. -/
+def conclusionClaimF (getC : Nat → Option Constr) (F : Array Constr)
+    (ctx : ConclCtx) : PBCatcher.ProofStep → Option Claim
+  | .conclusion id =>
+    match getC id with
+    | some c =>
+      if c.isContra then
+        match ctx.best with
+        | none => some .unsat
+        | some _ => none
+      else none
+    | none => none
+  | .conclusionSat lits =>
+    if satOkF F ctx.objective ctx.bestWit lits then some .sat else none
+  | .conclusionBounds lb hint ub lits =>
+    if lowerBoundOk getC ctx.curObj ctx.curOffset ctx.best (boundOpt lb)
+        hint &&
+        upperBoundOkF F ctx.objective ctx.offset ctx.bestWit (boundOpt ub)
+          lits then
+      some (.bounds (boundOpt lb) (boundOpt ub))
+    else none
+  | _ => none
+
 /-- Runtime implementation of `PBCatcher.Reflect.proofClaim?`: the fast step
-loop, then the shared `conclusionClaim` on the final state (database
-entries converted back with `fromFConstr`). -/
+loop, then `conclusionClaimF` (the claim check of `conclusionClaim` with the
+hash-set solution check) on the final state (database entries converted back
+with `fromFConstr`). -/
 def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
@@ -1487,7 +1635,7 @@ def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
       match lastFooter proofData.steps with
       | some (o, step) =>
         if outputClaimOk ctx o then
-          conclusionClaim (fun id => (s.db[id]?).map fromFConstr) constrs ctx
+          conclusionClaimF (fun id => (s.db[id]?).map fromFConstr) constrs ctx
             step
         else none
       | none => none

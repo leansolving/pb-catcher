@@ -492,22 +492,23 @@ theorem pass2_spec (c : FConstr) (slack : Nat) (a0 : PAsgn) :
     · simp only [hs, false_and, if_false, Id.run_pure]
       exact ih a asgn sv hI
 
-theorem foldl_push_data (L : List Nat) (b : ByteArray) :
-    (L.foldl (fun b _ => b.push 0) b).data = b.data ++ Array.replicate L.length 0 := by
-  induction L generalizing b with
-  | nil => simp
-  | cons x xs ih =>
-    simp only [List.foldl_cons, List.length_cons]
-    rw [ih, ByteArray.data_push]
-    rw [Array.push_eq_append, Array.append_assoc, ← Array.replicate_succ']
+theorem zeroBytes_data (n : Nat) : (zeroBytes n).data = Array.replicate n 0 := by
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+    rw [zeroBytes]
+    split
+    · rename_i h; subst h; rfl
+    · rename_i h
+      have ih' := ih (n / 2) (by omega)
+      split
+      · rw [ByteArray.data_append, ih', Array.replicate_append_replicate]
+        congr 1; omega
+      · rw [ByteArray.data_push, ByteArray.data_append, ih', Array.replicate_append_replicate,
+          ← Array.replicate_succ]
+        congr 1; omega
 
-theorem init_rel (n : Nat) :
-    AsgnRel (List.foldl (fun b _ => b.push 0) (ByteArray.emptyWithCapacity n) (List.range' 0 n))
-      (Array.replicate n none) := by
-  have hd := foldl_push_data (List.range' 0 n) (ByteArray.emptyWithCapacity n)
-  simp only [List.length_range'] at hd
-  have he : (ByteArray.emptyWithCapacity n).data = #[] := rfl
-  rw [he, Array.empty_append] at hd
+theorem init_rel (n : Nat) : AsgnRel (zeroBytes n) (Array.replicate n none) := by
+  have hd := zeroBytes_data n
   refine ⟨?_, ?_⟩
   · rw [← ByteArray.size_data, hd]; simp
   · intro v
@@ -535,8 +536,7 @@ theorem rupConflictF_eq (hs : Array FConstr) (n : Nat) (hwf : ∀ c ∈ hs.toLis
     Std.Legacy.Range.size, ite_pure_yield, pure_bind, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one, List.forIn_pure_yield_eq_foldl]
   have hR := init_rel n
-  generalize List.foldl (fun b _ => b.push 0) (ByteArray.emptyWithCapacity n)
-    (List.range' 0 n) = asgn0 at hR ⊢
+  generalize zeroBytes n = asgn0 at hR ⊢
   generalize Array.replicate n none = a0 at hR ⊢
   generalize hs.toList = L at hwf ⊢
   simp only [Id.run_bind]
