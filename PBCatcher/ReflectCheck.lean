@@ -137,6 +137,30 @@ def mkDBRec : List Constr → Nat → Std.HashMap Nat Constr
   | [], _ => {}
   | c :: rest, i => (mkDBRec rest (i + 1)).insert i c
 
+/-- Runtime form of `mkDBRec`: the same insertions in the same order (last
+element first), by a right fold, which the compiler runs without recursion
+(`List.foldr_eq_foldrTR`). `mkDBRec` recurses once per list element, and
+its compiled code overflowed the stack on a formula of 300,000 constraints. -/
+def mkDBTR (l : List Constr) (i : Nat) : Std.HashMap Nat Constr :=
+  (l.foldr (fun c (p : Std.HashMap Nat Constr × Nat) => (p.1.insert (p.2 - 1) c, p.2 - 1))
+    ({}, i + l.length)).1
+
+theorem mkDBTR_foldr : ∀ (l : List Constr) (i : Nat),
+    l.foldr (fun c (p : Std.HashMap Nat Constr × Nat) => (p.1.insert (p.2 - 1) c, p.2 - 1))
+      ({}, i + l.length) = (mkDBRec l i, i)
+  | [], i => rfl
+  | c :: rest, i => by
+    rw [List.foldr_cons, List.length_cons, show i + (rest.length + 1) = (i + 1) + rest.length by omega,
+      mkDBTR_foldr rest (i + 1)]
+    rfl
+
+/-- Compiler replacement rule: compiled code runs `mkDBTR` in place of
+`mkDBRec` (kernel-checked equality). -/
+@[csimp] theorem mkDBRec_eq_tr : @mkDBRec = @mkDBTR := by
+  funext l i
+  unfold mkDBTR
+  rw [mkDBTR_foldr]
+
 /-- Initialize check state from an array of constraints and an objective. -/
 def BoolCheckState.fromConstrs (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int := 0) : BoolCheckState :=
