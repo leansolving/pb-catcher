@@ -29,9 +29,9 @@ replacement lives in `PBCatcher.ReflectFast`.
 `NormRefine.normalizeConstr_eq_fast`: the compiled code of the functions
 below (and of every module that imports this one) runs the array normalizer
 `normalizeConstrFast` where the definitions call `normalizeConstr`. The
-import must stay before the first definition that calls `normalizeConstr`;
-code compiled without the rule in scope runs the list normalizer, which is
-correct but roughly cubic.
+import must stay: code compiled without the rule in scope runs the list
+normalizer, which is correct but roughly cubic, and `scripts/Axioms.lean`
+fails if compiled project code calls it.
 -/
 
 namespace PBCatcher.Reflect

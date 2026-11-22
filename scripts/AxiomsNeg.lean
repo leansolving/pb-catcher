@@ -12,6 +12,14 @@ every negative control and accepts every positive one with the expected kind.
 Any mismatch fails the run with a nonzero exit code. Some controls evaluate
 the verified checker in the interpreter on an empty proof, which is
 rejected at once; nothing here is part of the project's theorems.
+
+Three further controls cover the primitives of the csimp and normalizer
+checks of `scripts/Axioms.lean`: a `@[csimp]` theorem declared here must be
+seen by `Compiler.hasCSimpAttribute` (C1), compiled code that calls the
+list normalizer `normalizeConstr.go` must show the call in its IR (S1), and
+compiled code that calls `normalizeConstr` must call `normalizeConstrFast`
+instead, so the `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast` fires in
+an importing module (F1).
 -/
 import PBCatcher
 import AxiomAudit
@@ -120,5 +128,42 @@ run_meta do
   unless failures.isEmpty do
     throwError m!"axiom audit self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
   logInfo m!"axiom audit self-test: {controls.length} controls, {checked} native axioms, all classified as expected"
+
+-- C1: a compiler replacement rule outside the strict list of the audit.
+def slowId (n : Nat) : Nat := n + 0
+def fastId (n : Nat) : Nat := n
+@[csimp] theorem slowId_eq_fastId : @slowId = @fastId := by
+  funext n
+  rfl
+
+-- S1: compiled code that calls the list normalizer (no `@[csimp]` rule
+-- replaces `normalizeConstr.go`).
+def slowNormUser (c : Constr) : Constr :=
+  PBCatcher.normalizeConstr.go (2 * c.terms.length + 1) c.terms c.degree
+
+-- F1: compiled code that calls `normalizeConstr` in a module that imports
+-- `PBCatcher.NormalizeRefine`.
+def fastNormUser (c : Constr) : Constr := PBCatcher.normalizeConstr c
+
+run_meta do
+  let env ← getEnv
+  let mut failures : Array MessageData := #[]
+  unless Compiler.hasCSimpAttribute env ``slowId_eq_fastId do
+    failures := failures.push m!"C1: @[csimp] theorem not detected"
+  let slow := [``PBCatcher.normalizeConstr, ``PBCatcher.normalizeConstr.go]
+  match IR.findEnvDecl env ``slowNormUser with
+  | some d =>
+    unless slow.any (IR.collectUsedDecls env [d]).contains do
+      failures := failures.push m!"S1: call of the list normalizer not seen in the IR"
+  | none => failures := failures.push m!"S1: no IR for slowNormUser"
+  match IR.findEnvDecl env ``fastNormUser with
+  | some d =>
+    let used := IR.collectUsedDecls env [d]
+    unless used.contains ``PBCatcher.normalizeConstrFast && !slow.any used.contains do
+      failures := failures.push m!"F1: compiled code does not call normalizeConstrFast instead of normalizeConstr: {used.toList}"
+  | none => failures := failures.push m!"F1: no IR for fastNormUser"
+  unless failures.isEmpty do
+    throwError m!"csimp and normalizer self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
+  logInfo m!"csimp and normalizer self-test: 3 controls as expected"
 
 end AxiomsNeg
