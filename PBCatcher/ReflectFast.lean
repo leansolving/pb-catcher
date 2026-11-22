@@ -9,15 +9,22 @@ import PBCatcher.ReflectCheck
 # Fast reflection checker (runtime replacement)
 
 Runtime implementation of the verified reflection checker
-(`PBCatcher.Reflect.checkProofBool`, see `Reflect.lean`), installed via
-`@[implemented_by Fast.checkProofBoolFast]`.
+(`PBCatcher.Reflect.checkProofBool` and `PBCatcher.Reflect.proofClaim?`, see
+`Reflect.lean`). The theorem-producing commands (`ReflectCmd.lean` and the
+application modules) evaluate the functions of this file natively, under
+their own names: `checkProofBoolFast` and `checkProofClaimBoolFast`.
 
 **Proved equal to the verified checker.** The `nativeEqTrue` axiom
-produced by `veripb_reflect` asserts that the *verified* `checkProofBool`
-returns `true`. The code here is proved equal to the verified definitions
-for every input by `StepRefine.checkProofBoolFast_eq`,
-`StepRefine.proofClaimFast?_eq` and `NormRefine.normalizeConstrFast_eq`
-(`StepRefine.lean`, `NormalizeRefine.lean`). Every operation below mirrors
+produced by `veripb_reflect` states that `Fast.checkProofBoolFast` (or
+`Fast.checkProofClaimBoolFast`) returns `true` on the given input. The
+produced proof term rewrites this with `StepRefine.checkProofBoolFast_eq`
+(or `StepRefine.checkProofClaimBoolFast_eq`) to the statement about the
+verified checker and applies its soundness theorem, so the kernel checks the
+link. The one `@[implemented_by]` of the project that the compiled fast code
+still reaches is `PBCatcher.normalizeConstr` → `normalizeConstrFast` (called
+here and in shared functions such as `rupNegate`, `substGoal` and
+`conclusionClaim`); it is proved equal by `NormRefine.normalizeConstrFast_eq`
+(`NormalizeRefine.lean`), a theorem outside the produced proof terms. Every operation below mirrors
 its verified counterpart in `ReflectCheck.lean` step by step, including term order:
 normalization happens at the same points, produces the same term order
 (`PBCatcher.normalizeArrays` is an exact simulation of `PBCatcher.normalizeConstr`),
@@ -1454,5 +1461,14 @@ def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
         else none
       | none => none
     | none => none
+
+/-- Boolean entry point for native evaluation of claims: the fast checker
+certifies `claim`. Fast counterpart of `PBCatcher.Reflect.checkProofClaimBool`,
+proved equal to it by `StepRefine.checkProofClaimBoolFast_eq`. -/
+def checkProofClaimBoolFast (constrs : Array Constr) (numVars : Nat)
+    (objective : Objective) (offset : Int) (names : List (String × Nat))
+    (proofStr : String) (claim : Claim) : Bool :=
+  decide (proofClaimFast? constrs numVars objective offset names proofStr =
+    some claim)
 
 end PBCatcher.Reflect.Fast

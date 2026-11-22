@@ -11,11 +11,10 @@ import PBCatcher.FromVeriPB
 `PBCatcher.normalizeConstr` is the verified normalizer (List-based, used by the
 soundness proofs). At runtime it is replaced by `PBCatcher.normalizeArrays`
 through `@[implemented_by]`, and the fast reflection checker calls
-`normalizeArrays` directly. The `nativeEqTrue` axioms produced by
-`veripb_reflect` assert facts about the *verified* definition, so the
-runtime replacement must be extensionally equal to it, including the order
-of the resulting terms (term order is observable: RUP hint combination
-picks the first complementary pair in accumulator order).
+`normalizeArrays` directly. The runtime replacement must be extensionally
+equal to the verified definition (proved as `NormRefine.normalizeConstrFast_eq`),
+including the order of the resulting terms (term order is observable: RUP
+hint combination picks the first complementary pair in accumulator order).
 
 This test compares `normalizeArrays` and its general fallback
 `normalizeArraysGeneral` against a verbatim copy of `normalizeConstr`

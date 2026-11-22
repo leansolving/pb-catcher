@@ -3,7 +3,7 @@ Copyright (c) 2026 Stefan Szeider. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Stefan Szeider
 -/
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Parser test: VeriPB 3 kernel format
@@ -19,7 +19,7 @@ OPB constraint values and check that malformed OPB and proof input is
 rejected. The last test runs
 `veripb_reflect` on a small instance with named (non-`x<N>`) variables, so
 that the name table reaches the proof parser (`parseOPBNamed` →
-`checkProofBool`).
+`Fast.checkProofBoolFast`).
 -/
 
 namespace PBCatcher.Tests.ParseV3

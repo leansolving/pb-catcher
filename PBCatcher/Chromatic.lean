@@ -6,7 +6,7 @@ Authors: Stefan Szeider
 import Lean
 import Std
 import PBCatcher.PseudoBoolean
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 import PBCatcher.IndependentSet
 import PBCatcher.VertexCover
 
@@ -280,8 +280,8 @@ open Lean Lean.Meta Lean.Elab Lean.Elab.Command
 /-- `chromatic_reflect name g k χ "proof.pbp"`: the chromatic number `χ` of
 `g` from one VeriPB optimization proof of the `k`-colour encoding
 (`conclusion BOUNDS χ : id χ : solution`), by native evaluation of
-`checkProofClaimBool`; `edgesInRange g` is checked by `decide`. This records
-a per-use axiom `checkProofClaimBool ... = true`
+the fast claim checker (`mkClaimProof`); `edgesInRange g` is checked by `decide`. This records
+a per-use axiom `Fast.checkProofClaimBoolFast ... = true`
 (`_native.chromatic_reflect.ax_*`, the same mechanism as `native_decide`; see
 `mkFormulaUnsatProof`). -/
 elab "chromatic_reflect " n:ident ppSpace gExpr:term:max

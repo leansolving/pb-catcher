@@ -8,12 +8,12 @@ import PBCatcher.Reflect
 /-!
 # Fast checker differential test
 
-`PBCatcher.Reflect.checkProofBool` (verified, List-based) is replaced at
-runtime by `PBCatcher.Reflect.Fast.checkProofBoolFast` via `@[implemented_by]`.
-The per-use axioms of `veripb_reflect` assert facts about the verified
-definition, so the fast checker must accept exactly the same proofs. This
-test runs the verified step function `execStepsFuel` and the fast step
-function `Fast.execFStepsFuel` side by side, one proof step at a time, and
+`PBCatcher.Reflect.checkProofBool` (verified, List-based) has the soundness
+proof; `veripb_reflect` evaluates `PBCatcher.Reflect.Fast.checkProofBoolFast`
+natively and transfers the result with the proved equality
+`StepRefine.checkProofBoolFast_eq`. This regression test runs the verified
+step function `execStepsFuel` and the fast step function
+`Fast.execFStepsFuel` side by side, one proof step at a time, and
 requires identical constraint databases (ids, terms in order, degrees) after
 every step. The verified pipeline itself uses `normalizeConstr`, whose
 runtime replacement is checked separately in `Tests/Normalize.lean`.
@@ -177,7 +177,7 @@ def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
       chk := fast.chk }
   if cSlow != cFast then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, fast {repr cFast}")
-  -- the runtime entry point (`proofClaim?` is `@[implemented_by]` it)
+  -- the runtime entry point (what `veripb_reflect` evaluates natively)
   let cRun := Fast.proofClaimFast? constrs inst.numVars obj offset inst.names proofStr
   if cSlow != cRun then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, \

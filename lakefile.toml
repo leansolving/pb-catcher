@@ -9,7 +9,8 @@ name = "PBCatcherKernel"
 name = "PBCatcher"
 
 # Precompiled checker: exposes the closed module set of the reflection
-# checker as native code so checkProofBool runs compiled (like bv_decide)
+# checker as native code so the fast checker (Fast.checkProofBoolFast) that
+# the theorem-producing commands evaluate runs compiled (like bv_decide)
 # instead of interpreted. Declared LAST: Lake resolves module ownership
 # with findSomeRev? (last lib wins), and this lib must own these six
 # modules (Dominance because ReflectCheck imports it); otherwise the PBCatcher

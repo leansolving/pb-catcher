@@ -29,18 +29,27 @@ The checker components it builds on live in two companion modules:
 `PBCatcher.ReflectCheck` (list-based, the definitions the proofs
 reason about) and `PBCatcher.ReflectFast` (array-based runtime
 replacement).  The step loop itself stays here, next to its soundness
-proofs.  This module ties the two checkers together with
-`@[implemented_by]`, proves soundness, and provides the `veripb_reflect`
-command.
+proofs.  This module proves soundness and provides the `Expr` builders that
+the theorem-producing commands share; the commands themselves
+(`veripb_reflect`, `mkFormulaUnsatProof`, `mkClaimProof`) are in
+`PBCatcher.ReflectCmd`, which also imports the proofs that the fast checker
+equals the verified one (`PBCatcher.StepRefine`).
 
 ## Trust assumptions
 
-Using `native_decide` adds the Lean compiler to the trusted code base.
-This is the same trust model as Lean's built-in `bv_decide` tactic.
-The native evaluation runs the fast checker installed by `@[implemented_by]`;
-it is proved equal to the verified checker for every input by
-`StepRefine.checkProofBoolFast_eq`, `StepRefine.proofClaimFast?_eq` and
-`NormRefine.normalizeConstrFast_eq`.
+Native evaluation (`Lean.Meta.nativeEqTrue`, the mechanism of
+`native_decide`) adds the Lean compiler to the trusted code base, the same
+trust model as Lean's built-in `bv_decide` tactic. The produced theorems
+evaluate the fast checker under its own name: the per-use axiom states that
+`Fast.checkProofBoolFast` (or `Fast.checkProofClaimBoolFast`) returns `true`.
+The kernel-checked equality `StepRefine.checkProofBoolFast_eq` (or
+`StepRefine.checkProofClaimBoolFast_eq`) inside the proof term transfers this
+to the verified checker, and `checkProof_sound` (or `checkProofClaim_sound`)
+concludes. Trusted: the compiler, the runtime, the core-library primitives,
+and the parser's `partial` functions, which both checkers share. The compiled
+fast code reaches one project-level `@[implemented_by]`, on
+`PBCatcher.normalizeConstr`, proved equal to its replacement by
+`NormRefine.normalizeConstrFast_eq` (outside the produced proof terms).
 
 ## Main definitions
 
@@ -61,11 +70,10 @@ it is proved equal to the verified checker for every input by
 * `PBCatcher.Reflect.checkProof_sound` — Soundness theorem (UNSAT)
 * `PBCatcher.Reflect.execStepsFuel_bounds` — optimality after a contradiction
   when the threshold and the witnessed value coincide
-* `PBCatcher.Reflect.Fast.checkProofBoolFast` — Array-based runtime replacement
-  via `@[implemented_by]`
-* `PBCatcher.Reflect.mkFormulaUnsatProof` — Reflection bridge term for
-  external `formulaUnsat` proofs (downstream entry point)
-* `veripb_reflect` — Command using reflection
+* `PBCatcher.Reflect.Fast.checkProofBoolFast` — Array-based runtime
+  implementation (`ReflectFast.lean`), the function that native evaluation runs
+* `PBCatcher.Reflect.mkFormulaUnsatProof` and `veripb_reflect` — in
+  `PBCatcher.ReflectCmd`
 -/
 
 namespace PBCatcher.Reflect
@@ -802,7 +810,6 @@ written `x<N>`, with their indices (`PBCatcher.OPBInstance.names`, `[]` when
 all are `x<N>`); the proof parser needs them to resolve such names. The
 checker's variable count is `numVars` raised to the parser's count, which
 includes the fresh (extension) variables the proof introduces. -/
-@[implemented_by Fast.checkProofBoolFast]
 def checkProofBool (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat))
     (proofStr : String) : Bool :=
@@ -825,7 +832,6 @@ claim its conclusion certifies on the final state (`conclusionClaim`), with
 the footer placed and its output step accepted (`lastFooter`,
 `outputClaimOk`), or `none` if a step, the footer or the conclusion is
 rejected. `checkProofClaim_sound` gives the meaning (`Claim.holds`). -/
-@[implemented_by Fast.proofClaimFast?]
 def proofClaim? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
@@ -6286,86 +6292,21 @@ def mkNamesExpr (names : List (String × Nat)) : MetaM Expr := do
     mkApp4 (mkConst ``Prod.mk [.zero, .zero]) (mkConst ``String)
       (mkConst ``Nat) (mkStrLit s) (mkRawNatLit i))
 
-/-- `mkFormulaUnsatProof`, returning `none` if the checker rejects the
-proof. -/
-def mkFormulaUnsatProof? (tacName : Name) (constrsExpr numVarsExpr : Expr)
-    (proofStr : String) (ref? : Option Syntax) (objExpr : Expr)
-    (names : List (String × Nat)) : MetaM (Option Expr) := do
-  let constrsExpr ← instantiateMVars constrsExpr
-  let numVarsExpr ← instantiateMVars numVarsExpr
-  let objExpr ← instantiateMVars objExpr
-  let namesExpr ← if names.isEmpty then pure emptyNamesExpr
-    else mkNamesExpr names
-  let proofStrExpr := mkStrLit proofStr
-  let checkBoolExpr := mkApp5 (mkConst ``checkProofBool)
-    constrsExpr numVarsExpr objExpr namesExpr proofStrExpr
-  match ← Lean.Meta.nativeEqTrue tacName checkBoolExpr (axiomDeclRange? := ref?) with
-  | .success hEqTrue =>
-    return some <| mkApp6 (mkConst ``checkProof_sound)
-      constrsExpr numVarsExpr objExpr namesExpr proofStrExpr hEqTrue
-  | .notTrue => return none
-
-/-- Build a proof of `formulaUnsat constrs` from a VeriPB kernel proof.
-
-`constrsExpr : Array Constr`, `numVarsExpr : Nat` and `objExpr : Objective`
-must be closed terms (no free variables or metavariables); `objExpr`
-defaults to the empty objective. `names` are the formula's variables not
-written `x<N>` with their indices (`PBCatcher.OPBInstance.names`, default
-`[]`). The proof text is checked by native
-evaluation of `checkProofBool` through `Lean.Meta.nativeEqTrue`, which
-records a per-use axiom
-`checkProofBool constrs numVars obj names proofStr = true`
-(the same mechanism as `native_decide`); the result is
-`checkProof_sound constrs numVars obj names proofStr ax : formulaUnsat constrs`.
-An UNSAT conclusion is accepted only if the proof logs no solution.
-
-Downstream tools that produce their own `formulaUnsat` theorems (for
-example from an encoding function) should call this instead of building the
-bridge term by hand. `tacName` labels the axiom; `ref?` sets its declaration
-range for `#print axioms`-style tooling. -/
-def mkFormulaUnsatProof (tacName : Name) (constrsExpr numVarsExpr : Expr)
-    (proofStr : String) (ref? : Option Syntax := none)
-    (objExpr : Expr := emptyObjectiveExpr)
-    (names : List (String × Nat) := []) : MetaM Expr := do
-  match ← mkFormulaUnsatProof? tacName constrsExpr numVarsExpr proofStr ref?
-      objExpr names with
-  | some proof => return proof
-  | none => throwError "VeriPB reflection checker rejected the proof"
-
 /-- `Expr` of a claim. -/
-private def mkClaimExpr : Claim → Expr
+def mkClaimExpr : Claim → Expr
   | .unsat => mkConst ``Claim.unsat
   | .sat => mkConst ``Claim.sat
   | .bounds lb ub => mkApp2 (mkConst ``Claim.bounds) (toExpr lb) (toExpr ub)
 
 /-- Statement of a claim: `Claim.holds` unfolded one step. -/
-private def claimTypeExpr (constrsExpr objExpr offsetExpr : Expr) : Claim → Expr
+def claimTypeExpr (constrsExpr objExpr offsetExpr : Expr) : Claim → Expr
   | .unsat => mkApp (mkConst ``formulaUnsat) constrsExpr
   | .sat => mkApp (mkConst ``formulaSatisfiable) constrsExpr
   | .bounds lb ub => mkAppN (mkConst ``formulaBounds)
       #[constrsExpr, objExpr, offsetExpr, toExpr lb, toExpr ub]
 
-/-- Build a proof of `claim.holds constrs obj offset` from a VeriPB kernel
-proof, by native evaluation of `checkProofClaimBool` (per-use axiom, as in
-`mkFormulaUnsatProof`). The arguments must be closed terms. -/
-def mkClaimProof (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : Expr)
-    (proofStr : String) (claim : Claim) (ref? : Option Syntax := none)
-    (names : List (String × Nat) := []) : MetaM Expr := do
-  let constrsExpr ← instantiateMVars constrsExpr
-  let numVarsExpr ← instantiateMVars numVarsExpr
-  let objExpr ← instantiateMVars objExpr
-  let offsetExpr ← instantiateMVars offsetExpr
-  let namesExpr ← if names.isEmpty then pure emptyNamesExpr
-    else mkNamesExpr names
-  let args := #[constrsExpr, numVarsExpr, objExpr, offsetExpr, namesExpr,
-    mkStrLit proofStr, mkClaimExpr claim]
-  let checkBoolExpr := mkAppN (mkConst ``checkProofClaimBool) args
-  match ← Lean.Meta.nativeEqTrue tacName checkBoolExpr (axiomDeclRange? := ref?) with
-  | .success hEqTrue => return mkAppN (mkConst ``checkProofClaim_sound) (args.push hEqTrue)
-  | .notTrue => throwError "VeriPB reflection checker rejected the proof"
-
 /-- The last `conclusion` line of a proof text is `conclusion UNSAT`. -/
-private def lastConclusionIsUnsat (proofStr : String) : Bool :=
+def lastConclusionIsUnsat (proofStr : String) : Bool :=
   let ls := (proofStr.splitOn "\n").filterMap fun l =>
     let t := l.trimAscii.toString
     if t.startsWith "conclusion" then some t else none
@@ -6374,14 +6315,14 @@ private def lastConclusionIsUnsat (proofStr : String) : Bool :=
   | none => false
 
 /-- Human-readable form of a bound. -/
-private def showBound : Option Int → String
+def showBound : Option Int → String
   | none => "INF"
   | some v => toString v
 
 /-- A note for an `output` claim other than `NONE` in the proof text: the
 claim about the output formula is not certified (the theorem is the
 conclusion's; `outputClaimOk` checks the bound side only). -/
-private def outputClaimNote (proofStr : String) : String :=
+def outputClaimNote (proofStr : String) : String :=
   let ls := (proofStr.splitOn "\n").filterMap fun l =>
     let t := l.trimAscii.toString
     if t.startsWith "output" then some t else none
@@ -6391,75 +6332,5 @@ private def outputClaimNote (proofStr : String) : String :=
     if r.startsWith "NONE" then "" else
       s!" [output claim {((r.splitOn ";").headD r).trimAscii.toString} not certified]"
   | none => ""
-
-/-- `veripb_reflect name "file.opb" "proof.pbp"` checks a VeriPB kernel proof
-by reflection (native evaluation of the checker, `nativeEqTrue`: one per-use
-axiom `_native.veripb_reflect.ax_*`, as `native_decide`; see
-`mkFormulaUnsatProof`) and registers a theorem matching the proof's conclusion (which
-must close the proof: `output ... ; conclusion ... ; end pseudo-Boolean
-proof ;`; an output claim `output DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL
-FILE` is accepted when its bound-side preconditions hold, `outputClaimOk`,
-but is not certified: the theorem is the conclusion's):
-* `conclusion UNSAT : id` (no logged solution): `name : formulaUnsat F`;
-* `conclusion SAT [: lits]`: `name : formulaSatisfiable F`;
-* `conclusion BOUNDS lb : id ub [: lits]`:
-  `name : formulaBounds F obj offset lb ub` (`INF` is `none`).
-The objective in the statement is the normalized min-form `objVal obj v +
-offset` (normalized nonnegative terms `obj`, constant `offset`). For
-`max: f` the parser negates the objective, so the statement is about `−f`:
-`lb` gives `f ≤ −lb` for every solution and `ub` gives a solution with
-`f ≥ −ub`. -/
-elab "veripb_reflect " n:ident
-    ppSpace opbFile:str ppSpace proofFile:str : command => do
-  let name := (← getCurrNamespace) ++ n.getId
-  let opbPath := opbFile.getString
-  let proofPath := proofFile.getString
-  liftTermElabM do
-    let opbStr ← IO.FS.readFile (System.FilePath.mk opbPath)
-    let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
-    let inst ← match PBCatcher.parseOPBNamed opbStr with
-      | .ok r => pure r
-      | .error e => throwError "OPB parse error: {e}"
-    let (objective, offset, fromMax) : Objective × Int × Bool :=
-      match inst.objective with
-      | some o => (o.terms, o.offset, o.fromMax)
-      | none => ([], 0, false)
-    let constrsExpr ← mkConstrArrayExpr inst.constrs
-    let numVarsExpr := mkRawNatLit inst.numVars
-    let objExpr ← mkObjectiveExpr objective
-    let offsetExpr := toExpr offset
-    let register (type value : Expr) (what : String) : TermElabM Unit := do
-      addAndCompile <| Declaration.thmDecl {
-        name
-        levelParams := []
-        type := type
-        value := value
-      }
-      Lean.logInfo m!"Registered {name} : {what} (checked via reflection)"
-    let maxNote := (if fromMax then
-      " [max: objective, bounds on its negation]" else "") ++
-      outputClaimNote proofStr
-    -- UNSAT without solution logging: the established `checkProofBool` path
-    if lastConclusionIsUnsat proofStr then
-      if let some proof ← mkFormulaUnsatProof? `veripb_reflect
-          constrsExpr numVarsExpr proofStr (some (← getRef)) objExpr inst.names then
-        register (mkApp (mkConst ``formulaUnsat) constrsExpr) proof
-          ("formulaUnsat" ++ outputClaimNote proofStr)
-        return
-      -- rejected: `proofClaim?` below rejects it too (`hasUnsatConclusion`
-      -- and the `.unsat` claim use the same footer rule; they can only
-      -- differ if the text scan and the parser disagree on the conclusion)
-    match proofClaim? inst.constrs inst.numVars objective offset inst.names
-        proofStr with
-    | none => throwError "VeriPB reflection checker rejected the proof"
-    | some claim =>
-      let proof ← mkClaimProof `veripb_reflect constrsExpr numVarsExpr objExpr
-        offsetExpr proofStr claim (ref? := some (← getRef)) (names := inst.names)
-      let what := match claim with
-        | .unsat => "formulaUnsat" ++ outputClaimNote proofStr
-        | .sat => "formulaSatisfiable" ++ outputClaimNote proofStr
-        | .bounds lb ub =>
-          s!"formulaBounds, {showBound lb} ≤ objective ≤ {showBound ub}{maxNote}"
-      register (claimTypeExpr constrsExpr objExpr offsetExpr claim) proof what
 
 end PBCatcher.Reflect
