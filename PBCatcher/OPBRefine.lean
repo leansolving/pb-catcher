@@ -1506,4 +1506,183 @@ theorem revFlip_eq {tc : Array Sat.PB.Term} (h : CacheOK tc) :
     · simp only [hc, beq_iff_eq, if_false]
       cases lit <;> simp [mkTerm_eq h, Sat.PB.Literal.negate]
 
+/-- The index map of a parser run with base `base` after the names `seen`. -/
+def idxB (base : Nat) (seen : List String) (x : String) : Nat :=
+  match xIndex? x with
+  | some i => i
+  | none => base + seen.idxOf x
+
+/-- The name table of the parser state lists `seen`, numbered from `base`. -/
+def NamesOK (base : Nat) (names : Std.HashMap String Nat) (order : Array (String × Nat))
+    (seen : List String) : Prop :=
+  order.toList = seen.mapIdx (fun k x => (x, base + k)) ∧
+  (∀ x, names[x]? = if x ∈ seen then some (base + seen.idxOf x) else none) ∧
+  (∀ x ∈ seen, xIndex? x = none)
+
+theorem namesOK_empty (base : Nat) : NamesOK base {} #[] [] := by
+  refine ⟨rfl, fun x => ?_, fun x hx => by simp at hx⟩
+  simp only [List.not_mem_nil, if_false]
+  exact Std.HashMap.getElem?_empty
+
+theorem nsum_eq (neg : Bool) (cN nsum : Nat) :
+    (if (neg && cN != 0) = true then nsum + cN else nsum) =
+      (if (if neg then -(cN : Int) else (cN : Int)) < 0 then
+        nsum + (if neg then -(cN : Int) else (cN : Int)).natAbs else nsum) := by
+  cases neg <;> by_cases h : cN = 0 <;> simp [h] <;> omega
+
+theorem psum_eq (neg : Bool) (cN psum : Nat) :
+    (if (neg && cN != 0) = true then psum else psum + cN) =
+      (if (if neg then -(cN : Int) else (cN : Int)) < 0 then psum else
+        psum + (if neg then -(cN : Int) else (cN : Int)).natAbs) := by
+  cases neg <;> by_cases h : cN = 0 <;> simp [h] <;> omega
+
+/-- The term of a signed coefficient as the parser builds it. -/
+theorem geTerm_norm (neg n : Bool) (c v : Nat) :
+    ((c, if n != (neg && c != 0) then Sat.PB.Literal.neg v else .pos v) : Sat.PB.Term) =
+      normTerm (if neg then -(c : Int) else c) (if n then .neg v else .pos v) := by
+  unfold normTerm
+  cases neg <;> cases n <;> by_cases hc : c = 0 <;> simp [hc, Sat.PB.Literal.negate] <;> omega
+
+/-- The parser's step over one term `INT LIT`: the recursive call with the
+new term, sums, name table, `x<N>` bound and cache. -/
+theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2 e2 j2 : Nat}
+    {w l : List Char} {acc : List Sat.PB.Term} {nsum psum : Nat} {cs : Array Sat.PB.Constr}
+    {objective : Option OPBObjective} {names : Std.HashMap String Nat}
+    {order : Array (String × Nat)} {maxX : Nat} {tc : Array Sat.PB.Term} {seen : List String}
+    (h1 : OPB.readTok s i = .word a e j) (hw : WordAt s a e w)
+    (h2 : OPB.readTok s j = .word a2 e2 j2) (hl : WordAt s a2 e2 l)
+    (hn : NamesOK base names order seen) (hc : CacheOK tc) :
+    match intOf? w, litOf? l with
+    | some c, some (ng, x) => ∃ names' order' tc', NamesOK base names' order' (nameStep seen x) ∧
+        CacheOK tc' ∧
+        OPB.terms s base cap obj i acc nsum psum cs objective names order maxX tc =
+        OPB.terms s base cap obj j2
+          (normTerm c (RawTerm.lit (idxB base (nameStep seen x)) ⟨c, ng, x⟩) :: acc)
+          (if c < 0 then nsum + c.natAbs else nsum) (if c < 0 then psum else psum + c.natAbs)
+          cs objective names' order' (xStep maxX x) tc'
+    | _, _ => ∃ msg, OPB.terms s base cap obj i acc nsum psum cs objective names order maxX tc =
+        .error msg := by
+  obtain ⟨hi1, hi2⟩ := hw.int
+  obtain ⟨hl1, hl2⟩ := hl.lit
+  have hj1 := readTok_next h1 (j := j) rfl
+  have hj2 := readTok_next h2 (j := j2) rfl
+  rw [OPB.terms.eq_def, h1]
+  simp only
+  cases hiw : intOf? w with
+  | none =>
+    rw [hiw] at hi1
+    simp only [hi1, Option.isSome_none, Bool.not_false, if_true]
+    exact ⟨_, rfl⟩
+  | some cI =>
+    rw [hiw] at hi1
+    simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, h2]
+    cases hlo : litOf? l with
+    | none =>
+      rw [hlo] at hl1
+      simp only [hl1, Option.isSome_none, Bool.not_false, if_true]
+      exact ⟨_, rfl⟩
+    | some nx =>
+      obtain ⟨ng, x⟩ := nx
+      rw [hlo] at hl1
+      simp only [hl1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false]
+      obtain ⟨hng, vc, hx, hvar, hwv⟩ := hl2 ng x hlo
+      have hcI := hi2 cI hiw
+      rw [dif_pos ⟨by omega, hj2.2⟩]
+      generalize hneg : OPB.isNeg s a = neg at hcI
+      generalize hcN : OPB.digitsVal s (OPB.digitsStart s a) e 0 = cN at hcI
+      generalize hk : (if (byteAt s a2 == 126) = true then a2 + 1 else a2) = k at hwv
+      rw [hng] at *
+      subst hcI
+      have hsums : ((neg && cN != 0) = true) = ((if neg then -(cN : Int) else (cN : Int)) < 0) := by
+        cases neg <;> by_cases h0 : cN = 0 <;> simp [h0] <;> omega
+      have habs : (if neg then -(cN : Int) else (cN : Int)).natAbs = cN := by
+        cases neg <;> simp
+      obtain ⟨hxv1, hxv2⟩ := hwv.xvar hvar
+      have hvne : vc ≠ [] := by intro h0; subst h0; simp [OPBSpec.isVar] at hvar
+      cases hxi : xIndex? x with
+      | some xi =>
+        rw [hx] at hxi
+        rw [hxi] at hxv1
+        simp only [hxv1, Option.isSome_some, if_true]
+        have hv := hxv2 xi hxi
+        rw [hv]
+        obtain ⟨⟨t, tc'⟩, hg⟩ : ∃ q, OPB.geTerm tc cap neg cN ng xi = q := ⟨_, rfl⟩
+        obtain ⟨ht, hc'⟩ := geTerm_eq hc cap neg cN ng xi
+        rw [hg] at ht hc'
+        simp only at ht hc'
+        rw [hg]
+        rw [← hx] at hxi
+        have hns : nameStep seen x = seen := by simp [nameStep, hxi]
+        refine ⟨names, order, tc', by rw [hns]; exact hn, hc', ?_⟩
+        simp only [hns]
+        congr 1
+        · rw [ht, geTerm_norm]
+          simp [RawTerm.lit, idxB, hxi]
+        · exact nsum_eq neg cN nsum
+        · exact psum_eq neg cN psum
+        · simp [xStep, hxi]
+      | none =>
+        rw [hx] at hxi
+        rw [hxi] at hxv1
+        simp only [hxv1, Option.isSome_none, Bool.false_eq_true, if_false]
+        rw [hwv.text hvne, ← hx]
+        rw [← hx] at hxi
+        have hmx : xStep maxX x = maxX := by simp [xStep, hxi]
+        rw [hmx]
+        obtain ⟨hn1, hn2, hn3⟩ := hn
+        rw [hn2 x]
+        by_cases hxs : x ∈ seen
+        · simp only [hxs, if_true]
+          obtain ⟨⟨t, tc'⟩, hg⟩ : ∃ q, OPB.geTerm tc cap neg cN ng (base + seen.idxOf x) = q :=
+            ⟨_, rfl⟩
+          obtain ⟨ht, hc'⟩ := geTerm_eq hc cap neg cN ng (base + seen.idxOf x)
+          rw [hg] at ht hc'
+          simp only at ht hc'
+          rw [hg]
+          have hns : nameStep seen x = seen := by simp [nameStep, hxs]
+          refine ⟨names, order, tc', by rw [hns]; exact ⟨hn1, hn2, hn3⟩, hc', ?_⟩
+          simp only [hns]
+          congr 1
+          · rw [ht, geTerm_norm]
+            simp [RawTerm.lit, idxB, hxi]
+          · exact nsum_eq neg cN nsum
+          · exact psum_eq neg cN psum
+        · simp only [hxs, if_false]
+          have hsz : order.size = seen.length := by
+            rw [← Array.length_toList, hn1, List.length_mapIdx]
+          rw [hsz]
+          obtain ⟨⟨t, tc'⟩, hg⟩ : ∃ q, OPB.geTerm tc cap neg cN ng (base + seen.length) = q :=
+            ⟨_, rfl⟩
+          obtain ⟨ht, hc'⟩ := geTerm_eq hc cap neg cN ng (base + seen.length)
+          rw [hg] at ht hc'
+          simp only at ht hc'
+          rw [hg]
+          have hns : nameStep seen x = seen ++ [x] := by simp [nameStep, hxi, hxs]
+          have hidx : (seen ++ [x]).idxOf x = seen.length := by
+            rw [List.idxOf_append, if_neg hxs]; simp
+          refine ⟨names.insert x (base + seen.length), order.push (x, base + seen.length), tc',
+            ?_, hc', ?_⟩
+          · rw [hns]
+            refine ⟨by simp [hn1], fun y => ?_, fun y hy => ?_⟩
+            · rw [Std.HashMap.getElem?_insert]
+              by_cases hy : x = y
+              · subst hy; simp [hidx]
+              · have : (x == y) = false := by simpa using hy
+                rw [this, hn2 y]
+                simp only [cond_false, List.mem_append, List.mem_singleton]
+                by_cases hys : y ∈ seen
+                · have : (seen ++ [x]).idxOf y = seen.idxOf y := by
+                    rw [List.idxOf_append, if_pos hys]
+                  simp [hys, this]
+                · simp [hys, Ne.symm hy]
+            · rcases List.mem_append.mp hy with hy | hy
+              · exact hn3 y hy
+              · simp at hy; rw [hy]; exact hxi
+          · rw [hns]
+            congr 1
+            · rw [ht, geTerm_norm]
+              simp [RawTerm.lit, idxB, hxi, hidx]
+            · exact nsum_eq neg cN nsum
+            · exact psum_eq neg cN psum
+
 end PBCatcher.OPBRefine
