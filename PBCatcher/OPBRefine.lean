@@ -914,4 +914,163 @@ theorem WordAt.text {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w
   simp only [Nat.zero_add] at this
   rw [show (0 : String.Pos.Raw) = ⟨0⟩ from rfl, this, go₂_eq]
 
+/-! ### Labels, `min:`/`max:`, CRs at the end of a piece -/
+
+theorem WordAt.label {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e ('@' :: w)) :
+    OPB.isLabel s a e = isLabel ('@' :: w) := by
+  obtain ⟨r, hp⟩ := h.pos
+  have hb : (byteAt s a == 64) = true := by rw [hp.byte_beq 64 (by decide)]; rfl
+  have hw := h.cons
+  rw [bl_ascii (by decide)] at hw
+  show (decide (a + 2 ≤ e) && byteAt s a == 64 && OPB.allLabelBytes s (a + 1) e) = _
+  rw [hb, hw.allLabelBytes]
+  obtain ⟨post, _, he⟩ := hw
+  cases w with
+  | nil => simp at he; simp [isLabel]; omega
+  | cons c cs =>
+    have := Char.utf8Size_pos c
+    simp at he
+    simp [isLabel]; omega
+
+theorem Pos.byteAt_mem {s : String} {i : Nat} {c : Char} {r : List Char} (h : Pos s i (c :: r))
+    {j : Nat} (hj : j < c.utf8Size) : byteAt s (i + j) ∈ String.utf8EncodeChar c := by
+  rw [byteAt_add, h.drop, bytes_cons, List.getElem?_append_left (by rw [enc_length]; exact hj)]
+  rw [List.getElem?_eq_getElem (by rw [enc_length]; exact hj), Option.getD_some]
+  exact List.getElem_mem _
+
+theorem WordAt.byteAt_idx {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w)
+    {j : Nat} (hj : j < bl w) : byteAt s (a + j) = (bytes w)[j]'(by rw [length_bytes]; exact hj) := by
+  rw [byteAt_add, ← List.getElem?_take_of_lt (show j < e - a by obtain ⟨_, _, rfl⟩ := h; omega),
+    h.take, List.getElem?_eq_getElem, Option.getD_some]
+
+theorem bytes_inj_ascii : ∀ (w : List Char) (bs : List UInt8), bytes w = bs →
+    (∀ b ∈ bs, b.toNat < 128) → w = bs.map fun b => Char.ofNat b.toNat
+  | [], bs, h, _ => by simp at h; simp [← h]
+  | c :: w, bs, h, hb => by
+    rw [bytes_cons] at h
+    rcases Nat.lt_or_ge c.toNat 128 with hc | hc
+    · rw [enc_ascii hc] at h
+      rw [← h] at hb ⊢
+      simp only [List.cons_append, List.map_cons, List.cons.injEq]
+      refine ⟨?_, bytes_inj_ascii w _ rfl fun b h' => hb b (List.mem_cons_of_mem _ h')⟩
+      rw [ascii_toNat hc, Char.ofNat_toNat]
+    · obtain ⟨b, bs', he⟩ := List.exists_cons_of_ne_nil (enc_ne_nil c)
+      have h1 := enc_high hc b (by rw [he]; exact List.mem_cons_self)
+      have h2 := hb b (by rw [← h, he]; exact List.mem_cons_self)
+      omega
+
+theorem WordAt.minMax {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w) :
+    OPB.minMax? s a e = if w = ['m', 'i', 'n', ':'] then some false
+      else if w = ['m', 'a', 'x', ':'] then some true else none := by
+  by_cases hm : w = ['m', 'i', 'n', ':']
+  · subst hm
+    have he : e = a + bl ['m', 'i', 'n', ':'] := by obtain ⟨_, _, he⟩ := h; exact he
+    have hbl : bl ['m', 'i', 'n', ':'] = 4 := by decide
+    have b0 := h.byteAt_idx (j := 0) (by rw [hbl]; omega)
+    have b1 := h.byteAt_idx (j := 1) (by rw [hbl]; omega)
+    have b2 := h.byteAt_idx (j := 2) (by rw [hbl]; omega)
+    have b3 := h.byteAt_idx (j := 3) (by rw [hbl]; omega)
+    rw [hbl] at he
+    simp only [Nat.add_zero] at b0
+    unfold OPB.minMax?
+    rw [b0, b1, b2, b3, he]
+    have hbytes : bytes ['m', 'i', 'n', ':'] = [109, 105, 110, 58] := by decide
+    simp [hbytes]
+  · by_cases hM : w = ['m', 'a', 'x', ':']
+    · subst hM
+      have he : e = a + bl ['m', 'a', 'x', ':'] := by obtain ⟨_, _, he⟩ := h; exact he
+      have hbl : bl ['m', 'a', 'x', ':'] = 4 := by decide
+      have b0 := h.byteAt_idx (j := 0) (by rw [hbl]; omega)
+      have b1 := h.byteAt_idx (j := 1) (by rw [hbl]; omega)
+      have b2 := h.byteAt_idx (j := 2) (by rw [hbl]; omega)
+      have b3 := h.byteAt_idx (j := 3) (by rw [hbl]; omega)
+      rw [hbl] at he
+      simp only [Nat.add_zero] at b0
+      unfold OPB.minMax?
+      rw [b0, b1, b2, b3, he]
+      have hbytes : bytes ['m', 'a', 'x', ':'] = [109, 97, 120, 58] := by decide
+      simp [hbytes]
+    · rw [if_neg hm, if_neg hM]
+      unfold OPB.minMax?
+      split
+      · rename_i hc
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        obtain ⟨⟨he, h0⟩, h3⟩ := hc
+        have hbl : bl w = 4 := by obtain ⟨_, _, he'⟩ := h; omega
+        have hb : bytes w = [byteAt s a, byteAt s (a + 1), byteAt s (a + 2), byteAt s (a + 3)] := by
+          apply List.ext_getElem (by simp [hbl])
+          intro j h1 h2
+          simp only [length_bytes, hbl] at h1
+          rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3) with rfl | rfl | rfl | rfl
+          · have := h.byteAt_idx (j := 0) (by omega); simp only [Nat.add_zero] at this
+            rw [this]; rfl
+          · rw [h.byteAt_idx (j := 1) (by omega)]; rfl
+          · rw [h.byteAt_idx (j := 2) (by omega)]; rfl
+          · rw [h.byteAt_idx (j := 3) (by omega)]; rfl
+        rw [h0, h3] at hb
+        dsimp only
+        split
+        · rename_i hi
+          simp only [Bool.and_eq_true, beq_iff_eq] at hi
+          rw [hi.1, hi.2] at hb
+          exact absurd (bytes_inj_ascii w _ hb (by decide)) hm
+        · split
+          · rename_i hi
+            simp only [Bool.and_eq_true, beq_iff_eq] at hi
+            rw [hi.1, hi.2] at hb
+            exact absurd (bytes_inj_ascii w _ hb (by decide)) hM
+          · rfl
+      · rfl
+
+theorem dropEndCR_concat (q : List Char) (c : Char) :
+    dropEndCR (q ++ [c]) = if c = '\r' then dropEndCR q else q ++ [c] := by
+  unfold dropEndCR
+  rw [List.reverse_append, List.reverse_singleton, List.singleton_append, List.dropWhile_cons]
+  by_cases hc : c = '\r'
+  · simp [hc]
+  · simp [hc]
+
+/-- `trimCR` drops the CRs at the end of a word. -/
+theorem WordAt.trimCR : ∀ (n : Nat) {s : String} {a e : Nat} {p : List Char}, p.length = n →
+    WordAt s a e p → OPB.trimCR s a e = a + bl (dropEndCR p)
+  | n, s, a, e, p, hn, h => by
+    rcases List.eq_nil_or_concat p with rfl | ⟨q, c, rfl⟩
+    · have := h.nil; subst this
+      rw [OPB.trimCR]; simp [dropEndCR]
+    · obtain ⟨post, hp, rfl⟩ := h
+      have hcs := Char.utf8Size_pos c
+      rw [OPB.trimCR, dif_pos (by simp; omega)]
+      rw [List.concat_eq_append, dropEndCR_concat]
+      have hp' : Pos s (a + bl q) (c :: post) := by
+        apply Pos.append; simpa using hp
+      have hidx : a + bl (q ++ [c]) - 1 = a + bl q + (c.utf8Size - 1) := by simp; omega
+      rw [hidx]
+      have hmem := hp'.byteAt_mem (j := c.utf8Size - 1) (by omega)
+      by_cases hc : c = '\r'
+      · subst hc
+        have hb : (byteAt s (a + bl q + ('\r'.utf8Size - 1)) == 13) = true := by
+          rw [enc_ascii (by decide)] at hmem
+          simp only [List.mem_singleton] at hmem
+          rw [hmem]; rfl
+        rw [if_pos hb, if_pos rfl]
+        have hq : WordAt s a (a + bl q) q := ⟨'\r' :: post, by simpa using hp, rfl⟩
+        rw [show '\r'.utf8Size = 1 from utf8Size_one (by decide), Nat.sub_self, Nat.add_zero]
+        exact WordAt.trimCR q.length rfl hq
+      · have hb : (byteAt s (a + bl q + (c.utf8Size - 1)) == 13) = false := by
+          rcases Nat.lt_or_ge c.toNat 128 with ha | ha
+          · rw [enc_ascii ha] at hmem
+            simp only [List.mem_singleton] at hmem
+            rw [hmem]
+            apply beq_eq_false_iff_ne.mpr
+            intro h13
+            have := congrArg UInt8.toNat h13
+            rw [ascii_toNat ha] at this
+            exact hc ((char_eq_iff _ _).mpr this)
+          · have := enc_high ha _ hmem
+            apply beq_eq_false_iff_ne.mpr
+            intro h13; rw [h13] at this; simp at this
+        rw [if_neg (by simp [hb]), if_neg hc]
+termination_by n => n
+decreasing_by simp at hn; omega
+
 end PBCatcher.OPBRefine
