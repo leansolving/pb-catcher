@@ -580,4 +580,123 @@ theorem WordAt.digitsVal {s : String} {a e : Nat} {w : List Char} (h : WordAt s 
       · rw [UInt8.le_iff_toNat_le]; simp [Nat.toUInt8, UInt8.toNat_ofNat]; omega
   exact key w 0 hd
 
+/-! ### Single bytes against characters -/
+
+theorem ascii_toNat {c : Char} (h : c.toNat < 128) : (c.toNat.toUInt8).toNat = c.toNat := by
+  simp [Nat.toUInt8]; omega
+
+/-- The byte at a position and the character there agree below 128, and are
+both at least 128 otherwise. -/
+theorem Pos.byteNat {s : String} {i : Nat} {c : Char} {r : List Char} (h : Pos s i (c :: r)) :
+    ((byteAt s i).toNat = c.toNat ∧ c.toNat < 128) ∨
+      (128 ≤ (byteAt s i).toNat ∧ 128 ≤ c.toNat) := by
+  rcases Nat.lt_or_ge c.toNat 128 with hc | hc
+  · left; rw [h.byteAt_ascii hc, ascii_toNat hc]; exact ⟨rfl, hc⟩
+  · right; exact ⟨h.byteAt_high hc, hc⟩
+
+/-- A byte test against an ASCII constant is the test of the character. -/
+theorem Pos.byte_beq {s : String} {i : Nat} {c : Char} {r : List Char} (h : Pos s i (c :: r))
+    (b : UInt8) (hb : b.toNat < 128) : (byteAt s i == b) = (c.toNat == b.toNat) := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [beq_iff_eq, ← UInt8.toNat_inj]
+  rcases h.byteNat with ⟨h1, _⟩ | ⟨h1, h2⟩ <;> omega
+
+theorem char_eq_iff (c d : Char) : c = d ↔ c.toNat = d.toNat := Char.toNat_inj.symm
+
+theorem natOf?_some {ds : List Char} (h1 : ds ≠ []) (h2 : ds.all Char.isDigit) :
+    natOf? ds = some (dval ds) := by
+  unfold natOf?
+  have : ds.isEmpty = false := by cases ds <;> simp_all
+  simp [this, h2, dval]
+
+theorem natOf?_none {ds : List Char} (h : ¬ (ds ≠ [] ∧ ds.all Char.isDigit)) :
+    natOf? ds = none := by
+  unfold natOf?
+  split
+  · rename_i hc
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hc
+    exact absurd ⟨hc.1, hc.2⟩ h
+  · rfl
+
+theorem intOf?_minus (ds : List Char) :
+    intOf? ('-' :: ds) = (natOf? ds).map fun (n : Nat) => -(n : Int) := by simp [intOf?]
+
+theorem intOf?_plus (ds : List Char) :
+    intOf? ('+' :: ds) = (natOf? ds).map fun (n : Nat) => (n : Int) := by simp [intOf?]
+
+theorem intOf?_other {c : Char} (ds : List Char) (h1 : c ≠ '-') (h2 : c ≠ '+') :
+    intOf? (c :: ds) = (natOf? (c :: ds)).map fun (n : Nat) => (n : Int) := by
+  unfold intOf?; split <;> simp_all
+
+/-- A digit range: the parser's test and value against `natOf?`. -/
+theorem WordAt.digits {s : String} {a e : Nat} {ds : List Char} (h : WordAt s a e ds) :
+    (decide (a < e) && OPB.allDigits s a e) = (natOf? ds).isSome ∧
+      ∀ n, natOf? ds = some n → OPB.digitsVal s a e 0 = n := by
+  cases ds with
+  | nil =>
+    obtain ⟨post, hp, rfl⟩ := h
+    simp [natOf?]
+  | cons d ds =>
+    have hlt : a < e := by obtain ⟨post, hp, rfl⟩ := h; have := @bl_pos d ds; omega
+    by_cases hd : (d :: ds).all Char.isDigit
+    · rw [natOf?_some (List.cons_ne_nil _ _) hd, h.allDigits, hd]
+      simp only [hlt, decide_true, Bool.and_self, Option.isSome_some, Option.some.injEq,
+        true_and]
+      intro n hn; rw [← hn]; exact h.digitsVal hd
+    · rw [natOf?_none (fun h' => hd h'.2), h.allDigits]
+      simp [hd]
+
+/-- The sign of an integer token: the digits start, the sign flag and `intOf?`. -/
+theorem WordAt.sign {s : String} {a e : Nat} {c : Char} {w : List Char}
+    (h : WordAt s a e (c :: w)) : ∃ k ds, WordAt s k e ds ∧ OPB.digitsStart s a = k ∧
+      intOf? (c :: w) = (natOf? ds).map
+        (fun (n : Nat) => if OPB.isNeg s a then -(n : Int) else (n : Int)) := by
+  obtain ⟨r, hp⟩ := h.pos
+  have hneg : OPB.isNeg s a = (c.toNat == 45) := hp.byte_beq 45 (by decide)
+  have hplus : (byteAt s a == 43) = (c.toNat == 43) := hp.byte_beq 43 (by decide)
+  have hminus : (byteAt s a == 45) = (c.toNat == 45) := hp.byte_beq 45 (by decide)
+  have hw := h.cons
+  by_cases hm : c.toNat = 45
+  · have hc : c = '-' := (char_eq_iff _ _).mpr hm
+    subst hc
+    rw [bl_ascii (by decide)] at hw
+    refine ⟨a + 1, w, hw, ?_, ?_⟩
+    · simp only [OPB.digitsStart, hminus, hm]; rfl
+    · rw [intOf?_minus, hneg]; rfl
+  · by_cases hp2 : c.toNat = 43
+    · have hc : c = '+' := (char_eq_iff _ _).mpr hp2
+      subst hc
+      rw [bl_ascii (by decide)] at hw
+      refine ⟨a + 1, w, hw, ?_, ?_⟩
+      · simp only [OPB.digitsStart, hplus, hp2]; simp
+      · rw [intOf?_plus, hneg]; simp [hm]
+    · have h1 : c ≠ '-' := fun hc => hm (by rw [hc]; rfl)
+      have h2 : c ≠ '+' := fun hc => hp2 (by rw [hc]; rfl)
+      refine ⟨a, c :: w, h, ?_, ?_⟩
+      · simp only [OPB.digitsStart, hplus, hminus]; simp [hm, hp2]
+      · rw [intOf?_other w h1 h2, hneg]; simp [hm]
+
+/-- The parser's integer token test and value against `intOf?`. -/
+theorem WordAt.int {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w) :
+    OPB.isInt s a e = (intOf? w).isSome ∧
+    ∀ v, intOf? w = some v →
+      v = if OPB.isNeg s a then -(OPB.digitsVal s (OPB.digitsStart s a) e 0 : Int)
+          else (OPB.digitsVal s (OPB.digitsStart s a) e 0 : Int) := by
+  cases w with
+  | nil =>
+    obtain ⟨post, hp, rfl⟩ := h
+    have hn : intOf? [] = none := by simp [intOf?, natOf?]
+    rw [hn]
+    refine ⟨?_, fun v hv => by simp at hv⟩
+    simp only [OPB.isInt, OPB.digitsStart, bl_nil, Nat.add_zero, Option.isSome_none]
+    split <;> simp <;> intro h <;> omega
+  | cons c w =>
+    obtain ⟨k, ds, hw, hk, hi⟩ := h.sign
+    obtain ⟨h1, h2⟩ := hw.digits
+    refine ⟨?_, fun v hv => ?_⟩
+    · simp only [OPB.isInt, hk, hi, Option.isSome_map, h1]
+    · rw [hi] at hv
+      obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.mp hv
+      rw [hk, h2 n hn]
+
 end PBCatcher.OPBRefine

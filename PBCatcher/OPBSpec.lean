@@ -107,9 +107,9 @@ def natOf? (ds : List Char) : Option Nat :=
 
 /-- `INT ::= [+-]?[0-9]+`. -/
 def intOf? : List Char → Option Int
-  | '-' :: ds => (natOf? ds).map fun n => -(n : Int)
-  | '+' :: ds => (natOf? ds).map fun n => (n : Int)
-  | ds => (natOf? ds).map fun n => (n : Int)
+  | '-' :: ds => (natOf? ds).map fun (n : Nat) => -(n : Int)
+  | '+' :: ds => (natOf? ds).map fun (n : Nat) => (n : Int)
+  | ds => (natOf? ds).map fun (n : Nat) => (n : Int)
 
 /-- First character of a variable name: `[a-zA-Z_]`. -/
 def isVarStart (c : Char) : Bool :=
