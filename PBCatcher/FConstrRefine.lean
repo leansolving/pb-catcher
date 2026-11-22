@@ -180,9 +180,9 @@ theorem boolArr_getElem!_replicate (n j : Nat) : (Array.replicate n false)[j]! =
 theorem xor_one_div_two (l : Nat) : (l ^^^ 1) / 2 = l / 2 := by
   rw [Nat.xor_div_two]; simp
 
-theorem isBlock_spec (coeffs lits : Array Nat) (d s : Nat) (h : isBlock coeffs lits = true) :
-    BlockOn ⟨coeffs, lits, d, s⟩ 0 coeffs.size := by
-  unfold isBlock at h
+theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
+    (h : isBlockDense coeffs lits = true) : BlockOn ⟨coeffs, lits, d, s⟩ 0 coeffs.size := by
+  unfold isBlockDense at h
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero,
     Nat.add_sub_cancel, Nat.div_one, pure_bind] at h
   split at h
@@ -331,6 +331,70 @@ theorem isBlock_spec (coeffs lits : Array Nat) (d s : Nat) (h : isBlock coeffs l
             simp at h
           · exact hP4
       refine ⟨fun p _ hp => (hP' p hp).1, fun p q _ hpq hq => hD p q hpq hq⟩
+
+/-! ### Dense renaming of literal codes keeps blocks -/
+
+theorem keepCodes_false {n : Nat} {lits : Array Nat} (h : ¬ keepCodes n lits = true) :
+    n = lits.size := by
+  unfold keepCodes at h
+  cases h1 : (n != lits.size)
+  · simpa using h1
+  · rw [h1] at h; simp at h
+
+/-- Blocks of the renamed codes are blocks of the original codes. -/
+theorem BlockOn_renFrom (coeffs ls ds inv : Array Nat) (d s : Nat)
+    (hn : coeffs.size = ls.size) (h2 : ∀ p, p < ls.size → renCode inv ds[p]! = ls[p]!)
+    (h3 : ∀ p q, p < ls.size → q < ls.size → ls[p]! / 2 = ls[q]! / 2 → ds[p]! / 2 = ds[q]! / 2)
+    (hb : BlockOn ⟨coeffs, ds, d, s⟩ 0 coeffs.size) : BlockOn ⟨coeffs, ls, d, s⟩ 0 coeffs.size := by
+  refine ⟨hb.1, fun p q hp hpq hq => ?_⟩
+  obtain ⟨g1, g2⟩ := hb.2 p q hp hpq hq
+  show ls[q]! ≠ ls[p]! ∧ ls[q]! ≠ ls[p]! ^^^ 1
+  simp only at g1 g2
+  have hpm : ls[p]! % 2 = ds[p]! % 2 := by rw [← h2 p (by omega), renCode_mod]
+  have hqm : ls[q]! % 2 = ds[q]! % 2 := by rw [← h2 q (by omega), renCode_mod]
+  refine ⟨fun e => g1 (code_eq_of _ _ (h3 q p (by omega) (by omega) (by rw [e])) (by omega)),
+    fun e => g2 (code_eq_xor _ _ (h3 q p (by omega) (by omega) (by rw [e, xor_one_div])) ?_)⟩
+  rw [← hqm, ← hpm, e, xor_one_mod]
+  omega
+
+/-- Blocks of the original codes are blocks of the renamed codes. -/
+theorem BlockOn_renTo (c : FConstr) (ds inv : Array Nat) {s e : Nat}
+    (h2 : ∀ p, p < e → renCode inv ds[p]! = c.lits[p]!) (hb : BlockOn c s e) :
+    BlockOn { c with lits := ds } s e := by
+  refine ⟨hb.1, fun p q hp hpq hq => ?_⟩
+  obtain ⟨g1, g2⟩ := hb.2 p q hp hpq hq
+  show ds[q]! ≠ ds[p]! ∧ ds[q]! ≠ ds[p]! ^^^ 1
+  exact ⟨fun e' => g1 (by rw [← h2 q hq, ← h2 p (by omega), e']),
+    fun e' => g2 (by rw [← h2 q hq, ← h2 p (by omega), e', renCode_xor])⟩
+
+/-- Mapping the codes back keeps blocks when `inv` is injective on the
+variables of the block. -/
+theorem BlockOn_renMap (r : FConstr) (inv : Array Nat) (P : Nat → Prop)
+    (Hinj : ∀ v w, P v → P w → inv[v]! = inv[w]! → v = w) {s e : Nat} (he : e ≤ r.lits.size)
+    (hP : ∀ p, p < e → P (r.lits[p]! / 2)) (hb : BlockOn r s e) :
+    BlockOn { r with lits := r.lits.map (renCode inv) } s e := by
+  refine ⟨hb.1, fun p q hp hpq hq => ?_⟩
+  obtain ⟨g1, g2⟩ := hb.2 p q hp hpq hq
+  show (r.lits.map (renCode inv))[q]! ≠ (r.lits.map (renCode inv))[p]! ∧
+    (r.lits.map (renCode inv))[q]! ≠ (r.lits.map (renCode inv))[p]! ^^^ 1
+  rw [getElem!_map_nat _ _ _ (by omega), getElem!_map_nat _ _ _ (by omega)]
+  refine ⟨fun e' => g1 (renCode_inj inv P Hinj (hP q hq) (hP p (by omega)) e'), fun e' => g2 ?_⟩
+  rw [← renCode_xor] at e'
+  exact renCode_inj inv P Hinj (hP q hq) (by rw [xor_one_div]; exact hP p (by omega)) e'
+
+theorem isBlock_spec (coeffs lits : Array Nat) (d s : Nat) (h : isBlock coeffs lits = true) :
+    BlockOn ⟨coeffs, lits, d, s⟩ 0 coeffs.size := by
+  unfold isBlock at h
+  split at h
+  · exact isBlockDense_spec coeffs lits d s h
+  · rename_i hk
+    have hn := keepCodes_false hk
+    split at h
+    · rename_i ds inv hR
+      obtain ⟨-, h2, h3⟩ := denseRename_spec lits ds inv hR
+      exact BlockOn_renFrom coeffs lits ds inv d s hn h2 h3 (isBlockDense_spec coeffs ds d s h)
+    · exact isBlockDense_spec coeffs lits d s h
+
 theorem blockOf_splitInv (coeffs lits : Array Nat) (d : Nat) :
     SplitInv ⟨coeffs, lits, d, blockOf coeffs lits⟩ := by
   unfold blockOf
@@ -417,48 +481,96 @@ theorem mergeFirst_blk (U : List Term) (hlv : ∀ t ∈ U, lv t = true) (hnc : N
     refine (dedup_nodup _).imp_of_mem (fun {a b} ha hb hne => ⟨fun e => hne e.symm, ?_⟩)
     exact noComp_global U hnc a ((mem_dedup _ _).1 ha) b ((mem_dedup _ _).1 hb)
 
+/-- When `normDense` reports a block, its output is a block. -/
+theorem normDense_blk (cs ls : Array Nat) (deg L : Nat) (hL : ∀ k : Nat, ls[k]! < L)
+    (hL1 : ∀ k : Nat, ls[k]! + 1 < L) (hb : (normDense cs ls deg L hL).2.2.2 = true) :
+    IsBlkL (decA (normDense cs ls deg L hL).1 (normDense cs ls deg L hL).2.1) := by
+  revert hb
+  unfold normDense
+  dsimp only
+  obtain ⟨⟨hh1, hh2⟩, hNS⟩ := chains_spec ls cs.size L hL
+  have hcomp : ∀ k, k < cs.size → ls[k]! ^^^ 1 < L := fun k _ => by
+    have := xor_one_le ls[k]!; have := hL1 k; omega
+  have hout := phaseB_spec ls (normChains ls cs.size L).2 cs.size L
+    (normChains_next ls cs.size L hL) hNS hcomp _ cs
+    (normChains ls cs.size L).1 deg 0 rfl rfl
+    ⟨Nat.zero_le _, hh1, fun l hl => by
+      obtain ⟨f1, f2, f3⟩ := hh2 l hl
+      exact ⟨f1, f2, fun q hq e => absurd e (f3 q hq)⟩,
+     fun p q hp => absurd hp (Nat.not_lt_zero _)⟩
+  obtain ⟨o1, o2, o3⟩ := hout
+  split
+  · intro h; simp at h
+  · rename_i hnb
+    intro _
+    have hnb' : (normPhaseB ls (normChains ls cs.size L).2 cs.size
+        (normChains_next ls cs.size L hL) cs
+        (normChains ls cs.size L).1 deg 0 rfl).2.2 = false := by simpa using hnb
+    obtain ⟨c1, c2⟩ := phaseC_spec
+      (normPhaseB ls (normChains ls cs.size L).2 cs.size
+        (normChains_next ls cs.size L hL) cs
+        (normChains ls cs.size L).1 deg 0 rfl).1 ls cs.size L o1 hL
+    dsimp only
+    rw [c2]
+    exact mergeFirst_blk _ (filter_live_all _) (noComp_of_II _ ls cs.size o1 (o3 hnb'))
+
+/-- A renaming that is injective on the variables of a block keeps it a block. -/
+theorem IsBlkL_ren (h : Nat → Nat) (P : Nat → Prop) (Hinj : ∀ v w, P v → P w → h v = h w → v = w)
+    (U : List Term) (hU : IsBlkL U) (hP : VarsIn P U) : IsBlkL (U.map (termRen h)) := by
+  refine ⟨fun t ht => ?_, ?_⟩
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ht
+    exact hU.1 u hu
+  · rw [List.map_map]
+    have e : ((·.2) ∘ termRen h) = (litRen h ∘ (·.2) : Term → Sat.PB.Literal) := rfl
+    rw [e, ← List.map_map, List.pairwise_map]
+    refine hU.2.imp_of_mem (fun {a b} ha hb hab => ?_)
+    obtain ⟨ua, hua, rfl⟩ := List.mem_map.mp ha
+    obtain ⟨ub, hub, rfl⟩ := List.mem_map.mp hb
+    have hi : ∀ x y : Term, x ∈ U → y ∈ U → h x.2.var = h y.2.var → x.2.var = y.2.var :=
+      fun x y hx hy => Hinj _ _ (hP x hx) (hP y hy)
+    refine ⟨fun e' => hab.1 ((litRen_eq_iff h (hi ub ua hub hua)).mp e'), fun e' => hab.2 ?_⟩
+    rw [← litRen_negate] at e'
+    refine (litRen_eq_iff h ?_).mp e'
+    rw [negate_var]
+    exact hi ub ua hub hua
+
 /-- When `normalizeArraysCore` reports a block, its output is a block. -/
 theorem normalizeArraysCore_blk (coeffs lits : Array Nat) (deg : Nat)
     (_hs : coeffs.size = lits.size) (hb : (normalizeArraysCore coeffs lits deg).2.2.2 = true) :
     IsBlkL (decA (normalizeArraysCore coeffs lits deg).1
       (normalizeArraysCore coeffs lits deg).2.1) := by
-  obtain ⟨hA1, hA2⟩ := phaseA_spec coeffs lits
+  obtain ⟨hA1, -⟩ := phaseA_spec coeffs lits
   have hmax := normPhaseA_maxLit coeffs lits
   revert hb
   unfold normalizeArraysCore
   split
   rename_i cs ls maxLit hA
-  rw [hA] at hA1 hA2 hmax
-  simp only at hA1 hA2 hmax
+  rw [hA] at hA1 hmax
+  simp only at hA1 hmax
   dsimp only
   split
-  · intro h; simp at h
-  · have hL : ∀ k : Nat, ls[k]! < maxLit + 2 := fun k => by have := hmax k; omega
-    obtain ⟨⟨hh1, hh2⟩, hNS⟩ := chains_spec ls cs.size (maxLit + 2) hL
-    have hcomp : ∀ k, k < cs.size → ls[k]! ^^^ 1 < maxLit + 2 := fun k _ => by
-      have := xor_one_le ls[k]!; have := hmax k; omega
-    have hout := phaseB_spec ls (normChains ls cs.size (maxLit + 2)).2 cs.size (maxLit + 2)
-      (normChains_next ls cs.size (maxLit + 2) hL) hNS hcomp _ cs
-      (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl rfl
-      ⟨Nat.zero_le _, hh1, fun l hl => by
-        obtain ⟨f1, f2, f3⟩ := hh2 l hl
-        exact ⟨f1, f2, fun q hq e => absurd e (f3 q hq)⟩,
-       fun p q hp => absurd hp (Nat.not_lt_zero _)⟩
-    obtain ⟨o1, o2, o3⟩ := hout
-    split
+  · exact normDense_blk cs ls deg (maxLit + 2) _ (fun k => by have := hmax k; omega)
+  · split
     · intro h; simp at h
-    · rename_i hnb
-      intro _
-      have hnb' : (normPhaseB ls (normChains ls cs.size (maxLit + 2)).2 cs.size
-          (normChains_next ls cs.size (maxLit + 2) hL) cs
-          (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl).2.2 = false := by simpa using hnb
-      obtain ⟨c1, c2⟩ := phaseC_spec
-        (normPhaseB ls (normChains ls cs.size (maxLit + 2)).2 cs.size
-          (normChains_next ls cs.size (maxLit + 2) hL) cs
-          (normChains ls cs.size (maxLit + 2)).1 deg 0 rfl).1 ls cs.size (maxLit + 2) o1 hL
-      dsimp only
-      rw [c2]
-      exact mergeFirst_blk _ (filter_live_all _) (noComp_of_II _ ls cs.size o1 (o3 hnb'))
+    · split
+      · rename_i ds inv hR
+        have hB := denseRename_bound ls ds inv hR
+        obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
+        have hL1 : ∀ k : Nat, ds[k]! + 1 < 2 * ls.size + 3 := fun k => by have := hB k; omega
+        obtain ⟨e1, e2, -⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _ hL1
+          (by rw [hds]; exact hA1)
+        have hblk := normDense_blk cs ds deg (2 * ls.size + 3)
+          (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) hL1
+        obtain ⟨-, hinj, hvars⟩ := denseRename_dec cs ls ds inv hA1 hR
+        generalize normDense cs ds deg (2 * ls.size + 3) _ = r at e1 e2 hblk
+        obtain ⟨outC, outD, d', b⟩ := r
+        simp only at e1 e2 hblk ⊢
+        intro hbt
+        rw [decA_mapRen _ _ _ (Nat.le_of_eq e1)]
+        apply IsBlkL_ren _ _ hinj _ (hblk hbt)
+        rw [e2]
+        exact R_vars _ _ _ deg rfl hvars
+      · intro h; simp at h
 
 /-! ### Negation -/
 
@@ -691,12 +803,12 @@ def TB2Inv (c : FConstr) (k : Nat) (st : TBState) : Prop :=
 theorem litOfCode_ne_of {a b : Nat} (h : a ≠ b) : litOfCode a ≠ litOfCode b :=
   fun e => h (litOfCode_inj e)
 
-theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
+theorem twoBlocksDense_inv (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
     (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
-    (hb2 : BlockOn c c.split c.coeffs.size) : FInv (normalizeTwoBlocks c) := by
+    (hb2 : BlockOn c c.split c.coeffs.size) : FInv (normalizeTwoBlocksDense c) := by
   have hwf' : c.coeffs.size = c.lits.size := hwf
   have hgen := normalizeGeneralF_inv c hwf
-  unfold normalizeTwoBlocks
+  unfold normalizeTwoBlocksDense
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
     normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
@@ -912,6 +1024,108 @@ theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (_h0 : 0 < c.split)
         obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hv
         simp only [List.mem_filter, decide_eq_true_eq, List.mem_range'_1] at hj
         exact Pr j (by omega) (by omega) (by omega) u hu
+
+/-! ### Two-block normalization on renamed literal codes -/
+
+/-- The facts behind the renaming branch of `normalizeTwoBlocks`: the dense
+two-block merge on the renamed constraint gives `R` of the renamed terms,
+has arrays of equal size and a truthful flag, and its variables are renamed
+ones. -/
+theorem twoBlocks_ren (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
+    (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
+    (hb2 : BlockOn c c.split c.coeffs.size) (ds inv : Array Nat)
+    (hR : PBCatcher.denseRename c.lits = some (ds, inv)) :
+    let r := normalizeTwoBlocksDense { c with lits := ds }
+    fromFConstr r = R (decA c.coeffs ds) c.degree ∧ FInv r ∧
+    VarsIn (fun v => ∃ p, p < c.lits.size ∧ ds[p]! / 2 = v) (decA r.coeffs r.lits) := by
+  have hn : c.coeffs.size = c.lits.size := hwf
+  obtain ⟨hds, h2, -⟩ := denseRename_spec c.lits ds inv hR
+  obtain ⟨-, -, hvars⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
+  have hwf' : FWF { c with lits := ds } := by
+    show c.coeffs.size = ds.size; omega
+  have hren : ∀ p, p < c.coeffs.size → renCode inv ds[p]! = c.lits[p]! :=
+    fun p hp => h2 p (by omega)
+  have hb1' := BlockOn_renTo c ds inv (fun p hp => hren p (by omega)) hb1
+  have hb2' := BlockOn_renTo c ds inv hren hb2
+  have e := twoBlocksDense_eq { c with lits := ds } hwf' h0 h1 hb1' hb2'
+  have hinv := twoBlocksDense_inv { c with lits := ds } hwf' h0 h1 hb1' hb2'
+  rw [normalizeConstr_eq_R, fromFConstr_dec { c with lits := ds }] at e
+  refine ⟨e, hinv, ?_⟩
+  have e2 : decA (normalizeTwoBlocksDense { c with lits := ds }).coeffs
+      (normalizeTwoBlocksDense { c with lits := ds }).lits = (R (decA c.coeffs ds) c.degree).terms := by
+    rw [← e, fromFConstr_dec]
+  rw [e2]
+  exact R_vars _ _ _ _ rfl hvars
+
+theorem twoBlocks_eq (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
+    (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
+    (hb2 : BlockOn c c.split c.coeffs.size) :
+    fromFConstr (normalizeTwoBlocks c) = normalizeConstr (fromFConstr c) := by
+  unfold normalizeTwoBlocks
+  split
+  · exact twoBlocksDense_eq c hwf h0 h1 hb1 hb2
+  · split
+    · rename_i ds inv hR
+      have hn : c.coeffs.size = c.lits.size := hwf
+      obtain ⟨hdec, hinj, hvars⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
+      obtain ⟨e, hinv, -⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
+      generalize normalizeTwoBlocksDense { c with lits := ds } = r at e hinv
+      have hwr : r.coeffs.size = r.lits.size := hinv.1
+      rw [normalizeConstr_eq_R, fromFConstr_dec c, hdec,
+        R_ren (fun k => inv[k]!) _ hinj _ _ c.degree rfl hvars, ← e, fromFConstr_dec,
+        fromFConstr_dec]
+      show (⟨decA r.coeffs (r.lits.map (renCode inv)), r.degree⟩ : Constr) = _
+      rw [decA_mapRen _ _ _ (Nat.le_of_eq hwr)]
+    · exact twoBlocksDense_eq c hwf h0 h1 hb1 hb2
+
+theorem twoBlocks_inv (c : FConstr) (hwf : FWF c) (h0 : 0 < c.split)
+    (h1 : c.split < c.coeffs.size) (hb1 : BlockOn c 0 c.split)
+    (hb2 : BlockOn c c.split c.coeffs.size) : FInv (normalizeTwoBlocks c) := by
+  unfold normalizeTwoBlocks
+  split
+  · exact twoBlocksDense_inv c hwf h0 h1 hb1 hb2
+  · split
+    · rename_i ds inv hR
+      have hn : c.coeffs.size = c.lits.size := hwf
+      obtain ⟨-, hinj, -⟩ := denseRename_dec c.coeffs c.lits ds inv hn hR
+      obtain ⟨-, hinv, hvr⟩ := twoBlocks_ren c hwf h0 h1 hb1 hb2 ds inv hR
+      generalize normalizeTwoBlocksDense { c with lits := ds } = r at hinv hvr
+      have hwr : r.coeffs.size = r.lits.size := hinv.1
+      have hP : ∀ p, p < r.coeffs.size → ∃ q, q < c.lits.size ∧ ds[q]! / 2 = r.lits[p]! / 2 := by
+        intro p hp
+        have := hvr _ (List.getElem_mem (l := decA r.coeffs r.lits) (n := p) (by simpa using hp))
+        simpa [litOfCode_var] using this
+      refine ⟨by show r.coeffs.size = (r.lits.map _).size; simp [hwr], ?_⟩
+      exact SplitInv_transfer (c := r) rfl rfl
+        (fun s e he hb => BlockOn_renMap r inv _ hinj (by omega)
+          (fun p hp => hP p (by omega)) hb) hinv.2
+    · exact twoBlocksDense_inv c hwf h0 h1 hb1 hb2
+
+/-- **Main theorem.** The fast-path normalizer on `FConstr` computes the
+verified normalizer, for well-formed input with a truthful block flag. -/
+theorem normalizeFConstr_eq (c : FConstr) (hwf : FWF c) (hs : SplitInv c) :
+    fromFConstr (normalizeFConstr c) = normalizeConstr (fromFConstr c) := by
+  unfold normalizeFConstr
+  dsimp only
+  split
+  · exact normalizeGeneralF_eq c hwf
+  · rename_i hne
+    simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hne
+    split
+    · rename_i hsn
+      have hsn' : c.split = c.coeffs.size := by simpa using hsn
+      have hb : BlockOn c 0 c.coeffs.size := by
+        rcases hs with h | h | h
+        · omega
+        · exact h.2
+        · omega
+      rw [normalizeConstr_eq_R, fromFConstr_dec c, R_block c hwf hb]
+    · rename_i hsn
+      have hsn' : c.split ≠ c.coeffs.size := by simpa using hsn
+      rcases hs with h | h | h
+      · omega
+      · omega
+      · exact twoBlocks_eq c hwf h.1 h.2.1 h.2.2.1 h.2.2.2
 
 /-! ### (b) The fast normalizer keeps the invariant -/
 
