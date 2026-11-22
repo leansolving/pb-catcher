@@ -290,7 +290,7 @@ theorem witness_ramsey_free (n : Nat) (f : Nat → Bool)
 theorem ramsey5_exists : hasRamseyFreeColoring 5 :=
   witness_ramsey_free 5
     (fun | 0 | 3 | 4 | 7 | 9 => true | _ => false)
-    (by native_decide)
+    (by decide)
 
 -- Elaboration commands
 

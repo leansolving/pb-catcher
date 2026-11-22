@@ -330,7 +330,7 @@ elab "vdw_reflect " nm:ident ppSpace nTerm:num
     Coloring RRBBRRBB: {1,2,5,6} → true, {3,4,7,8} → false. -/
 theorem vdw8_exists : hasAPFreeColoring 8 :=
   witness_ap_free 8
-    (fun | 1 | 2 | 5 | 6 => true | _ => false) (by native_decide)
+    (fun | 1 | 2 | 5 | 6 => true | _ => false) (by decide)
 
 -- W(2,3) upper bound: verified via VeriPB reflection checker
 vdw_reflect vdw9_impossible 9

@@ -324,7 +324,7 @@ elab "schur_reflect " nm:ident ppSpace nTerm:num
     Coloring: {1, 4} → true, {2, 3} → false. -/
 theorem schur4_exists : hasSchurFreeColoring 4 :=
   witness_schur_free 4
-    (fun | 1 | 4 => true | _ => false) (by native_decide)
+    (fun | 1 | 4 => true | _ => false) (by decide)
 
 -- S(2) upper bound: verified via VeriPB reflection checker
 schur_reflect schur5_impossible 5
