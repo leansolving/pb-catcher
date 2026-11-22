@@ -1907,4 +1907,143 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
         by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, constrBody]
 termination_by n => n
 
+theorem finishObj_eq {tc : Array Sat.PB.Term} (hC : CacheOK tc) (acc : List Sat.PB.Term)
+    (nsum psum : Nat) (seen : List String) (maxX : Nat) (isMax : Bool) (k : Int) :
+    (if isMax then ({ terms := OPB.revFlip tc acc [], offset := -k - psum, fromMax := true } :
+        OPBObjective)
+      else { terms := acc.reverse, offset := k - nsum, fromMax := false }) =
+      finishObj ⟨acc, nsum, psum, seen, maxX⟩ isMax k := by
+  cases isMax <;> simp [finishObj, revFlip_eq hC, List.map_reverse]
+
+/-- **Statement body, objective**: the parser's `terms` against `objBody`. -/
+theorem terms_obj (s : String) (base cap : Nat) (isMax : Bool) : ∀ (n : Nat) (ts : List Token),
+    ts.length = n → ∀ {i p : Nat}, Reads s i ts p →
+    ∀ (acc : List Sat.PB.Term) (nsum psum : Nat) (cs : Array Sat.PB.Constr)
+      (objective : Option OPBObjective) (names : Std.HashMap String Nat)
+      (order : Array (String × Nat)) (maxX : Nat) (tc : Array Sat.PB.Term) (seen : List String),
+    NamesOK base names order seen → CacheOK tc →
+    Agree (OPB.terms s base cap (some isMax) i acc nsum psum cs objective names order maxX tc)
+      (objBody ts) (fun r b => r.1 = p ∧
+        let A := b.1.foldl (stepAcc base) ⟨acc, nsum, psum, seen, maxX⟩
+        NamesOK base r.2.names r.2.order A.seen ∧ CacheOK r.2.tc ∧ r.2.maxX = A.maxX ∧
+        r.2.constrs = cs ∧ r.2.objective = some (finishObj A isMax b.2))
+  | n, ts, hn, i, p, hR, acc, nsum, psum, cs, objective, names, order, maxX, tc, seen, hN, hC => by
+    cases hR with
+    | eol h1 =>
+      rw [OPB.terms.eq_def, h1]; simp [Agree, objBody]
+    | rel0 h1 _ _ =>
+      rw [OPB.terms.eq_def, h1]; simp [Agree, objBody]
+    | rel1 h1 _ _ _ =>
+      rw [OPB.terms.eq_def, h1]; simp [Agree, objBody]
+    | semi h1 hR2 =>
+      rename_i j ts'
+      have hE := endStmt_reads (Reads.semi h1 hR2)
+      rw [OPB.terms.eq_def, h1]
+      simp only
+      by_cases hts : ts' = []
+      · subst hts
+        simp only [if_true] at hE
+        revert hE
+        cases hes : OPB.endStmt s i with
+        | error msg => simp [Agree]
+        | ok p' =>
+          intro hE
+          simp only [Agree] at hE
+          subst hE
+          simp only [objBody, Agree, List.foldl_nil, true_and]
+          refine ⟨hN, hC, ?_⟩; rw [← finishObj_eq hC]; try simp
+      · have hob : objBody (.semi :: ts') = none := by
+          unfold objBody; split <;> simp_all
+        rw [hob]
+        simp only [List.cons.injEq, hts, and_false, if_false] at hE
+        revert hE
+        cases hes : OPB.endStmt s i with
+        | ok p' => simp [Agree]
+        | error msg => simp [Agree]
+    | word h1 hw hne hR2 =>
+      rename_i a e j w ts'
+      cases hR2 with
+      | word h2 hl hne2 hR3 =>
+        rename_i a2 e2 j2 l ts''
+        have hstep := terms_step (cap := cap) (obj := some isMax) (acc := acc) (nsum := nsum)
+          (psum := psum) (cs := cs) (objective := objective) (maxX := maxX) h1 hw h2 hl hN hC
+        rw [objBody_word_word]
+        revert hstep
+        cases intOf? w with
+        | none => intro ⟨msg, h⟩; rw [h]; simp [Agree]
+        | some c =>
+          cases hlo : litOf? l with
+          | none => intro ⟨msg, h⟩; rw [h]; simp [Agree]
+          | some nx =>
+            obtain ⟨ng, x⟩ := nx
+            intro ⟨names', order', tc', hN', hC', heq⟩
+            simp only
+            rw [heq]
+            have hlen : ts''.length < n := by simp at hn; omega
+            have ih := terms_obj s base cap isMax ts''.length ts'' rfl hR3
+              (normTerm c (RawTerm.lit (idxB base (nameStep seen x)) ⟨c, ng, x⟩) :: acc)
+              (if c < 0 then nsum + c.natAbs else nsum) (if c < 0 then psum else psum + c.natAbs)
+              cs objective names' order' (xStep maxX x) tc' (nameStep seen x) hN' hC'
+            revert ih
+            generalize OPB.terms s base cap (some isMax) j2
+              (normTerm c (RawTerm.lit (idxB base (nameStep seen x)) ⟨c, ng, x⟩) :: acc)
+              (if c < 0 then nsum + c.natAbs else nsum) (if c < 0 then psum else psum + c.natAbs)
+              cs objective names' order' (xStep maxX x) tc' = res
+            cases objBody ts'' with
+            | none => cases res <;> simp [Agree]
+            | some b =>
+              simp only [Option.map_some]
+              cases res with
+              | error msg => simp [Agree]
+              | ok r =>
+                simp only [Agree]
+                intro h
+                simpa [List.foldl_cons, stepAcc] using h
+      | semi h2 hR3 =>
+        rename_i j2 ts''
+        obtain ⟨hi1, hi2⟩ := hw.int
+        have hE := endStmt_reads (Reads.semi h2 hR3)
+        rw [OPB.terms.eq_def, h1]
+        simp only
+        cases hiw : intOf? w with
+        | none =>
+          rw [hiw] at hi1
+          cases ts'' <;> simp [hi1, Agree, objBody, hiw]
+        | some k =>
+          rw [hiw] at hi1
+          simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, h2]
+          by_cases hts : ts'' = []
+          · subst hts
+            simp only [if_true] at hE
+            revert hE
+            cases hes : OPB.endStmt s j with
+            | error msg => simp [Agree]
+            | ok p' =>
+              intro hE
+              simp only [Agree] at hE
+              subst hE
+              simp only [objBody, hiw, Option.map_some, Agree, List.foldl_nil, true_and]
+              have hk := hi2 k hiw
+              rw [← intVal_eq] at hk
+              subst hk
+              refine ⟨hN, hC, ?_⟩; rw [← finishObj_eq hC]; try simp
+          · have hob : objBody (.word w :: .semi :: ts'') = none := by
+              unfold objBody; split <;> simp_all
+            rw [hob]
+            simp only [List.cons.injEq, hts, and_false, if_false] at hE
+            revert hE
+            cases hes : OPB.endStmt s j with
+            | ok p' => simp [Agree]
+            | error msg => simp [Agree]
+      | eol h2 =>
+        rw [OPB.terms.eq_def, h1]
+        by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, objBody]
+      | rel0 h2 _ _ =>
+        rw [OPB.terms.eq_def, h1]
+        by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, objBody]
+      | rel1 h2 _ _ _ =>
+        rw [OPB.terms.eq_def, h1]
+        by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, objBody]
+termination_by n => n
+
 end PBCatcher.OPBRefine
