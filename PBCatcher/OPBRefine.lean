@@ -2046,4 +2046,109 @@ theorem terms_obj (s : String) (base cap : Nat) (isMax : Bool) : ∀ (n : Nat) (
         by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, objBody]
 termination_by n => n
 
+/-- The parser state between statements, as lists. -/
+structure RState where
+  constrs : List Sat.PB.Constr
+  objective : Option OPBObjective
+  seen : List String
+  maxX : Nat
+
+/-- The parser's step over one raw statement. -/
+def stmtStep (base : Nat) (S : RState) : Stmt → RState
+  | .constraint ts r d =>
+    let A := ts.foldl (stepAcc base) ⟨[], 0, 0, S.seen, S.maxX⟩
+    ⟨S.constrs ++ finishConstr A r d, S.objective, A.seen, A.maxX⟩
+  | .objective m ts k =>
+    let A := ts.foldl (stepAcc base) ⟨[], 0, 0, S.seen, S.maxX⟩
+    ⟨S.constrs, some (finishObj A m k), A.seen, A.maxX⟩
+
+/-- The parser state `st` is described by `S`. -/
+def StRel (base : Nat) (st : OPB.St) (S : RState) : Prop :=
+  NamesOK base st.names st.order S.seen ∧ CacheOK st.tc ∧ st.maxX = S.maxX ∧
+    st.constrs.toList = S.constrs ∧ st.objective = S.objective
+
+theorem agree_map {α β γ : Type} (r : Except String α) (o : Option β) (f : β → γ)
+    (R : α → γ → Prop) : Agree r (o.map f) R ↔ Agree r o (fun a b => R a (f b)) := by
+  cases r <;> cases o <;> simp [Agree]
+
+theorem agree_mono {α β : Type} {r : Except String α} {o : Option β} {R R' : α → β → Prop}
+    (h : Agree r o R) (hR : ∀ a b, R a b → R' a b) : Agree r o R' := by
+  revert h; cases r <;> cases o <;> simp [Agree]; exact hR _ _
+
+theorem readStmt_other (ts : List Token) (h : ∀ w ts', ts ≠ .word w :: ts') :
+    readStmt ts = (constrBody ts).map fun (t, r, d) => .constraint t r d := by
+  unfold readStmt; split
+  · rename_i w ts'; exact absurd rfl (h w ts')
+  · rfl
+
+/-- **One statement line**: the parser's `stmt` against `readStmt`. -/
+theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Reads s i ts p)
+    {st : OPB.St} {S : RState} (hS : StRel base st S) :
+    Agree (OPB.stmt s base cap i st) (readStmt ts)
+      (fun r stm => r.1 = p ∧ StRel base r.2 (stmtStep base S stm)) := by
+  obtain ⟨hN, hC, hM, hCs, hO⟩ := hS
+  obtain ⟨constrs, objective, names, order, maxX, tc⟩ := st
+  simp only at hN hC hM hCs hO
+  subst hM hO
+  have hcon : ∀ {i'}, Reads s i' ts p → (∀ w ts', ts ≠ .word w :: ts') →
+      Agree (OPB.terms s base cap none i' [] 0 0 constrs S.objective names order S.maxX tc)
+        (readStmt ts) (fun r stm => r.1 = p ∧ StRel base r.2 (stmtStep base S stm)) := by
+    intro i' hR' hne
+    rw [readStmt_other ts hne, agree_map]
+    refine agree_mono (terms_constr s base cap _ ts rfl hR' [] 0 0 constrs S.objective names
+      order S.maxX tc S.seen hN hC) ?_
+    rintro ⟨p', st'⟩ ⟨rts, r, d⟩ ⟨h1, h2, h3, h4, h5, h6⟩
+    exact ⟨h1, h2, h3, h4, by rw [h6, hCs]; rfl, h5⟩
+  cases hR with
+  | eol h1 =>
+    simp only [OPB.stmt, h1]; exact hcon (Reads.eol h1) (by simp)
+  | semi h1 h2 =>
+    simp only [OPB.stmt, h1]; exact hcon (Reads.semi h1 h2) (by simp)
+  | rel0 h1 h2 h3 =>
+    simp only [OPB.stmt, h1]; exact hcon (Reads.rel0 h1 h2 h3) (by simp)
+  | rel1 h1 h2 h3 h4 =>
+    simp only [OPB.stmt, h1]; exact hcon (Reads.rel1 h1 h2 h3 h4) (by simp)
+  | word h1 hw hne hR2 =>
+    rename_i a e j w ts'
+    simp only [OPB.stmt, h1]
+    rw [hw.minMax]
+    have hobj : ∀ m, Agree (OPB.terms s base cap (some m) j [] 0 0 constrs S.objective names order
+        S.maxX tc) ((objBody ts').map fun (t, k) => Stmt.objective m t k)
+        (fun r stm => r.1 = p ∧ StRel base r.2 (stmtStep base S stm)) := by
+      intro m
+      rw [agree_map]
+      refine agree_mono (terms_obj s base cap m _ ts' rfl hR2 [] 0 0 constrs S.objective names
+        order S.maxX tc S.seen hN hC) ?_
+      rintro ⟨p', st'⟩ ⟨rts, k⟩ ⟨h1, h2, h3, h4, h5, h6⟩
+      exact ⟨h1, h2, h3, h4, by rw [h5, hCs]; rfl, h6⟩
+    by_cases hmin : w = ['m', 'i', 'n', ':']
+    · simp only [hmin, if_true, readStmt]; exact hobj false
+    · by_cases hmax : w = ['m', 'a', 'x', ':']
+      · simp only [hmax, if_true, readStmt]; exact hobj true
+      · simp only [hmin, hmax, if_false, readStmt]
+        obtain ⟨c, w', rfl⟩ := List.exists_cons_of_ne_nil hne
+        obtain ⟨r, hp⟩ := hw.pos
+        have hat : (byteAt s a == 64) = (c.toNat == 64) := hp.byte_beq 64 (by decide)
+        rw [hat]
+        by_cases hc : c = '@'
+        · subst hc
+          simp only [show ('@'.toNat == 64) = true from rfl, if_true, List.head?_cons]
+          rw [hw.label]
+          cases hlab : isLabel ('@' :: w')
+          · simp [Agree]
+          · simp only [if_true]
+            rw [agree_map]
+            refine agree_mono (terms_constr s base cap _ ts' rfl hR2 [] 0 0 constrs S.objective
+              names order S.maxX tc S.seen hN hC) ?_
+            rintro ⟨p', st'⟩ ⟨rts, r, d⟩ ⟨h1, h2, h3, h4, h5, h6⟩
+            exact ⟨h1, h2, h3, h4, by rw [h6, hCs]; rfl, h5⟩
+        · have h64 : (c.toNat == 64) = false := by
+            simp only [beq_eq_false_iff_ne]; intro h'; exact hc ((char_eq_iff _ _).mpr h')
+          simp only [h64, Bool.false_eq_true, if_false, List.head?_cons, Option.some.injEq, hc]
+          rw [agree_map]
+          refine agree_mono (terms_constr s base cap _ _ rfl (Reads.word h1 hw hne hR2) [] 0 0
+            constrs S.objective names order S.maxX tc S.seen hN hC) ?_
+          rintro ⟨p', st'⟩ ⟨rts, r, d⟩ ⟨h1, h2, h3, h4, h5, h6⟩
+          exact ⟨h1, h2, h3, h4, by rw [h6, hCs]; rfl, h5⟩
+
 end PBCatcher.OPBRefine
