@@ -418,13 +418,91 @@ def execFPolOne (db : Std.HashMap Nat FConstr)
       else some (.constr (mirVarFConstr (normalizeFConstr c) k) :: rest)
     | _ => none
 
+/-! ### Runs of weakenings
+
+A `pol` step may weaken the same stack top by thousands of variables in a
+row (`x1 w x2 w …`). The verified `execPolOne` normalizes before each
+weakening and `weakenFConstr` copies both arrays, so a run of `k` weakenings
+of an `n`-term constraint costs `k · n`. `execFPolOps` instead hands a
+maximal run of valid weakenings (`weakVarOf?`) to `weakenRunF`, which
+normalizes once and, when the normalized constraint is a block (the flag
+`split = size`), removes the terms of all the run's variables in one pass
+(`weakenByF`). A block has no zero coefficient, no repeated literal and no
+complementary pair, the verified normalizer is the identity on it
+(`FConstrRefine.normalizeConstr_blk`), and removing terms keeps it a
+block, so every intermediate normalization of the sequential semantics is
+the identity. The degree after the run is the degree minus the sum of the
+removed coefficients, truncated at `0`, as after the sequential steps
+(`(d - a) - b = d - (a + b)` in `Nat`). A variable weakened twice, or
+absent from the constraint, removes nothing; a variable occurring with both
+signs cannot occur in a block. A normalized constraint that is not a block
+(it keeps a complementary pair blocked by the degree guard) is weakened
+step by step, exactly as before. `FConstrRefine.execFPolOps_eq` proves the
+result equal to the verified sequential semantics. -/
+
+/-- The variable index of a weakening operation `xN w` that `execFPolOne`
+accepts (`N > 0`, index `N - 1`); `none` for every other operation. -/
+def weakVarOf? : PBCatcher.PolOp → Option Nat
+  | .weaken varName =>
+    if varName.startsWith "x" then
+      match (varName.drop 1).toString.toNat? with
+      | some n => if n > 0 then some (n - 1) else none
+      | none => none
+    else none
+  | _ => none
+
+/-- Remove every term whose variable satisfies `rm` and subtract the removed
+coefficients from the degree, truncated at 0: `weakenFConstr` for a set of
+variables (one pass). The block flag is adjusted as in `weakenFConstr`. -/
+def weakenByF (c : FConstr) (rm : Nat → Bool) : FConstr := Id.run do
+  let n := c.lits.size
+  let mut cs : Array Nat := Array.mkEmpty n
+  let mut ls : Array Nat := Array.mkEmpty n
+  let mut removed := 0
+  let mut removedBefore := 0  -- removed terms with index < c.split
+  for i in [:n] do
+    if rm (c.lits[i]! / 2) then
+      removed := removed + c.coeffs[i]!
+      if i < c.split then removedBefore := removedBefore + 1
+    else
+      cs := cs.push c.coeffs[i]!
+      ls := ls.push c.lits[i]!
+  let split := if c.split == 0 then 0 else c.split - removedBefore
+  return ⟨cs, ls, c.degree - removed, split⟩
+
+/-- The weakenings by `v` and then by each of `vs`, each applied to the
+normalized operand (the sequential semantics of `execFPolOne`). -/
+def weakenRunF (c : FConstr) (v : Nat) (vs : List Nat) : FConstr :=
+  let c0 := normalizeFConstr c
+  if c0.split == c0.coeffs.size then
+    let s : Std.HashSet Nat := (v :: vs).foldl (fun s x => s.insert x) {}
+    weakenByF c0 (fun x => s.contains x)
+  else
+    vs.foldl (fun c x => weakenFConstr (normalizeFConstr c) x) (weakenFConstr c0 v)
+
+/-- Runs `execFPolOne` over the operations, except that a maximal run of
+valid weakenings of the stack top is executed by `weakenRunF`. -/
 def execFPolOps (db : Std.HashMap Nat FConstr) :
     List PBCatcher.PolOp → List FStackElem → Option (List FStackElem)
   | [], stack => some stack
   | op :: rest, stack =>
-    match execFPolOne db stack op with
-    | some s => execFPolOps db rest s
-    | none => none
+    match weakVarOf? op with
+    | some v =>
+      match stack with
+      | .constr c :: st =>
+        let p : PBCatcher.PolOp → Bool := fun o => (weakVarOf? o).isSome
+        let vs := (rest.takeWhile p).filterMap weakVarOf?
+        execFPolOps db (rest.dropWhile p) (.constr (weakenRunF c v vs) :: st)
+      | _ => none
+    | none =>
+      match execFPolOne db stack op with
+      | some s => execFPolOps db rest s
+      | none => none
+termination_by ops => ops.length
+decreasing_by
+  all_goals simp_wf
+  · have := (List.dropWhile_suffix (l := rest) (p := fun o => (weakVarOf? o).isSome)).length_le
+    omega
 
 def execFPolRPNBool (ops : List PBCatcher.PolOp)
     (db : Std.HashMap Nat FConstr) : Option FConstr :=

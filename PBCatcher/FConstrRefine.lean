@@ -27,7 +27,8 @@ Main results:
   `negateWith_eq`, `rupNegateF_eq`, `coeffSum_eq`, `isContra_eq`,
   `impliesSyntacticF_eq`, `constrKey_eq_iff`, and the `_inv` lemmas of the
   operations that return a constraint;
-* pol: `execFPolOne_eq`, `execFPolOps_eq`, `execFPolRPNBool_eq`;
+* pol: `execFPolOne_eq`, `execFPolOps_eq` (a run of weakenings in one pass:
+  `weakenRunF_rel`, `weakSteps_blk`, `normalizeConstr_blk`), `execFPolRPNBool_eq`;
 * helpers for the step loop: `DBRel_insert` and relatives, `fromConstrs_rel`,
   `mkFDBRec_rel`, `insertAllF_rel`, `redGoalOfF_eq`, `allIdsF_contains`,
   `DBRel_keys_all`, `checkSolutionValsF_eq`, `rup_step_eq`, `pbc_neg_eq`.
@@ -1462,6 +1463,223 @@ theorem mirVarFConstr_inv (c : FConstr) (h : FInv c) (k : Nat) : FInv (mirVarFCo
   rw [hfun2, foldl_pushsum]
   simp [Array.mkEmpty]
 
+/-! ### Runs of weakenings (`weakenRunF`) -/
+
+/-- On a block the verified normalizer is the identity, for every degree. -/
+theorem normalizeConstr_blk (ts : List Term) (d : Nat) (h : IsBlkL ts) :
+    normalizeConstr ⟨ts, d⟩ = ⟨ts, d⟩ := by
+  obtain ⟨h1, h2⟩ := h
+  have hp := List.pairwise_iff_getElem.mp h2
+  rw [normalizeConstr_eq_R]
+  apply R_fix
+  · rw [findZeroIdx_none_iff]; exact h1
+  · apply fvc_none
+    intro p hp' r hr hpr
+    have := hp p r (by simpa using hp') (by simpa using hr) hpr
+    simpa using this.2
+  · apply flt_go_none _ _ _ 0 rfl
+    intro p hp' r hr hpr
+    have := hp p r (by simpa using hp') (by simpa using hr) hpr
+    simpa using this.1
+
+theorem weakenByF_spec (c : FConstr) (hwf : FWF c) (rm : Nat → Bool) :
+    (weakenByF c rm).coeffs.size = (weakenByF c rm).lits.size ∧
+    decA (weakenByF c rm).coeffs (weakenByF c rm).lits =
+      (decA c.coeffs c.lits).filter (fun t => !rm t.2.var) ∧
+    (weakenByF c rm).degree =
+      c.degree - Sat.PB.coeffSumR ((decA c.coeffs c.lits).filter (fun t => rm t.2.var)) ∧
+    (c.split ≤ c.coeffs.size → (weakenByF c rm).split = if c.split = 0 then 0 else
+      (((decA c.coeffs c.lits).take c.split).filter (fun t => !rm t.2.var)).length) := by
+  have hwf' : c.coeffs.size = c.lits.size := hwf
+  unfold weakenByF
+  simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
+    normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
+    Nat.div_one, Id.run_pure]
+  generalize hT : decA c.coeffs c.lits = T
+  have hTl : T.length = c.lits.size := by rw [← hT, decA_length, hwf']
+  have hTk : ∀ k (hk : k < T.length), T[k] = (c.coeffs[k]!, litOfCode c.lits[k]!) := by
+    intro k hk; subst hT; simp
+  generalize hF : List.foldl _ (⟨Array.mkEmpty c.lits.size, Array.mkEmpty c.lits.size, 0, 0⟩ :
+    MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) (List.range' 0 c.lits.size) = F
+  have H : (fun k (r : MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) =>
+      r.fst.size = r.snd.fst.size ∧
+      decA r.fst r.snd.fst = (T.take k).filter (fun t => !rm t.2.var) ∧
+      r.snd.snd.fst = Sat.PB.coeffSumR ((T.take k).filter (fun t => rm t.2.var)) ∧
+      r.snd.snd.snd = ((T.take (min k c.split)).filter (fun t => rm t.2.var)).length)
+      (0 + c.lits.size) F := by
+    rw [← hF]
+    refine normFoldl_range'_inv (fun k (r : MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) =>
+      r.fst.size = r.snd.fst.size ∧
+      decA r.fst r.snd.fst = (T.take k).filter (fun t => !rm t.2.var) ∧
+      r.snd.snd.fst = Sat.PB.coeffSumR ((T.take k).filter (fun t => rm t.2.var)) ∧
+      r.snd.snd.snd = ((T.take (min k c.split)).filter (fun t => rm t.2.var)).length)
+      _ 0 c.lits.size _
+      ⟨by simp [Array.mkEmpty], by simp [decA, Array.mkEmpty], by simp; rfl, by simp⟩ ?_
+    · intro k r _ hk ⟨g1, g2, g3, g4⟩
+      have hkT : k < T.length := by omega
+      have hvar : (T[k]'hkT).2.var = c.lits[k]! / 2 := by rw [hTk]; exact decLit_var _
+      rw [take_succ_getElem T k hkT]
+      split
+      · rename_i hq
+        have hq' : rm (T[k]'hkT).2.var = true := by rw [hvar]; simpa using hq
+        have e1 : (T.take k ++ [T[k]]).filter (fun t => !rm t.2.var) =
+            (T.take k).filter (fun t => !rm t.2.var) := by rw [List.filter_append]; simp [hq']
+        have e2 : (T.take k ++ [T[k]]).filter (fun t => rm t.2.var) =
+            (T.take k).filter (fun t => rm t.2.var) ++ [T[k]] := by rw [List.filter_append]; simp [hq']
+        split
+        · rename_i hks
+          refine ⟨g1, by rw [e1]; exact g2, ?_, ?_⟩
+          · rw [e2, coeffSumR_append, g3, hTk]; simp [Sat.PB.coeffSumR]
+          · rw [show min (k + 1) c.split = k + 1 by omega, show min k c.split = k by omega] at *
+            rw [take_succ_getElem T k hkT, e2, g4]; simp
+        · rename_i hks
+          refine ⟨g1, by rw [e1]; exact g2, ?_, ?_⟩
+          · rw [e2, coeffSumR_append, g3, hTk]; simp [Sat.PB.coeffSumR]
+          · rw [g4, show min (k + 1) c.split = min k c.split by omega]
+      · rename_i hq
+        have hq' : ¬ rm (T[k]'hkT).2.var = true := by rw [hvar]; simpa using hq
+        have e1 : (T.take k ++ [T[k]]).filter (fun t => !rm t.2.var) =
+            (T.take k).filter (fun t => !rm t.2.var) ++ [T[k]] := by rw [List.filter_append]; simp [hq']
+        have e2 : (T.take k ++ [T[k]]).filter (fun t => rm t.2.var) =
+            (T.take k).filter (fun t => rm t.2.var) := by rw [List.filter_append]; simp [hq']
+        refine ⟨by simp [g1], ?_, by rw [e2]; exact g3, ?_⟩
+        · rw [decA_push _ _ _ _ g1, g2, e1, hTk]
+        · rw [g4]
+          by_cases hks : k < c.split
+          · rw [show min (k + 1) c.split = k + 1 by omega, show min k c.split = k by omega,
+              take_succ_getElem T k hkT, List.filter_append]
+            simp [hq']
+          · rw [show min (k + 1) c.split = min k c.split by omega]
+  simp only [Nat.zero_add] at H
+  obtain ⟨h1, h2, h3, h4⟩ := H
+  rw [← hTl, List.take_of_length_le (Nat.le_refl _)] at h2 h3
+  refine ⟨h1, h2, by rw [h3], fun hsp => ?_⟩
+  simp only [beq_iff_eq]
+  split
+  · rfl
+  · rename_i hs
+    rw [h4]
+    rw [show min c.lits.size c.split = c.split by omega]
+    have := length_filter_not (T.take c.split) (fun t => rm t.2.var)
+    rw [List.length_take, show min c.split T.length = c.split by omega] at this
+    omega
+
+theorem weakenByF_eq (c : FConstr) (hwf : FWF c) (rm : Nat → Bool) :
+    fromFConstr (weakenByF c rm) =
+      ⟨(decA c.coeffs c.lits).filter (fun t => !rm t.2.var),
+       c.degree - Sat.PB.coeffSumR ((decA c.coeffs c.lits).filter (fun t => rm t.2.var))⟩ := by
+  obtain ⟨-, e2, e3, -⟩ := weakenByF_spec c hwf rm
+  rw [fromFConstr_dec, e2, e3]
+
+theorem weakenByF_inv (c : FConstr) (h : FInv c) (rm : Nat → Bool) :
+    FInv (weakenByF c rm) := by
+  obtain ⟨e1, e2, -, e4⟩ := weakenByF_spec c h.1 rm
+  refine ⟨e1, ?_⟩
+  rw [SplitInv_iff, e2, e4 h.2.le]
+  exact SplitL_filter _ _ _ ((SplitInv_iff c).1 h.2) (by simpa using h.2.le)
+
+/-- One weakening step of the verified pol machine (`execPolOne`, `w`). -/
+def weakStepV (C : Constr) (v : Nat) : Constr := weakenConstr (normalizeConstr C) v
+
+theorem coeffSumR_filter_or (ts : List Term) (P Q : Term → Bool) :
+    Sat.PB.coeffSumR (ts.filter (fun t => P t || Q t)) =
+      Sat.PB.coeffSumR (ts.filter P) +
+        Sat.PB.coeffSumR ((ts.filter (fun t => !P t)).filter Q) := by
+  induction ts with
+  | nil => rfl
+  | cons t ts ih =>
+    cases hP : P t <;> cases hQ : Q t <;>
+      simp [hP, hQ, Sat.PB.coeffSumR, ih] <;> omega
+
+/-- A run of verified weakening steps on a block removes the terms of all
+its variables at once; the degree drops by the sum of the removed
+coefficients (truncated at 0). Weakening a variable twice, or one that does
+not occur, removes nothing. -/
+theorem weakSteps_blk : ∀ (vs : List Nat) (ts : List Term) (d : Nat), IsBlkL ts →
+    vs.foldl weakStepV ⟨ts, d⟩ =
+      ⟨ts.filter (fun t => !vs.contains t.2.var),
+       d - Sat.PB.coeffSumR (ts.filter (fun t => vs.contains t.2.var))⟩
+  | [], ts, d, _ => by
+    rw [List.foldl_nil, List.filter_eq_self.mpr (by simp), List.filter_eq_nil_iff.mpr (by simp)]
+    rfl
+  | v :: vs, ts, d, h => by
+    rw [List.foldl_cons, weakStepV, normalizeConstr_blk ts d h, weakenConstr]
+    dsimp only
+    rw [weakSteps_blk vs _ _ (IsBlkL_filter _ _ h), List.filter_filter, Nat.sub_sub,
+      ← coeffSumR_filter_or]
+    congr 2
+    all_goals
+      funext t
+      rw [List.contains_cons]
+      try (cases t.2.var == v <;> cases vs.contains t.2.var <;> rfl)
+
+theorem foldl_insert_contains_list (L : List Nat) (s : Std.HashSet Nat) (x : Nat) :
+    (L.foldl (fun s y => s.insert y) s).contains x = (L.contains x || s.contains x) := by
+  induction L generalizing s with
+  | nil => simp
+  | cons y L ih =>
+    rw [List.foldl_cons, ih, Std.HashSet.contains_insert, List.contains_cons]
+    by_cases h : y = x
+    · subst h; simp
+    · have h' : (x == y) = false := beq_eq_false_iff_ne.mpr (Ne.symm h)
+      rw [beq_eq_false_iff_ne.mpr h, h']
+      simp
+
+/-- The fast sequential weakening steps compute the verified ones. -/
+theorem weakStepsF_rel : ∀ (vs : List Nat) (c : FConstr), FInv c →
+    fromFConstr (vs.foldl (fun c x => weakenFConstr (normalizeFConstr c) x) c) =
+      vs.foldl weakStepV (fromFConstr c) ∧
+    FInv (vs.foldl (fun c x => weakenFConstr (normalizeFConstr c) x) c)
+  | [], _, h => ⟨rfl, h⟩
+  | x :: vs, c, h => by
+    simp only [List.foldl_cons]
+    have hn := normalizeFConstr_inv c h
+    have h1 : fromFConstr (weakenFConstr (normalizeFConstr c) x) = weakStepV (fromFConstr c) x := by
+      rw [weakenFConstr_eq _ hn.1, normalizeFConstr_eq' c h]; rfl
+    rw [← h1]
+    exact weakStepsF_rel vs _ (weakenFConstr_inv _ hn x)
+
+/-- `weakenRunF` computes the verified weakening steps by `v` and then by
+each of `vs`, and keeps `FInv`. -/
+theorem weakenRunF_rel (c : FConstr) (h : FInv c) (v : Nat) (vs : List Nat) :
+    fromFConstr (weakenRunF c v vs) = (v :: vs).foldl weakStepV (fromFConstr c) ∧
+      FInv (weakenRunF c v vs) := by
+  have hn := normalizeFConstr_inv c h
+  have hN := normalizeFConstr_eq' c h
+  unfold weakenRunF
+  dsimp only
+  split
+  · rename_i hb
+    have hb' : (normalizeFConstr c).split = (normalizeFConstr c).coeffs.size := by simpa using hb
+    refine ⟨?_, weakenByF_inv _ hn _⟩
+    have e0 : weakStepV (fromFConstr c) v = weakenConstr (fromFConstr (normalizeFConstr c)) v := by
+      rw [hN]; rfl
+    conv => rhs; rw [List.foldl_cons, e0]
+    generalize normalizeFConstr c = c0 at hn hb' ⊢
+    have hblk : IsBlkL (decA c0.coeffs c0.lits) := by
+      have hs := (SplitInv_iff c0).1 hn.2
+      rw [hb'] at hs
+      rcases hs with h0 | ⟨-, hB⟩ | ⟨-, hlt, -⟩
+      · have : decA c0.coeffs c0.lits = [] := List.eq_nil_of_length_eq_zero (by simp [h0])
+        rw [this]; exact ⟨by simp, List.Pairwise.nil⟩
+      · exact hB
+      · simp at hlt
+    have e1 : weakenConstr (fromFConstr c0) v = weakStepV (fromFConstr c0) v := by
+      unfold weakStepV
+      rw [fromFConstr_dec c0, normalizeConstr_blk _ _ hblk]
+    conv => rhs; rw [e1, ← List.foldl_cons]
+    rw [weakenByF_eq _ hn.1, fromFConstr_dec c0, weakSteps_blk _ _ _ hblk]
+    have hc : ∀ x, ((v :: vs).foldl (fun s y => s.insert y) ({} : Std.HashSet Nat)).contains x =
+        (v :: vs).contains x := by
+      intro x
+      rw [foldl_insert_contains_list, Std.HashSet.contains_empty, Bool.or_false]
+    simp only [hc]
+  · obtain ⟨e1, e2⟩ := weakStepsF_rel vs (weakenFConstr (normalizeFConstr c) v)
+      (weakenFConstr_inv _ hn v)
+    refine ⟨?_, e2⟩
+    rw [e1, weakenFConstr_eq _ hn.1, hN]
+    rfl
+
 /-! ### (d) The pol stack machine -/
 
 /-- Decoding of a fast stack element. -/
@@ -1594,6 +1812,47 @@ theorem execFPolOne_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Con
       intro fs' h; cases h
       exact ⟨mirVarFConstr_inv _ (normalizeFConstr_inv c1 hs.1) n2, hs.2⟩
 
+/-- An operation with `weakVarOf? op = some v` is a weakening `xN w`. -/
+theorem weakVarOf?_weaken {op : PBCatcher.PolOp} {v : Nat} (h : weakVarOf? op = some v) :
+    ∃ name, op = .weaken name := by
+  cases op <;> simp [weakVarOf?] at h
+  exact ⟨_, rfl⟩
+
+/-- A valid weakening on a constraint stack top is one `weakStepV`. -/
+theorem execPolOne_weak {op : PBCatcher.PolOp} {v : Nat} (h : weakVarOf? op = some v)
+    (db : Std.HashMap Nat Constr) (C : Constr) (st : List StackElem) :
+    execPolOne db (.constr C :: st) op = some (.constr (weakStepV C v) :: st) := by
+  obtain ⟨name, rfl⟩ := weakVarOf?_weaken h
+  simp only [weakVarOf?] at h
+  simp only [execPolOne]
+  split at h
+  · rename_i hx
+    simp only [hx, if_true]
+    split at h
+    · rename_i n hn
+      rw [hn]
+      split at h
+      · rename_i hp
+        simp only [hp, if_true, Option.some.injEq] at h ⊢
+        subst h; rfl
+      · exact absurd h (by simp)
+    · exact absurd h (by simp)
+  · exact absurd h (by simp)
+
+/-- The verified machine runs a block of valid weakenings as the fold of
+`weakStepV` over their variables. -/
+theorem execPolOps_weakRun (db : Std.HashMap Nat Constr) :
+    ∀ (ws r : List PBCatcher.PolOp) (C : Constr) (st : List StackElem),
+      (∀ o ∈ ws, (weakVarOf? o).isSome = true) →
+      execPolOps db (ws ++ r) (.constr C :: st) =
+        execPolOps db r (.constr ((ws.filterMap weakVarOf?).foldl weakStepV C) :: st)
+  | [], _, _, _, _ => rfl
+  | o :: ws, r, C, st, h => by
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (h o List.mem_cons_self)
+    simp only [List.cons_append, execPolOps, execPolOne_weak hv, List.filterMap_cons, hv,
+      List.foldl_cons]
+    exact execPolOps_weakRun db ws r _ st (fun o' ho' => h o' (List.mem_cons_of_mem _ ho'))
+
 theorem execFPolOps_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Constr)
     (hrel : DBRel fdb db) (hinv : DBInv fdb) :
     ∀ (ops : List PBCatcher.PolOp) (fs : List FStackElem), StackInv fs →
@@ -1603,14 +1862,54 @@ theorem execFPolOps_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Con
     simp only [execFPolOps, execPolOps, Option.map_some, true_and]
     intro fs' h; cases h; exact hs
   | op :: rest, fs, hs => by
-    obtain ⟨e1, e2⟩ := execFPolOne_eq fdb db hrel hinv fs hs op
-    simp only [execFPolOps, execPolOps]
-    rw [← e1]
-    cases h : execFPolOne fdb fs op with
-    | none => simp
-    | some fs1 =>
-      simp only [Option.map_some]
-      exact execFPolOps_eq fdb db hrel hinv rest fs1 (e2 fs1 h)
+    cases hw : weakVarOf? op with
+    | none =>
+      obtain ⟨e1, e2⟩ := execFPolOne_eq fdb db hrel hinv fs hs op
+      rw [execFPolOps, hw]
+      simp only [execPolOps]
+      rw [← e1]
+      cases h : execFPolOne fdb fs op with
+      | none => simp
+      | some fs1 =>
+        simp only [Option.map_some]
+        exact execFPolOps_eq fdb db hrel hinv rest fs1 (e2 fs1 h)
+    | some v =>
+      obtain ⟨name, rfl⟩ := weakVarOf?_weaken hw
+      rcases fs with _ | ⟨(c | n), st⟩
+      · rw [execFPolOps, hw]
+        simp [execPolOps, execPolOne]
+      · simp only [StackInv] at hs
+        rw [execFPolOps, hw]
+        dsimp only
+        have hsplit := (List.takeWhile_append_dropWhile
+          (p := fun o => (weakVarOf? o).isSome) (l := rest)).symm
+        have hall : ∀ o ∈ PBCatcher.PolOp.weaken name ::
+            rest.takeWhile (fun o => (weakVarOf? o).isSome), (weakVarOf? o).isSome = true := by
+          intro o ho
+          rcases List.mem_cons.mp ho with rfl | ho
+          · simp [hw]
+          · exact List.all_eq_true.mp List.all_takeWhile o ho
+        obtain ⟨r1, r2⟩ := weakenRunF_rel c hs.1 v
+          ((rest.takeWhile (fun o => (weakVarOf? o).isSome)).filterMap weakVarOf?)
+        have hr := execPolOps_weakRun db _ (rest.dropWhile (fun o => (weakVarOf? o).isSome))
+          (fromFConstr c) (st.map decElem) hall
+        rw [List.cons_append, ← hsplit, List.filterMap_cons, hw, ← r1] at hr
+        simp only [List.map_cons, decElem]
+        rw [hr]
+        have ih := execFPolOps_eq fdb db hrel hinv
+          (rest.dropWhile (fun o => (weakVarOf? o).isSome))
+          (.constr (weakenRunF c v
+            ((rest.takeWhile (fun o => (weakVarOf? o).isSome)).filterMap weakVarOf?)) :: st)
+          ⟨r2, hs.2⟩
+        simpa only [List.map_cons, decElem] using ih
+      · rw [execFPolOps, hw]
+        simp [execPolOps, execPolOne, decElem]
+termination_by ops _ _ => ops.length
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    have := (List.dropWhile_suffix (l := rest) (fun o => (weakVarOf? o).isSome)).length_le
+    omega
 
 /-- **(d)** The fast pol evaluation computes the verified one under the
 database relation (same failures, result related by `fromFConstr`), and its
