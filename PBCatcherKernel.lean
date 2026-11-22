@@ -17,6 +17,8 @@ import PBCatcher.FConstrRefine
 import PBCatcher.IndexRefine
 import PBCatcher.StepRefine
 import PBCatcher.ReflectCmd
+import PBCatcher.OPBSpec
+import PBCatcher.OPBSemantics
 
 -- Tests (kernel rules + reflection checker)
 import PBCatcher.Tests.Basic
@@ -27,3 +29,4 @@ import PBCatcher.Tests.Differential
 import PBCatcher.Tests.FastConstr
 import PBCatcher.Tests.ParseV3
 import PBCatcher.Tests.OPBParse
+import PBCatcher.Tests.OPBSpec
