@@ -1962,6 +1962,46 @@ theorem checkProofBoolFast_eq (constrs : Array Constr) (numVars : Nat) (objectiv
       intro hr <;> simp only [OptRel] at hr
     all_goals first | rfl | exact hasFUnsatConclusion_eq hr _
 
+/-- The hash-set solution check of the conclusion equals `checkSolution`. -/
+theorem checkSolutionF_eq (F : Array Constr) (obj : Objective)
+    (lits : List PBCatcher.OPBLit) :
+    checkSolutionF F obj lits = checkSolution F obj lits := by
+  unfold checkSolutionF
+  rw [checkSolutionValsF_eq]
+  unfold checkSolutionVals checkSolution
+  cases lits.mapM PBCatcher.opbLitToPB with
+  | error _ => rfl
+  | ok pl =>
+    dsimp only
+    split <;> rfl
+
+/-- The claim check of `proofClaimFast?` equals the shared `conclusionClaim`
+on every input (no state relation needed: both read the same lookup, formula
+and context). -/
+theorem conclusionClaimF_eq (getC : Nat → Option Constr) (F : Array Constr)
+    (ctx : ConclCtx) (step : PBCatcher.ProofStep) :
+    conclusionClaimF getC F ctx step = conclusionClaim getC F ctx step := by
+  have hs : ∀ lits, satOkF F ctx.objective ctx.bestWit lits =
+      satOk F ctx.objective ctx.bestWit lits := by
+    intro lits; cases lits <;> simp only [satOkF, satOk, checkSolutionF_eq]
+  have hu : ∀ ub lits, upperBoundOkF F ctx.objective ctx.offset ctx.bestWit ub lits =
+      upperBoundOk F ctx.objective ctx.offset ctx.bestWit ub lits := by
+    intro ub lits
+    rcases ub with _ | u
+    · rfl
+    rcases lits with _ | ls
+    · simp only [upperBoundOkF, upperBoundOk]
+      cases ctx.bestWit <;> rfl
+    · simp only [upperBoundOkF, upperBoundOk, checkSolutionF_eq]
+      cases checkSolution F ctx.objective ls <;> rfl
+  cases step with
+  | conclusion id =>
+    simp only [conclusionClaimF, conclusionClaim]
+    cases getC id with
+    | none => rfl
+    | some c => cases ctx.best <;> rfl
+  | _ => simp only [conclusionClaimF, conclusionClaim, hs, hu]
+
 /-- **`proofClaimFast?` equals `proofClaim?`** on every input. -/
 theorem proofClaimFast?_eq (constrs : Array Constr) (numVars : Nat) (objective : Objective)
     (offset : Int) (names : List (String × Nat)) (proofStr : String) :
@@ -1985,7 +2025,9 @@ theorem proofClaimFast?_eq (constrs : Array Constr) (numVars : Nat) (objective :
     · rfl
     · simp only
       rw [conclCtx_eq hr, lookup_eq hr]
-      rcases lastFooter pd.steps with _ | ⟨o, st⟩ <;> rfl
+      rcases lastFooter pd.steps with _ | ⟨o, st⟩
+      · rfl
+      · simp only [conclusionClaimF_eq]
 
 /-- **`checkProofClaimBoolFast` equals `checkProofClaimBool`** on every input. -/
 theorem checkProofClaimBoolFast_eq (constrs : Array Constr) (numVars : Nat)

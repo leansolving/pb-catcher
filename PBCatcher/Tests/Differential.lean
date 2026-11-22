@@ -79,12 +79,11 @@ default); in between, only the size and the newly inserted constraint are
 compared. If `expectReject = some k`, both checkers must reject step `k`
 (and agree on every step before it); the test then stops there. Returns the
 claim of the last conclusion step on the final states (`none` after an
-expected rejection); the two checkers must agree on it. -/
-def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
+expected rejection); the two checkers must agree on it. This version takes
+the OPB text and the proof text; `runOneClaim` reads them from files. -/
+def runOneClaimStr (name opbStr proofStr : String) (fullEvery : Nat := 1)
     (expectReject : Option Nat := none) :
     IO (Option Claim) := do
-  let opbStr ← IO.FS.readFile opbPath
-  let proofStr ← IO.FS.readFile proofPath
   let inst ← match PBCatcher.parseOPBNamed opbStr with
     | .ok r => pure r
     | .error e => throw (IO.userError s!"{name}: OPB parse error: {e}")
@@ -189,6 +188,13 @@ def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
     throw (IO.userError s!"{name}: hasUnsatConclusion {okSlow}, claim {repr cSlow}")
   IO.println s!"{name}: {k} steps identical, conclusion {okSlow}, claim {repr cSlow}"
   return cSlow
+
+/-- `runOneClaimStr` on an OPB file and a proof file. -/
+def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
+    (expectReject : Option Nat := none) :
+    IO (Option Claim) := do
+  runOneClaimStr name (← IO.FS.readFile opbPath) (← IO.FS.readFile proofPath)
+    fullEvery expectReject
 
 /-- `runOneClaim` without the claim. -/
 def runOne (name opbPath proofPath : String) (fullEvery : Nat := 1)
@@ -709,3 +715,79 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   runOne "dupwit_red_twin" (w ++ "dupwit.opb") (w ++ "dupwit_red_twin.pbp")
   runOne "dupwit_red_conflict" (w ++ "dupwit.opb") (w ++ "dupwit_red_conflict.pbp")
     (expectReject := some 1)
+
+/-! ### Long witnesses in `conclusion SAT` and `conclusion BOUNDS`
+
+`proofClaimFast?` checks the witness of `conclusion SAT : lits` and the
+upper-bound witness of `conclusion BOUNDS … ub : lits` with the hash-set
+check `checkSolutionF` (`conclusionClaimF`), `proofClaim?` with
+`checkSolution`. Generated instance: the path `x1 - x2 - … - xn` as vertex
+cover (`x_i + x_{i+1} ≥ 1`, objective `min: Σ x_i`) and the witness "odd
+vertices true" (value `⌈n/2⌉`), listed in full (`n` literals). -/
+
+namespace PBCatcher.Tests.Differential
+
+open PBCatcher.Reflect
+
+/-- The vertex-cover OPB of the path on `n` vertices. -/
+def pathOPB (n : Nat) : String := Id.run do
+  let mut s := s!"* #variable= {n} #constraint= {n - 1}\nmin:"
+  for i in [1:n+1] do s := s ++ s!" 1 x{i}"
+  s := s ++ " ;\n"
+  for i in [1:n] do s := s ++ s!"1 x{i} 1 x{i+1} >= 1 ;\n"
+  return s
+
+/-- The witness "odd vertices true" of `pathOPB n`, optionally with `x1`
+false (then the edge `x1 - x2` is uncovered) and an extra literal. -/
+def pathWitness (n : Nat) (breakFirst : Bool := false) (extra : String := "") : String := Id.run do
+  let mut s := ""
+  for i in [1:n+1] do
+    let pos := i % 2 == 1 && !(breakFirst && i == 1)
+    s := s ++ (if pos then s!" x{i}" else s!" ~x{i}")
+  return s ++ extra
+
+def footerProof (nC : Nat) (concl : String) : String :=
+  s!"pseudo-Boolean proof version 3.0\nf {nC} ;\noutput NONE ;\n{concl} ;\nend pseudo-Boolean proof ;\n"
+
+/-- `proofClaim?`, `Fast.proofClaimFast?` and the step-level harness agree on
+the proof, and the claim is `expected`. -/
+def claimBoth (name opbStr proofStr : String) (expected : Option Claim) : IO Unit := do
+  let inst ← match PBCatcher.parseOPBNamed opbStr with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"{name}: OPB parse error: {e}")
+  let obj : Objective := match inst.objective with
+    | some o => o.terms
+    | none => []
+  let offset : Int := match inst.objective with
+    | some o => o.offset
+    | none => 0
+  let cV := proofClaim? inst.constrs inst.numVars obj offset inst.names proofStr
+  let cF := Fast.proofClaimFast? inst.constrs inst.numVars obj offset inst.names proofStr
+  if cV != cF then
+    throw (IO.userError s!"{name}: proofClaim? {repr cV}, proofClaimFast? {repr cF}")
+  if cV != expected then
+    throw (IO.userError s!"{name}: claim {repr cV}, expected {repr expected}")
+  let cH ← runOneClaimStr name opbStr proofStr
+  if cH != expected then
+    throw (IO.userError s!"{name}: harness claim {repr cH}, expected {repr expected}")
+
+end PBCatcher.Tests.Differential
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  let n := 3000
+  let opb := pathOPB n
+  let v : Int := ((n + 1) / 2 : Nat)
+  let w := pathWitness n
+  claimBoth "longwit_sat" opb (footerProof (n - 1) s!"conclusion SAT :{w}") (some .sat)
+  claimBoth "longwit_sat_dup" opb
+    (footerProof (n - 1) s!"conclusion SAT :{pathWitness n false " ~x1 x2 x2"}") (some .sat)
+  claimBoth "longwit_sat_bad" opb
+    (footerProof (n - 1) s!"conclusion SAT :{pathWitness n true}") none
+  claimBoth "longwit_bounds" opb
+    (footerProof (n - 1) s!"conclusion BOUNDS 0 : 1 {v} :{w}") (some (.bounds (some 0) (some v)))
+  claimBoth "longwit_bounds_ub_low" opb
+    (footerProof (n - 1) s!"conclusion BOUNDS 0 : 1 {v - 1} :{w}") none
+  claimBoth "longwit_bounds_bad" opb
+    (footerProof (n - 1) s!"conclusion BOUNDS 0 : 1 {v} :{pathWitness n true}") none
+  IO.println s!"long witnesses ({n} literals): proofClaim? = proofClaimFast? on 6 proofs"

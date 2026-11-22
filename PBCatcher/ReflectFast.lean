@@ -1434,9 +1434,71 @@ def checkProofBoolFast (constrs : Array Constr) (numVars : Nat)
       hasFUnsatConclusion proofData.steps finalState
     | none => false
 
+/-! ### Conclusion claims with the hash-set solution check
+
+`conclusionClaim` checks a witness `conclusion SAT : lits` (and the
+upper-bound witness of `conclusion BOUNDS … ub : lits`) with `checkSolution`,
+whose valuation `solValuation` looks a variable up in the literal list: time
+(formula size) × (witness length). The functions below are `satOk`,
+`upperBoundOk` and `conclusionClaim` with `checkSolution` replaced by
+`checkSolutionF`, the hash-set check of the `sol` steps
+(`checkSolutionValsF`); `StepRefine.conclusionClaimF_eq` proves them equal. -/
+
+/-- Mirrors `checkSolution` (`checkSolutionValsF` with an empty second
+objective). -/
+def checkSolutionF (F : Array Constr) (obj : Objective)
+    (lits : List PBCatcher.OPBLit) : Option Nat :=
+  (checkSolutionValsF F obj [] lits).map (·.1)
+
+/-- Mirrors `satOk`. -/
+def satOkF (F : Array Constr) (obj : Objective) (bestWit : Option Int)
+    (lits : Option (List PBCatcher.OPBLit)) : Bool :=
+  match lits with
+  | none => bestWit.isSome
+  | some ls => (checkSolutionF F obj ls).isSome
+
+/-- Mirrors `upperBoundOk`. -/
+def upperBoundOkF (F : Array Constr) (obj : Objective) (offset : Int)
+    (bestWit : Option Int) (ub : Option Int)
+    (lits : Option (List PBCatcher.OPBLit)) : Bool :=
+  match ub with
+  | none => true
+  | some u =>
+    match lits with
+    | none => match bestWit with
+      | none => false
+      | some b => decide (b ≤ u)
+    | some ls => match checkSolutionF F obj ls with
+      | none => false
+      | some val => decide ((val : Int) + offset ≤ u)
+
+/-- Mirrors `conclusionClaim`. -/
+def conclusionClaimF (getC : Nat → Option Constr) (F : Array Constr)
+    (ctx : ConclCtx) : PBCatcher.ProofStep → Option Claim
+  | .conclusion id =>
+    match getC id with
+    | some c =>
+      if c.isContra then
+        match ctx.best with
+        | none => some .unsat
+        | some _ => none
+      else none
+    | none => none
+  | .conclusionSat lits =>
+    if satOkF F ctx.objective ctx.bestWit lits then some .sat else none
+  | .conclusionBounds lb hint ub lits =>
+    if lowerBoundOk getC ctx.curObj ctx.curOffset ctx.best (boundOpt lb)
+        hint &&
+        upperBoundOkF F ctx.objective ctx.offset ctx.bestWit (boundOpt ub)
+          lits then
+      some (.bounds (boundOpt lb) (boundOpt ub))
+    else none
+  | _ => none
+
 /-- Runtime implementation of `PBCatcher.Reflect.proofClaim?`: the fast step
-loop, then the shared `conclusionClaim` on the final state (database
-entries converted back with `fromFConstr`). -/
+loop, then `conclusionClaimF` (the claim check of `conclusionClaim` with the
+hash-set solution check) on the final state (database entries converted back
+with `fromFConstr`). -/
 def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
@@ -1454,7 +1516,7 @@ def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
       match lastFooter proofData.steps with
       | some (o, step) =>
         if outputClaimOk ctx o then
-          conclusionClaim (fun id => (s.db[id]?).map fromFConstr) constrs ctx
+          conclusionClaimF (fun id => (s.db[id]?).map fromFConstr) constrs ctx
             step
         else none
       | none => none
