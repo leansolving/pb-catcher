@@ -303,7 +303,7 @@ def main():
             l = proof_lines(inst['kernel'])
 
             lean_code = (
-                'import PBCatcher.Reflect\n'
+                'import PBCatcher.ReflectCmd\n'
                 f'veripb_reflect bench\n'
                 f'  "{inst["opb"]}"\n'
                 f'  "{inst["kernel"]}"\n'
@@ -370,7 +370,7 @@ def main():
             l = proof_lines(kernel)
 
             lean_code = (
-                'import PBCatcher.Reflect\n'
+                'import PBCatcher.ReflectCmd\n'
                 'set_option maxRecDepth 200000\n'
                 'set_option maxHeartbeats 800000\n'
                 f'veripb_reflect bench\n'
@@ -424,7 +424,7 @@ def main():
                 continue
 
             lean_code = (
-                'import PBCatcher.Reflect\n'
+                'import PBCatcher.ReflectCmd\n'
                 'set_option maxRecDepth 200000\n'
                 'set_option maxHeartbeats 800000\n'
                 f'veripb_reflect bench\n'

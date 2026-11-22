@@ -6,7 +6,7 @@ Authors: Stefan Szeider
 import Lean
 import Std
 import PBCatcher.PseudoBoolean
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 import PBCatcher.IndependentSet
 
 /-!
@@ -148,8 +148,8 @@ open Lean Lean.Meta Lean.Elab Lean.Elab.Command
 /-- `vertex_cover_reflect name g k "proof.pbp"`: the vertex cover number `k`
 of `g` from one VeriPB optimization proof of `min: +1 x_1 ... +1 x_n` over
 the edge constraints (`conclusion BOUNDS k : id k : solution`), by native
-evaluation of `checkProofClaimBool`; `edgesInRange g` is checked by `decide`.
-This records a per-use axiom `checkProofClaimBool ... = true`
+evaluation of the fast claim checker (`mkClaimProof`); `edgesInRange g` is checked by `decide`.
+This records a per-use axiom `Fast.checkProofClaimBoolFast ... = true`
 (`_native.vertex_cover_reflect.ax_*`, the same mechanism as `native_decide`;
 see `mkFormulaUnsatProof`). -/
 elab "vertex_cover_reflect " n:ident ppSpace gExpr:term:max

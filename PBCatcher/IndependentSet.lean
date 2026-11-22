@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Independent Set Encoding
@@ -400,22 +400,13 @@ elab "independent_set_reflect " n:ident ppSpace gExpr:term:max
     -- Build Exprs symbolically (native_decide evaluates at compile time)
     let constrsExpr := mkApp2 (mkConst ``encode) gVal targetVal
     let numVarsExpr := mkApp (mkConst ``Graph.numVerts) gVal
-    let proofStrExpr := mkStrLit proofStr
-    -- checkProofBool (encode g target) numVerts proofStr
-    let checkExpr := mkApp5 (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `independent_set_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    -- checkProof_sound → formulaUnsat (encode g target)
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `independent_set_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     -- no_large_indset_of_unsat → ¬hasIndependentSet g target
     let finalProof := mkApp3 (mkConst ``no_large_indset_of_unsat)
       gVal targetVal unsatProof
@@ -504,7 +495,8 @@ theorem independenceNumber_of_bounds (g : Graph) (k : Nat)
 /-- `independent_set_opt_reflect name g k "proof.pbp"`: the independence
 number `k` of `g` from one VeriPB optimization proof of
 `min: -1 x_1 ... -1 x_n` over the edge constraints (`conclusion BOUNDS
-−k : id −k : solution`), by native evaluation of `checkProofClaimBool`. This records a per-use axiom `checkProofClaimBool ... = true` (`_native.independent_set_opt_reflect.ax_*`, the same mechanism as `native_decide`; see `mkFormulaUnsatProof`). -/
+−k : id −k : solution`), by native evaluation of the fast claim checker
+(`mkClaimProof`). This records a per-use axiom `Fast.checkProofClaimBoolFast ... = true` (`_native.independent_set_opt_reflect.ax_*`, the same mechanism as `native_decide`; see `mkFormulaUnsatProof`). -/
 elab "independent_set_opt_reflect " n:ident ppSpace gExpr:term:max
     ppSpace kTerm:num ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId

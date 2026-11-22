@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Langford Pairing Encoding
@@ -518,20 +518,13 @@ elab "langford_reflect " nm:ident ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit (numVars n)
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp (mkConst ``encode) nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5 (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `langford_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `langford_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     -- Build hn : 0 < n proof
     if n == 0 then throwError "n must be positive"
     let ltType := mkApp4 (mkConst ``LT.lt [.zero])

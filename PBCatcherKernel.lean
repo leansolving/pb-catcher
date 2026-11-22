@@ -16,6 +16,7 @@ import PBCatcher.NormalizeFRefine
 import PBCatcher.FConstrRefine
 import PBCatcher.IndexRefine
 import PBCatcher.StepRefine
+import PBCatcher.ReflectCmd
 
 -- Tests (kernel rules + reflection checker)
 import PBCatcher.Tests.Basic

@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Van der Waerden Encoding
@@ -304,21 +304,13 @@ elab "vdw_reflect " nm:ident ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit (n + 1)
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp (mkConst ``encode) nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `vdw_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `vdw_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     let finalProof := mkApp2
       (mkConst ``no_ap_free_of_unsat)
       nExpr unsatProof
@@ -535,21 +527,13 @@ elab "vdwk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit (n + 1)
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp2 (mkConst ``encodeK) kExpr nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `vdwk_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `vdwk_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     -- Build hk : 1 ≤ k
     if k == 0 then throwError "k must be positive"
     let hkType := mkApp4 (mkConst ``LE.le [.zero])

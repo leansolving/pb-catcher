@@ -3,12 +3,13 @@ Copyright (c) 2026 Stefan Szeider. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Stefan Szeider
 -/
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Reflection-based Checker Tests
 
-Test the reflection-based checker (`checkProofBool` + native evaluation)
+Test the reflection-based checker (`veripb_reflect`: native evaluation of
+the fast checker, rewritten to the verified `checkProofBool`)
 on a small OPB instance with VeriPB kernel proof.
 -/
 

@@ -11,17 +11,17 @@ import PBCatcher.IndexRefine
 
 The verified checker `PBCatcher.Reflect.checkProofBool` and
 `PBCatcher.Reflect.proofClaim?` (step loop `execStepsFuel`, `Reflect.lean`)
-carry `@[implemented_by Fast.checkProofBoolFast]` and
-`@[implemented_by Fast.proofClaimFast?]`: compiled code, and so every native
-evaluation by `veripb_reflect` (the `nativeEqTrue` axiom), runs the
-array-based fast checker of `ReflectFast.lean` (step loop `execFStepsFuel`).
-The attribute affects compiled code only; the logical definitions are the
-verified ones. This file proves, for all inputs,
+has a soundness proof; the theorem-producing commands (`ReflectCmd.lean` and
+the application modules) natively evaluate the array-based fast checker of
+`ReflectFast.lean` (step loop `execFStepsFuel`) under its own name. This file
+proves, for all inputs,
 
 * `checkProofBoolFast_eq : Fast.checkProofBoolFast constrs numVars objective names proofStr =
   checkProofBool constrs numVars objective names proofStr`,
 * `proofClaimFast?_eq : Fast.proofClaimFast? constrs numVars objective offset names proofStr =
   proofClaim? constrs numVars objective offset names proofStr`,
+* `checkProofClaimBoolFast_eq` (the Boolean claim entry points, from
+  `proofClaimFast?_eq`),
 
 from the loop simulation `execStepsFuel_rel` (from states related by
 `StateRel`, both loops fail or both succeed with related states), the
@@ -34,13 +34,16 @@ simulations of the subproof drivers and checks (`processRedItems_rel`,
 constraint-level and index-level equations come from `ReflectFastRefine.lean`,
 `NormalizeFRefine.lean`, `FConstrRefine.lean` and `IndexRefine.lean`.
 
-**What this establishes.** The function the compiler is told to run in place
-of `checkProofBool` (resp. `proofClaim?`) is equal, as a Lean function, to the
-verified definition, so the verdict of a native evaluation of the fast code is
-the verdict of the verified checker, whose soundness `checkProof_sound`
-proves. The only other project-level `@[implemented_by]` on this path,
-`normalizeConstr` → `normalizeConstrFast`, is covered by
-`NormRefine.normalizeConstrFast_eq`.
+**What this establishes.** The fast checker is equal, as a Lean function, to
+the verified definition. Every produced theorem uses this inside its proof
+term: the native axiom states `Fast.checkProofBoolFast … = true` (or
+`Fast.checkProofClaimBoolFast … = true`), `checkProofBoolFast_eq` (or
+`checkProofClaimBoolFast_eq`) rewrites it to the statement about the verified
+checker, and `checkProof_sound` (or `checkProofClaim_sound`) concludes; the
+kernel checks each step. The one project-level `@[implemented_by]` that the
+compiled fast code reaches, `normalizeConstr` → `normalizeConstrFast`, is
+covered by `NormRefine.normalizeConstrFast_eq`, which is not part of the
+produced proof terms.
 
 **What it does not establish.** The Lean compiler, the runtime (including
 the C implementations of `Array`, `ByteArray`, `String` and `Nat`
@@ -1983,5 +1986,14 @@ theorem proofClaimFast?_eq (constrs : Array Constr) (numVars : Nat) (objective :
     · simp only
       rw [conclCtx_eq hr, lookup_eq hr]
       rcases lastFooter pd.steps with _ | ⟨o, st⟩ <;> rfl
+
+/-- **`checkProofClaimBoolFast` equals `checkProofClaimBool`** on every input. -/
+theorem checkProofClaimBoolFast_eq (constrs : Array Constr) (numVars : Nat)
+    (objective : Objective) (offset : Int) (names : List (String × Nat))
+    (proofStr : String) (claim : Claim) :
+    checkProofClaimBoolFast constrs numVars objective offset names proofStr claim =
+      checkProofClaimBool constrs numVars objective offset names proofStr claim := by
+  unfold checkProofClaimBoolFast checkProofClaimBool
+  rw [proofClaimFast?_eq]
 
 end PBCatcher.Reflect.Fast.StepRefine

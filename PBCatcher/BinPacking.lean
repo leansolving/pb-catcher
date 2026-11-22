@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 import PBCatcher.IndependentSet
 
 /-!
@@ -372,20 +372,13 @@ elab "binpack_reflect " nm:ident ppSpace instTerm:term:max ppSpace proofFile:str
     let numVarsExpr := mkRawNatLit numVars
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp (mkConst ``encode) instExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5 (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `binpack_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `binpack_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     -- Build side-condition proofs via mkDecideProof
     if numBins == 0 then throwError "numBins must be positive"
     let hmType := mkApp4 (mkConst ``LT.lt [.zero])
@@ -749,9 +742,9 @@ theorem minBins_of_bounds (inst : Instance) (k : Nat) (hpos : sizesPositive inst
 /-- `binpack_opt_reflect name inst k "proof.pbp"`: `k` is the minimum number
 of bins, from one VeriPB optimization proof of `min: Σ_j y_j` over the
 `inst.numBins`-bin encoding `encodeOpt` (`conclusion BOUNDS k : id k :
-solution`), by native evaluation of `checkProofClaimBool`;
+solution`), by native evaluation of the fast claim checker (`mkClaimProof`);
 `sizesPositive inst` is checked by `decide`. This records a per-use axiom
-`checkProofClaimBool ... = true` (`_native.binpack_opt_reflect.ax_*`, the
+`Fast.checkProofClaimBoolFast ... = true` (`_native.binpack_opt_reflect.ax_*`, the
 same mechanism as `native_decide`; see `mkFormulaUnsatProof`). -/
 elab "binpack_opt_reflect " nm:ident ppSpace instTerm:term:max ppSpace kTerm:num
     ppSpace proofFile:str : command => do
