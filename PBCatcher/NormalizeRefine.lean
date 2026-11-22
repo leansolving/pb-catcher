@@ -2285,6 +2285,82 @@ theorem renCode_inj (inv : Array Nat) (P : Nat → Prop)
     rw [← renCode_div, ← renCode_div, h]
   · rw [← renCode_mod inv a, ← renCode_mod inv b, h]
 
+theorem flt_go_none (U : List Term)
+    (h : ∀ p (hp : p < U.length) r (hr : r < U.length), p < r → U[r].2 ≠ U[p].2) :
+    ∀ k s, U.length - s = k → PBCatcher.findLikeTermIdx.go s (U.drop s) = none := by
+  intro k
+  induction k with
+  | zero =>
+    intro s hk
+    rw [List.drop_eq_nil_of_le (by omega)]
+    rfl
+  | succ k ih =>
+    intro s hk
+    rw [List.drop_eq_getElem_cons (by omega)]
+    rw [show U[s] = (U[s].1, U[s].2) from rfl, PBCatcher.findLikeTermIdx.go, pred_snd_eq]
+    have hf : (U.drop (s + 1)).findIdx? (fun t => t.2 == U[s].2) = none := by
+      rw [List.findIdx?_eq_none_iff]
+      intro t ht
+      rw [List.mem_iff_getElem] at ht
+      obtain ⟨r, hr, rfl⟩ := ht
+      simp only [List.getElem_drop]
+      simp only [List.length_drop] at hr
+      rw [beq_eq_false_iff_ne]; exact h s (by omega) (s + 1 + r) (by omega) (by omega)
+    rw [hf]
+    exact ih (s + 1) (by omega)
+
+/-- On zero-free arrays whose literal codes have pairwise distinct variables
+the verified normalizer is the identity. -/
+theorem R_arr_distinct (cs ls : Array Nat) (d : Nat)
+    (hnz : ∀ t ∈ decA cs ls, lv t = true)
+    (hvar : ∀ p q, p < q → q < cs.size → ls[p]! / 2 ≠ ls[q]! / 2) :
+    R (decA cs ls) d = ⟨decA cs ls, d⟩ := by
+  apply R_fix
+  · rw [findZeroIdx_none_iff]
+    intro t ht
+    have := hnz t ht
+    simpa [lv] using this
+  · apply fvc_none
+    intro p hp r hr hpr
+    simp only [decA_length, decA_getElem, ne_eq] at hp hr ⊢
+    rw [← litOfCode_xor]
+    intro e
+    have e' := litOfCode_inj e
+    apply hvar p r hpr hr
+    rw [e', xor_one_div]
+  · apply flt_go_none _ _ _ 0 rfl
+    intro p hp r hr hpr
+    simp only [List.length_map, List.length_range, List.getElem_map, List.getElem_range,
+      ne_eq] at hp hr ⊢
+    intro e
+    exact hvar p r hpr hr (by rw [litOfCode_inj e])
+
+/-- `renIdentity ds k` means: every position from `k` on has its own number. -/
+theorem renIdentity_spec (ds : Array Nat) (k : Nat) (h : renIdentity ds k = true) :
+    ∀ p, k ≤ p → p < ds.size → ds[p]! / 2 = p := by
+  rw [renIdentity] at h
+  by_cases hk : k < ds.size
+  · rw [dif_pos hk] at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    intro p hp1 hp2
+    by_cases e : p = k
+    · subst e; exact h.1
+    · exact renIdentity_spec ds (k + 1) h.2 p (by omega) hp2
+  · intro p hp1 hp2; omega
+termination_by ds.size - k
+
+/-- A dense renaming that is the identity on variable numbers shows that the
+variables of `ls` are pairwise distinct. -/
+theorem denseRename_distinct (ls ds inv : Array Nat) (hR : denseRename ls = some (ds, inv))
+    (hid : renIdentity ds 0 = true) :
+    ∀ p q, p < q → q < ls.size → ls[p]! / 2 ≠ ls[q]! / 2 := by
+  obtain ⟨hds, -, h3⟩ := denseRename_spec ls ds inv hR
+  have hI := renIdentity_spec ds 0 hid
+  intro p q hpq hq e
+  have := h3 p q (by omega) hq e
+  rw [hI p (Nat.zero_le _) (by omega), hI q (Nat.zero_le _) (by omega)] at this
+  omega
+
 theorem normalizeArraysCore_eq (coeffs lits : Array Nat) (deg : Nat)
     (_hs : coeffs.size = lits.size) :
     Enc4 (normalizeArraysCore coeffs lits deg) (R (decA coeffs lits) deg) := by
@@ -2301,6 +2377,13 @@ theorem normalizeArraysCore_eq (coeffs lits : Array Nat) (deg : Nat)
   · exact normDense_eq cs ls deg (maxLit + 2) _ (fun k => by have := hmax k; omega) hA1
   · split
     · rename_i ds inv hR
+      split
+      · rename_i hid
+        have hnz : ∀ t ∈ decA cs ls, lv t = true := by
+          rw [hA2]; exact filter_live_all _
+        rw [R_arr_distinct cs ls deg hnz
+          (fun p q hpq hq => denseRename_distinct ls ds inv hR hid p q hpq (by omega))]
+        exact ⟨hA1, rfl, rfl⟩
       have hB := denseRename_bound ls ds inv hR
       obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
       obtain ⟨e1, e2, e3⟩ := normDense_eq cs ds deg (2 * ls.size + 3) _

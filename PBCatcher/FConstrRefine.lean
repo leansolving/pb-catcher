@@ -540,19 +540,35 @@ theorem normalizeArraysCore_blk (coeffs lits : Array Nat) (deg : Nat)
     (_hs : coeffs.size = lits.size) (hb : (normalizeArraysCore coeffs lits deg).2.2.2 = true) :
     IsBlkL (decA (normalizeArraysCore coeffs lits deg).1
       (normalizeArraysCore coeffs lits deg).2.1) := by
-  obtain ⟨hA1, -⟩ := phaseA_spec coeffs lits
+  obtain ⟨hA1, hA2⟩ := phaseA_spec coeffs lits
   have hmax := normPhaseA_maxLit coeffs lits
   revert hb
   unfold normalizeArraysCore
   split
   rename_i cs ls maxLit hA
-  rw [hA] at hA1 hmax
-  simp only at hA1 hmax
+  rw [hA] at hA1 hA2 hmax
+  simp only at hA1 hA2 hmax
   dsimp only
   split
   · exact normDense_blk cs ls deg (maxLit + 2) _ (fun k => by have := hmax k; omega)
   · split
     · rename_i ds inv hR
+      split
+      · rename_i hid
+        intro _
+        have hd := denseRename_distinct ls ds inv hR hid
+        refine ⟨fun t ht => ?_, ?_⟩
+        · rw [hA2] at ht
+          have := filter_live_all _ t ht
+          simpa [lv] using this
+        · rw [List.pairwise_iff_getElem]
+          intro p r hp hr hpr
+          simp only [List.length_map, decA_length] at hp hr
+          simp only [List.getElem_map, decA_getElem]
+          refine ⟨fun e => hd p r hpr (by omega) ?_, fun e => hd p r hpr (by omega) ?_⟩
+          · rw [litOfCode_inj e]
+          · rw [← litOfCode_xor] at e
+            rw [litOfCode_inj e, xor_one_div]
       have hB := denseRename_bound ls ds inv hR
       obtain ⟨hds, -, -⟩ := denseRename_spec ls ds inv hR
       have hL1 : ∀ k : Nat, ds[k]! + 1 < 2 * ls.size + 3 := fun k => by have := hB k; omega

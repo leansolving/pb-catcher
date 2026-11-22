@@ -1795,6 +1795,13 @@ theorem denseRename_bound (ls ds inv : Array Nat) (h : denseRename ls = some (ds
 pairwise scan instead of renaming them first. -/
 def normRenameMinLen : Nat := 32
 
+/-- `true` iff every renamed code from position `k` on has the variable
+number of its own position, that is, each variable occurs once (the
+renaming numbers variables by first occurrence). -/
+def renIdentity (ds : Array Nat) (k : Nat) : Bool :=
+  if _ : k < ds.size then ds[k]! / 2 == k && renIdentity ds (k + 1) else true
+termination_by ds.size - k
+
 /-- `true` iff the literal codes below `L` are dense enough for scratch
 arrays of size `L` in a constraint with `n` terms (no renaming): `L` at most
 `n² + 8` (as before the renaming existed) and at most `16 n + 256`. -/
@@ -1811,7 +1818,9 @@ the codes are dense (`normDenseOk`), `normDense` runs on the arrays
 directly; otherwise it runs on the densely renamed codes (`denseRename`)
 and the output codes are mapped back, so the time is linear in the number
 of terms (plus the renaming: a hash table, or below `renScanMaxLen` terms a
-quadratic scan without allocation) whatever the variable range. The general
+quadratic scan without allocation) whatever the variable range. When the
+renaming shows that every variable occurs once (`renIdentity`), the
+zero-free arrays are returned as they are. The general
 algorithm `normalizeArraysGeneral` (O(n²) per pass, at most `4n + 1` passes)
 runs only after a cancellation blocked by the degree guard and if the check
 of the renaming fails (which the renaming rules out).
@@ -1830,6 +1839,9 @@ def normalizeArraysCore (coeffs lits : Array Nat) (degree : Nat) :
     else
       match hR : denseRename ls with
       | some (ds, inv) =>
+        -- every variable occurs once: no zero, no repeated literal, no
+        -- complementary pair, so the input is already normalized (a block)
+        if renIdentity ds 0 then (cs, ls, degree, true) else
         match normDense cs ds degree (2 * ls.size + 3)
           (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) with
         | (outC, outD, d', b) => (outC, outD.map (renCode inv), d', b)

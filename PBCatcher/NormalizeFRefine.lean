@@ -75,30 +75,6 @@ theorem normalizeGeneralF_eq (c : FConstr) (hwf : FWF c) :
     ⟨(R (decA c.coeffs c.lits) c.degree).terms, (R (decA c.coeffs c.lits) c.degree).degree⟩
     from rfl, ← e2, ← e3]
 
-theorem flt_go_none (U : List Term)
-    (h : ∀ p (hp : p < U.length) r (hr : r < U.length), p < r → U[r].2 ≠ U[p].2) :
-    ∀ k s, U.length - s = k → PBCatcher.findLikeTermIdx.go s (U.drop s) = none := by
-  intro k
-  induction k with
-  | zero =>
-    intro s hk
-    rw [List.drop_eq_nil_of_le (by omega)]
-    rfl
-  | succ k ih =>
-    intro s hk
-    rw [List.drop_eq_getElem_cons (by omega)]
-    rw [show U[s] = (U[s].1, U[s].2) from rfl, PBCatcher.findLikeTermIdx.go, pred_snd_eq]
-    have hf : (U.drop (s + 1)).findIdx? (fun t => t.2 == U[s].2) = none := by
-      rw [List.findIdx?_eq_none_iff]
-      intro t ht
-      rw [List.mem_iff_getElem] at ht
-      obtain ⟨r, hr, rfl⟩ := ht
-      simp only [List.getElem_drop]
-      simp only [List.length_drop] at hr
-      rw [beq_eq_false_iff_ne]; exact h s (by omega) (s + 1 + r) (by omega) (by omega)
-    rw [hf]
-    exact ih (s + 1) (by omega)
-
 /-- On a block the verified normalizer is the identity. -/
 theorem R_block (c : FConstr) (_hwf : FWF c) (hb : BlockOn c 0 c.coeffs.size) :
     R (decA c.coeffs c.lits) c.degree = ⟨decA c.coeffs c.lits, c.degree⟩ := by
