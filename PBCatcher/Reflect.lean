@@ -16,12 +16,18 @@ import PBCatcher.ReflectFast
 This module provides a reflection-based approach to VeriPB proof verification.
 Instead of building kernel proof terms for each step, we:
 
-1. Define a checker function `checkProof : ... → Bool`
-2. Prove soundness: `checkProof = true → formula is UNSAT`
-3. Use `native_decide` to evaluate `checkProof` efficiently
+1. Define a checker function `checkProofBool : ... → Bool` (and the claim
+   checker `checkProofClaimBool`)
+2. Prove soundness: `checkProofBool ... = true → formulaUnsat ...`
+   (`checkProof_sound`, `checkProofClaim_sound`)
+3. Evaluate the fast checker `Fast.checkProofBoolFast` natively with
+   `Lean.Meta.nativeEqTrue` and rewrite the resulting axiom with the proved
+   equality `Fast.StepRefine.checkProofBoolFast_eq`; the commands that do
+   this are in `PBCatcher.ReflectCmd`
 
 This approach scales much better than explicit Expr construction because:
-- The kernel proof term is tiny (just the soundness theorem + native_decide)
+- The kernel proof term is small (the soundness theorem, the equality and
+  the evaluation axiom)
 - The heavy computation runs as compiled Lean code, not kernel reduction
 - Memory usage is bounded by the checker state, not accumulated Expr nodes
 
@@ -6258,13 +6264,6 @@ theorem checkProofClaim_sound (constrs : Array Constr) (numVars : Nat)
   proofClaim?_sound constrs numVars objective offset names proofStr claim
     (of_decide_eq_true h)
 
-/-! ## Decidable instance for native_decide -/
-
-instance (constrs : Array Constr) (numVars : Nat) (objective : Objective)
-    (names : List (String × Nat)) (proofStr : String) :
-    Decidable (checkProofBool constrs numVars objective names proofStr = true) :=
-  inferInstance
-
 /-! ## Elaboration command using reflection -/
 
 open Lean Lean.Meta Lean.Elab Lean.Elab.Command
@@ -6319,20 +6318,20 @@ def mkNamesExpr (names : List (String × Nat)) : MetaM Expr := do
       (mkConst ``Nat) (mkStrLit s) (mkRawNatLit i))
 
 /-- `Expr` of a claim. -/
-def mkClaimExpr : Claim → Expr
+protected def mkClaimExpr : Claim → Expr
   | .unsat => mkConst ``Claim.unsat
   | .sat => mkConst ``Claim.sat
   | .bounds lb ub => mkApp2 (mkConst ``Claim.bounds) (toExpr lb) (toExpr ub)
 
 /-- Statement of a claim: `Claim.holds` unfolded one step. -/
-def claimTypeExpr (constrsExpr objExpr offsetExpr : Expr) : Claim → Expr
+protected def claimTypeExpr (constrsExpr objExpr offsetExpr : Expr) : Claim → Expr
   | .unsat => mkApp (mkConst ``formulaUnsat) constrsExpr
   | .sat => mkApp (mkConst ``formulaSatisfiable) constrsExpr
   | .bounds lb ub => mkAppN (mkConst ``formulaBounds)
       #[constrsExpr, objExpr, offsetExpr, toExpr lb, toExpr ub]
 
 /-- The last `conclusion` line of a proof text is `conclusion UNSAT`. -/
-def lastConclusionIsUnsat (proofStr : String) : Bool :=
+protected def lastConclusionIsUnsat (proofStr : String) : Bool :=
   let ls := (proofStr.splitOn "\n").filterMap fun l =>
     let t := l.trimAscii.toString
     if t.startsWith "conclusion" then some t else none
@@ -6341,14 +6340,14 @@ def lastConclusionIsUnsat (proofStr : String) : Bool :=
   | none => false
 
 /-- Human-readable form of a bound. -/
-def showBound : Option Int → String
+protected def showBound : Option Int → String
   | none => "INF"
   | some v => toString v
 
 /-- A note for an `output` claim other than `NONE` in the proof text: the
 claim about the output formula is not certified (the theorem is the
 conclusion's; `outputClaimOk` checks the bound side only). -/
-def outputClaimNote (proofStr : String) : String :=
+protected def outputClaimNote (proofStr : String) : String :=
   let ls := (proofStr.splitOn "\n").filterMap fun l =>
     let t := l.trimAscii.toString
     if t.startsWith "output" then some t else none

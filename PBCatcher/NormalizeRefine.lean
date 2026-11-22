@@ -803,7 +803,7 @@ private theorem phaseALoop_spec (coeffs lits : Array Nat) (k : Nat) (cs ls : Arr
     rw [h2, List.take_of_length_le (by simp only [decA_length]; omega)]
 termination_by coeffs.size - k
 
-theorem phaseA_spec (coeffs lits : Array Nat) (_hs : coeffs.size = lits.size) :
+theorem phaseA_spec (coeffs lits : Array Nat) :
     (normPhaseA coeffs lits).1.size = (normPhaseA coeffs lits).2.1.size ∧
     decA (normPhaseA coeffs lits).1 (normPhaseA coeffs lits).2.1 =
       (decA coeffs lits).filter lv :=
@@ -1834,9 +1834,9 @@ def Enc4 (r : Array Nat × Array Nat × Nat × Bool) (C : Sat.PB.Constr) : Prop 
   r.1.size = r.2.1.size ∧ decA r.1 r.2.1 = C.terms ∧ r.2.2.1 = C.degree
 
 theorem normalizeArraysCore_eq (coeffs lits : Array Nat) (deg : Nat)
-    (hs : coeffs.size = lits.size) :
+    (_hs : coeffs.size = lits.size) :
     Enc4 (normalizeArraysCore coeffs lits deg) (R (decA coeffs lits) deg) := by
-  obtain ⟨hA1, hA2⟩ := phaseA_spec coeffs lits hs
+  obtain ⟨hA1, hA2⟩ := phaseA_spec coeffs lits
   have hmax := normPhaseA_maxLit coeffs lits
   unfold normalizeArraysCore
   split

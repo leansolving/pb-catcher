@@ -24,14 +24,21 @@ that `Lean.Meta.nativeEqTrue` records after evaluating the fast checker
 (`ReflectFast.lean`, compiled into the precompiled library `PBCatcherReflect`)
 natively. The native evaluation is about the function that is compiled and
 run, under its own name; the kernel checks the equality with the verified
-checker (`StepRefine.lean`) and the soundness theorem (`Reflect.lean`).
+checker (`StepRefine.lean`) and the soundness theorem (`Reflect.lean`). One
+project-level `@[implemented_by]` remains on the compiled path: the fast
+checker calls `normalizeConstr`, which runs `normalizeConstrFast`; their
+equality is proved by `NormRefine.normalizeConstrFast_eq`, a theorem beside
+the produced theorems, not part of their proof terms.
 
 This module is not precompiled: it imports the refinement proofs
 (`PBCatcher.StepRefine`), which belong to the library `PBCatcher`, and a
 precompiled module must not import a module of another library (see the
-comment in `lakefile.toml`). The commands are cheap; the work they trigger
-(OPB parsing, building the constraint array, the checker itself) runs in the
-precompiled modules.
+comment in `lakefile.toml`). The commands are cheap; OPB parsing and the
+checker functions run in the precompiled modules. The closed term handed to
+native evaluation (the constraint array literal, or an application's
+`encode …` term, applied to the checker) is compiled by `nativeEqTrue`
+itself as an auxiliary definition, and that definition calls the
+precompiled checker.
 
 Downstream projects that build their own `formulaUnsat` theorems import this
 module (or `PBCatcher`) and call `PBCatcher.Reflect.mkFormulaUnsatProof`.
@@ -113,7 +120,7 @@ def mkClaimProof (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : 
   let namesExpr ← if names.isEmpty then pure emptyNamesExpr
     else mkNamesExpr names
   let args := #[constrsExpr, numVarsExpr, objExpr, offsetExpr, namesExpr,
-    mkStrLit proofStr, mkClaimExpr claim]
+    mkStrLit proofStr, Reflect.mkClaimExpr claim]
   let fastExpr := mkAppN (mkConst ``Fast.checkProofClaimBoolFast) args
   match ← Lean.Meta.nativeEqTrue tacName fastExpr (axiomDeclRange? := ref?) with
   | .success ax =>
@@ -160,22 +167,30 @@ elab "veripb_reflect " n:ident
     let objExpr ← mkObjectiveExpr objective
     let offsetExpr := toExpr offset
     let register (type value : Expr) (what : String) : TermElabM Unit := do
-      addAndCompile <| Declaration.thmDecl {
-        name
-        levelParams := []
-        type := type
-        value := value
-      }
+      -- type-check the proof term in `MetaM` first, then add it with the
+      -- kernel check run synchronously (`Elab.async` off), so that
+      -- "Registered" is printed only after the kernel accepted the theorem
+      Meta.check value
+      unless ← isDefEq (← inferType value) type do
+        throwError "veripb_reflect: proof term does not have the stated type {type}"
+      withOptions (Elab.async.set · false) do
+        addAndCompile <| Declaration.thmDecl {
+          name
+          levelParams := []
+          type := type
+          value := value
+        }
       Lean.logInfo m!"Registered {name} : {what} (checked via reflection)"
     let maxNote := (if fromMax then
       " [max: objective, bounds on its negation]" else "") ++
-      outputClaimNote proofStr
-    -- UNSAT without solution logging: the `checkProofBool` path
-    if lastConclusionIsUnsat proofStr then
+      Reflect.outputClaimNote proofStr
+    -- UNSAT without solution logging: the fast path through
+    -- `Fast.checkProofBoolFast` (`mkFormulaUnsatProof?`)
+    if Reflect.lastConclusionIsUnsat proofStr then
       if let some proof ← mkFormulaUnsatProof? `veripb_reflect
           constrsExpr numVarsExpr proofStr (some (← getRef)) objExpr inst.names then
         register (mkApp (mkConst ``formulaUnsat) constrsExpr) proof
-          ("formulaUnsat" ++ outputClaimNote proofStr)
+          ("formulaUnsat" ++ Reflect.outputClaimNote proofStr)
         return
       -- rejected: `proofClaimFast?` below rejects it too (`hasUnsatConclusion`
       -- and the `.unsat` claim use the same footer rule; they can only
@@ -187,10 +202,11 @@ elab "veripb_reflect " n:ident
       let proof ← mkClaimProof `veripb_reflect constrsExpr numVarsExpr objExpr
         offsetExpr proofStr claim (ref? := some (← getRef)) (names := inst.names)
       let what := match claim with
-        | .unsat => "formulaUnsat" ++ outputClaimNote proofStr
-        | .sat => "formulaSatisfiable" ++ outputClaimNote proofStr
+        | .unsat => "formulaUnsat" ++ Reflect.outputClaimNote proofStr
+        | .sat => "formulaSatisfiable" ++ Reflect.outputClaimNote proofStr
         | .bounds lb ub =>
-          s!"formulaBounds, {showBound lb} ≤ objective ≤ {showBound ub}{maxNote}"
-      register (claimTypeExpr constrsExpr objExpr offsetExpr claim) proof what
+          s!"formulaBounds, {Reflect.showBound lb} ≤ objective ≤ \
+            {Reflect.showBound ub}{maxNote}"
+      register (Reflect.claimTypeExpr constrsExpr objExpr offsetExpr claim) proof what
 
 end PBCatcher.Reflect

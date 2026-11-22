@@ -16,7 +16,8 @@ step function `execStepsFuel` and the fast step function
 `Fast.execFStepsFuel` side by side, one proof step at a time, and
 requires identical constraint databases (ids, terms in order, degrees) after
 every step. The verified pipeline itself uses `normalizeConstr`, whose
-runtime replacement is checked separately in `Tests/Normalize.lean`.
+runtime replacement `normalizeConstrFast` is proved equal to it
+(`NormRefine.normalizeConstrFast_eq`) and also tested in `Tests/Normalize.lean`.
 
 The same harness on the large `applications/` proofs (up to Paley(101),
 62,922 steps) is run before releases; see `applications/difftest.lean`.
@@ -304,8 +305,9 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
     runOne n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
   -- Hand-written tests for the T3 statements (Tests/data/t3). Every accepted
   -- proof is accepted by VeriPB 3.0.1 and CakePB (core_range: VeriPB only,
-  -- CakePB cannot parse `core range`); every rejected one is rejected by
-  -- CakePB, and by VeriPB except where noted.
+  -- CakePB cannot parse `core range`; delc_s2c_wit: CakePB only, VeriPB
+  -- rejects it); every rejected one is rejected by CakePB, and by VeriPB
+  -- except where noted.
   let t := d ++ "t3/"
   for (o, n) in [("base4", "ia_ok"),          -- ia: weaker, scaled, extra literals, saturation
       ("base4", "delc_ok"),                   -- core id, checked delc with qed shortcut / proofgoal #1
@@ -613,8 +615,8 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 -- interactions of the dominance statements (Tests/data/inter, design §7 B4;
 -- notes testcampaign/p3/tests2/NOTES.md). Verdicts of VeriPB 3.0.1 / CakePB
 -- in the comments; PBLean agrees with CakePB everywhere except c1_red and
--- c1_dom (PARITY C1, accept side) and goalid_01_dom, goalid_02_red (PARITY B3,
--- reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
+-- c1_dom (PARITY C1, accept side) and goalid_01_dom, goalid_02_red,
+-- goalid_03_obj (PARITY B3, reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   let it := "PBCatcher/Tests/data/inter/"
@@ -678,6 +680,9 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       ("sym4", "goalid_01_dom", 3),             -- (f) order goal written `#01`: PARITY B3
                                                 -- (CakePB accepts, VeriPB rejects at parse time)
       ("red3", "goalid_02_red", 3),             -- (f) red order goal written `#02`: PARITY B3
+      ("wobj6", "goalid_03_obj", 5),            -- (f) soli_dom_obj with the objective goal
+                                                -- written `#03`: PARITY B3 (CakePB accepts,
+                                                -- VeriPB rejects at parse time)
       ("ou5", "obju_dom_noobju", 4),            -- (g) the OLD objective's goal #3 needs a proof
                                                 -- (CakePB rejects, VeriPB autoproves)
       ("sym4", "s2c_twodom_on", 6),             -- (h) deld of the second dom's result under s2c

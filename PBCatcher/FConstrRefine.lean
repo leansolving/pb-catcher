@@ -419,10 +419,10 @@ theorem mergeFirst_blk (U : List Term) (hlv : ∀ t ∈ U, lv t = true) (hnc : N
 
 /-- When `normalizeArraysCore` reports a block, its output is a block. -/
 theorem normalizeArraysCore_blk (coeffs lits : Array Nat) (deg : Nat)
-    (hs : coeffs.size = lits.size) (hb : (normalizeArraysCore coeffs lits deg).2.2.2 = true) :
+    (_hs : coeffs.size = lits.size) (hb : (normalizeArraysCore coeffs lits deg).2.2.2 = true) :
     IsBlkL (decA (normalizeArraysCore coeffs lits deg).1
       (normalizeArraysCore coeffs lits deg).2.1) := by
-  obtain ⟨hA1, hA2⟩ := phaseA_spec coeffs lits hs
+  obtain ⟨hA1, hA2⟩ := phaseA_spec coeffs lits
   have hmax := normPhaseA_maxLit coeffs lits
   revert hb
   unfold normalizeArraysCore
