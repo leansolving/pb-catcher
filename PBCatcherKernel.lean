@@ -26,3 +26,4 @@ import PBCatcher.Tests.Normalize
 import PBCatcher.Tests.Differential
 import PBCatcher.Tests.FastConstr
 import PBCatcher.Tests.ParseV3
+import PBCatcher.Tests.OPBParse
