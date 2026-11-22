@@ -1685,4 +1685,226 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
             · exact nsum_eq neg cN nsum
             · exact psum_eq neg cN psum
 
+/-- The accumulated part of a statement in the parser: `≥`-form terms
+(reversed), the sums of the negative and positive coefficients, the names seen,
+the `x<N>` bound. -/
+structure Acc where
+  acc : List Sat.PB.Term
+  nsum : Nat
+  psum : Nat
+  seen : List String
+  maxX : Nat
+
+/-- The parser's step over one raw term. -/
+def stepAcc (base : Nat) (A : Acc) (t : RawTerm) : Acc :=
+  { acc := normTerm t.coeff (t.lit (idxB base (nameStep A.seen t.name))) :: A.acc,
+    nsum := if t.coeff < 0 then A.nsum + t.coeff.natAbs else A.nsum,
+    psum := if t.coeff < 0 then A.psum else A.psum + t.coeff.natAbs,
+    seen := nameStep A.seen t.name,
+    maxX := xStep A.maxX t.name }
+
+/-- The constraints the parser pushes at the end of a constraint line. -/
+def finishConstr (A : Acc) (r : Rel) (d : Int) : List Sat.PB.Constr :=
+  let ge : Sat.PB.Constr := ⟨A.acc.reverse, (d + A.nsum).toNat⟩
+  let le : Sat.PB.Constr := ⟨A.acc.reverse.map flipT, (A.psum - d).toNat⟩
+  match r with
+  | .ge => [ge]
+  | .le => [le]
+  | .eq => [ge, le]
+
+/-- The objective the parser stores at the end of an objective line. -/
+def finishObj (A : Acc) (isMax : Bool) (k : Int) : OPBObjective :=
+  if isMax then { terms := A.acc.reverse.map flipT, offset := -k - A.psum, fromMax := true }
+  else { terms := A.acc.reverse, offset := k - A.nsum, fromMax := false }
+
+theorem relOf_eq (k : Nat) : relOf k = if k == 0 then .ge else if k == 1 then .le else .eq := rfl
+
+theorem constrBody_word_word (w l : List Char) (ts : List Token) :
+    constrBody (.word w :: .word l :: ts) =
+      match intOf? w, litOf? l with
+      | some c, some (n, x) => (constrBody ts).map fun (rts, r, d) => (⟨c, n, x⟩ :: rts, r, d)
+      | _, _ => none := by
+  simp only [constrBody]
+  cases intOf? w <;> cases litOf? l <;> simp
+  cases constrBody ts <;> simp
+
+theorem objBody_word_word (w l : List Char) (ts : List Token) :
+    objBody (.word w :: .word l :: ts) =
+      match intOf? w, litOf? l with
+      | some c, some (n, x) => (objBody ts).map fun (rts, k) => (⟨c, n, x⟩ :: rts, k)
+      | _, _ => none := by
+  simp only [objBody]
+  cases intOf? w <;> cases litOf? l <;> simp
+  cases objBody ts <;> simp
+
+theorem intVal_eq {s : String} {a e : Nat} :
+    OPB.intVal s a e = if OPB.isNeg s a then -(OPB.digitsVal s (OPB.digitsStart s a) e 0 : Int)
+      else (OPB.digitsVal s (OPB.digitsStart s a) e 0 : Int) := rfl
+
+/-- **Statement body, constraint**: the parser's `terms` against `constrBody`. -/
+theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List Token),
+    ts.length = n → ∀ {i p : Nat}, Reads s i ts p →
+    ∀ (acc : List Sat.PB.Term) (nsum psum : Nat) (cs : Array Sat.PB.Constr)
+      (objective : Option OPBObjective) (names : Std.HashMap String Nat)
+      (order : Array (String × Nat)) (maxX : Nat) (tc : Array Sat.PB.Term) (seen : List String),
+    NamesOK base names order seen → CacheOK tc →
+    Agree (OPB.terms s base cap none i acc nsum psum cs objective names order maxX tc)
+      (constrBody ts) (fun r b => r.1 = p ∧
+        let A := b.1.foldl (stepAcc base) ⟨acc, nsum, psum, seen, maxX⟩
+        NamesOK base r.2.names r.2.order A.seen ∧ CacheOK r.2.tc ∧ r.2.maxX = A.maxX ∧
+        r.2.objective = objective ∧ r.2.constrs.toList = cs.toList ++ finishConstr A b.2.1 b.2.2)
+  | n, ts, hn, i, p, hR, acc, nsum, psum, cs, objective, names, order, maxX, tc, seen, hN, hC => by
+    cases hR with
+    | eol h1 =>
+      rw [OPB.terms.eq_def, h1]; simp [Agree, constrBody]
+    | semi h1 _ =>
+      rw [OPB.terms.eq_def, h1]; simp [Agree, constrBody]
+    | rel1 h1 hw hne hR2 =>
+      rename_i k ra e j w ts'
+      have hlt : ra < e := by
+        obtain ⟨_, _, he⟩ := hw; obtain ⟨c, cs', rfl⟩ := List.exists_cons_of_ne_nil hne
+        have := @bl_pos c cs'; omega
+      obtain ⟨hi1, hi2⟩ := hw.int
+      have hE := endStmt_reads hR2
+      rw [OPB.terms.eq_def, h1]
+      simp only [hlt, if_true]
+      by_cases hts : ts' = [.semi]
+      · subst hts
+        cases hiw : intOf? w with
+        | none =>
+          rw [hiw] at hi1
+          simp [hi1, Agree, constrBody, hiw]
+        | some d =>
+          rw [hiw] at hi1
+          simp only [if_true] at hE
+          revert hE
+          cases hes : OPB.endStmt s j with
+          | error msg => simp [Agree]
+          | ok p' =>
+            intro hE
+            simp only [Agree] at hE
+            subst hE
+            simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, hes,
+              constrBody, hiw, Option.map_some, Agree, List.foldl_nil, true_and]
+            refine ⟨hN, hC, ?_⟩
+            have hd := hi2 d hiw
+            rw [← intVal_eq] at hd
+            subst hd
+            simp only [finishConstr, relOf_eq, revFlip_eq hC, List.map_reverse]
+            split <;> (try split) <;> simp_all
+      · have hcb : constrBody (.rel (relOf k) :: .word w :: ts') = none := by
+          unfold constrBody; split <;> simp_all
+        rw [hcb]
+        simp only [hts, if_false] at hE
+        revert hE
+        cases hes : OPB.endStmt s j with
+        | ok p' => simp [Agree]
+        | error msg =>
+          intro _
+          by_cases hi : OPB.isInt s ra e
+          · simp [hi, hes, Agree]
+          · simp [hi, Agree]
+    | rel0 h1 hra hR2 =>
+      rename_i k ra e j ts'
+      rw [OPB.terms.eq_def, h1]
+      simp only [hra, Nat.lt_irrefl, if_false]
+      cases hR2 with
+      | word h2 hw hne hR3 =>
+        rename_i a e2 j2 w ts''
+        obtain ⟨hi1, hi2⟩ := hw.int
+        have hE := endStmt_reads hR3
+        simp only [h2]
+        by_cases hts : ts'' = [.semi]
+        · subst hts
+          cases hiw : intOf? w with
+          | none =>
+            rw [hiw] at hi1
+            simp [hi1, Agree, constrBody, hiw]
+          | some d =>
+            rw [hiw] at hi1
+            simp only [if_true] at hE
+            revert hE
+            cases hes : OPB.endStmt s j2 with
+            | error msg => simp [Agree]
+            | ok p' =>
+              intro hE
+              simp only [Agree] at hE
+              subst hE
+              simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, hes,
+                constrBody, hiw, Option.map_some, Agree, List.foldl_nil, true_and]
+              refine ⟨hN, hC, ?_⟩
+              have hd := hi2 d hiw
+              rw [← intVal_eq] at hd
+              subst hd
+              simp only [finishConstr, relOf_eq, revFlip_eq hC, List.map_reverse]
+              split <;> (try split) <;> simp_all
+        · have hcb : constrBody (.rel (relOf k) :: .word w :: ts'') = none := by
+            unfold constrBody; split <;> simp_all
+          rw [hcb]
+          simp only [hts, if_false] at hE
+          revert hE
+          cases hes : OPB.endStmt s j2 with
+          | ok p' => simp [Agree]
+          | error msg =>
+            intro _
+            by_cases hi : OPB.isInt s a e2
+            · simp [hi, hes, Agree]
+            · simp [hi, Agree]
+      | eol h2 => simp [h2, Agree, constrBody]
+      | semi h2 _ => simp [h2, Agree, constrBody]
+      | rel0 h2 _ _ => simp [h2, Agree, constrBody]
+      | rel1 h2 _ _ _ => simp [h2, Agree, constrBody]
+    | word h1 hw hne hR2 =>
+      rename_i a e j w ts'
+      cases hR2 with
+      | word h2 hl hne2 hR3 =>
+        rename_i a2 e2 j2 l ts''
+        have hstep := terms_step (cap := cap) (obj := none) (acc := acc) (nsum := nsum)
+          (psum := psum) (cs := cs) (objective := objective) (maxX := maxX) h1 hw h2 hl hN hC
+        rw [constrBody_word_word]
+        revert hstep
+        cases intOf? w with
+        | none => intro ⟨msg, h⟩; rw [h]; simp [Agree]
+        | some c =>
+          cases hlo : litOf? l with
+          | none => intro ⟨msg, h⟩; rw [h]; simp [Agree]
+          | some nx =>
+            obtain ⟨ng, x⟩ := nx
+            intro ⟨names', order', tc', hN', hC', heq⟩
+            simp only
+            rw [heq]
+            have hlen : ts''.length < n := by simp at hn; omega
+            have ih := terms_constr s base cap ts''.length ts'' rfl hR3
+              (normTerm c (RawTerm.lit (idxB base (nameStep seen x)) ⟨c, ng, x⟩) :: acc)
+              (if c < 0 then nsum + c.natAbs else nsum) (if c < 0 then psum else psum + c.natAbs)
+              cs objective names' order' (xStep maxX x) tc' (nameStep seen x) hN' hC'
+            revert ih
+            generalize OPB.terms s base cap none j2
+              (normTerm c (RawTerm.lit (idxB base (nameStep seen x)) ⟨c, ng, x⟩) :: acc)
+              (if c < 0 then nsum + c.natAbs else nsum) (if c < 0 then psum else psum + c.natAbs)
+              cs objective names' order' (xStep maxX x) tc' = res
+            cases constrBody ts'' with
+            | none => cases res <;> simp [Agree]
+            | some b =>
+              simp only [Option.map_some]
+              cases res with
+              | error msg => simp [Agree]
+              | ok r =>
+                simp only [Agree]
+                intro h
+                simpa [List.foldl_cons, stepAcc] using h
+      | eol h2 =>
+        rw [OPB.terms.eq_def, h1]
+        by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, constrBody]
+      | semi h2 _ =>
+        rw [OPB.terms.eq_def, h1]
+        by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, constrBody]
+      | rel0 h2 _ _ =>
+        rw [OPB.terms.eq_def, h1]
+        by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, constrBody]
+      | rel1 h2 _ _ _ =>
+        rw [OPB.terms.eq_def, h1]
+        by_cases hi : OPB.isInt s a e <;> simp [hi, h2, Agree, constrBody]
+termination_by n => n
+
 end PBCatcher.OPBRefine
