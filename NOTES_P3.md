@@ -40,4 +40,9 @@ Branch `p3` from bcd8ea9. Not pushed.
    per x-literal). All 138 .opb files: old and new parser give identical results (repr hash,
    old and new dylib). Paley(101) 619/612/618 ms (before 615/614/615). Fuzz seeds 7 and 11:
    0 failures.
+5. Final parse timing, old dylib (bcd8ea9) against final dylib, 5 alternating rounds of 7
+   parses each, laptop load 3.5 to 5: sum of the per-round minima f20 1510 / 1525 ms
+   (+1.0 %), f20n 3842 / 3831 ms (-0.3 %); best round f20 272 / 278, f20n 692 / 700 ms.
+   Within the 3 % budget; the laptop noise between rounds is about 5 %, so a cluster
+   measurement is the reliable confirmation.
 
