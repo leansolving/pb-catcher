@@ -17,6 +17,7 @@ import PBCatcher.FConstrRefine
 import PBCatcher.IndexRefine
 import PBCatcher.StepRefine
 import PBCatcher.ReflectCmd
+import PBCatcher.OPBSpecCore
 import PBCatcher.OPBSpec
 import PBCatcher.OPBSemantics
 import PBCatcher.OPBRefine

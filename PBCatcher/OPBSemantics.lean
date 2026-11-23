@@ -12,17 +12,21 @@ import PBCatcher.Reflect
 The normal form of `PBCatcher/OPBSpec.lean` §5 (nonnegative coefficients,
 `≤` negated, `=` split, the degree clamped at `0`, `max:` negated) is not part
 of the trusted specification: this file proves that it preserves the integer
-meaning of §3.
+meaning of §3 of `PBCatcher/OPBSpecCore.lean`.
 
-* `normStmt_sat_iff`: a valuation satisfies the normalized constraints of a
-  statement iff the induced assignment of the names satisfies the statement.
+* `normConstraint_sat_iff`: a valuation satisfies the normalized constraints
+  of a constraint iff the induced assignment of the names satisfies the
+  constraint.
 * `normObjective_value`: the normalized objective value plus offset is the
   objective value (negated for `max:`).
-* `varIndex_injOn`: the variable table gives distinct names distinct indices.
-* File-level corollaries (`OPBDenotes`): `formulaUnsat` of the instance means
-  that no assignment of the names satisfies all constraint lines;
-  `formulaSatisfiable` gives an assignment that does; the bound claims of
-  `Claim.holds` are bounds on the objective of the file.
+* `varIndex_injOn`: the variable table gives distinct names of the file
+  distinct indices.
+* File-level corollaries (`OPBDenotes`): `formulaUnsat` of the instance gives
+  `OPBUnsat`, `formulaSatisfiable` gives `OPBSatisfiable`, and `formulaBounds`
+  on the normalized objective gives `OPBMinBounds` for a `min:` file and
+  `OPBMaxBounds` with the signs turned for a `max:` file. A file without an
+  objective has no bounds statement (its checker objective is the constant
+  `0`).
 -/
 
 namespace PBCatcher.OPBSpec
@@ -90,52 +94,51 @@ theorem geForm_sat_iff (idx : String → Nat) (a : Sat.PB.Valuation) (ρ : Strin
   simp only [geForm, Constr.sat]
   omega
 
-/-- **Normalization preserves the meaning of a statement**: under an
+/-- **Normalization preserves the meaning of a constraint**: under an
 assignment `ρ` of the names and a valuation `a` that agrees with it through the
-index map `idx` on the names of the statement, `a` satisfies the normalized
-constraints iff `ρ` satisfies the statement over the integers. -/
-theorem normStmt_sat_iff (idx : String → Nat) (a : Sat.PB.Valuation) (ρ : String → Bool)
-    (st : Stmt) (h : ∀ t ∈ st.terms, a (idx t.name) = ρ t.name) :
-    (∀ c ∈ normStmt idx st, c.sat a) ↔ st.holds ρ := by
+index map `idx` on the names of the constraint, `a` satisfies the normalized
+constraints iff `ρ` satisfies the constraint over the integers. -/
+theorem normConstraint_sat_iff (idx : String → Nat) (a : Sat.PB.Valuation) (ρ : String → Bool)
+    (c : Constraint) (h : ∀ t ∈ c.terms, a (idx t.name) = ρ t.name) :
+    (∀ x ∈ normConstraint idx c, x.sat a) ↔ c.holds ρ := by
   have hneg : ∀ ts : List RawTerm, (∀ t ∈ ts, a (idx t.name) = ρ t.name) →
       ∀ t ∈ negTerms ts, a (idx t.name) = ρ t.name := fun ts h t ht => by
     obtain ⟨t', h1, h2⟩ := negTerms_name ts t ht
     rw [h2]; exact h t' h1
-  cases st with
-  | objective m ts k => simp [normStmt, Stmt.holds]
-  | constraint ts r d =>
-    simp only [Stmt.terms] at h
-    cases r with
-    | ge => simp [normStmt, Stmt.holds, geForm_sat_iff idx a ρ ts d h]
-    | le =>
-      simp only [normStmt, Stmt.holds, List.mem_singleton, forall_eq,
-        geForm_sat_iff idx a ρ _ _ (hneg ts h), rawSum_negTerms]
-      omega
-    | eq =>
-      simp only [normStmt, Stmt.holds, List.mem_cons, List.mem_nil_iff, or_false,
-        forall_eq_or_imp, forall_eq, geForm_sat_iff idx a ρ _ _ (hneg ts h),
-        geForm_sat_iff idx a ρ ts d h, rawSum_negTerms]
-      omega
+  obtain ⟨ts, r, d⟩ := c
+  simp only at h
+  cases r with
+  | ge => simp [normConstraint, Constraint.holds, geForm_sat_iff idx a ρ ts d h]
+  | le =>
+    simp only [normConstraint, Constraint.holds, List.mem_singleton, forall_eq,
+      geForm_sat_iff idx a ρ _ _ (hneg ts h), rawSum_negTerms]
+    omega
+  | eq =>
+    simp only [normConstraint, Constraint.holds, List.mem_cons, List.mem_nil_iff, or_false,
+      forall_eq_or_imp, forall_eq, geForm_sat_iff idx a ρ _ _ (hneg ts h),
+      geForm_sat_iff idx a ρ ts d h, rawSum_negTerms]
+    omega
 
 /-- **The normalized objective has the objective's value**: `objVal` of the
 normalized terms plus the offset is the value of `Σ coeff · [lit] + const`,
 negated for `max:`. -/
 theorem normObjective_value (idx : String → Nat) (a : Sat.PB.Valuation) (ρ : String → Bool)
-    (m : Bool) (ts : List RawTerm) (k : Int) (h : ∀ t ∈ ts, a (idx t.name) = ρ t.name) :
-    (objVal (normObjective idx (m, ts, k)).terms a : Int) +
-        (normObjective idx (m, ts, k)).offset =
-      if m then - objValue ρ ts k else objValue ρ ts k := by
+    (o : Objective) (h : ∀ t ∈ o.terms, a (idx t.name) = ρ t.name) :
+    (objVal (normObjective idx o).terms a : Int) + (normObjective idx o).offset =
+      if o.isMax then - o.value ρ else o.value ρ := by
+  obtain ⟨m, ts, k⟩ := o
+  simp only at h
   have hneg : ∀ t ∈ negTerms ts, a (idx t.name) = ρ t.name := fun t ht => by
     obtain ⟨t', h1, h2⟩ := negTerms_name ts t ht
     rw [h2]; exact h t' h1
   cases m with
   | false =>
     have he := evalSum_norm idx a ρ ts h
-    simp only [normObjective, objVal, objValue, Bool.false_eq_true, if_false]
+    simp only [normObjective, objVal, Objective.value, Bool.false_eq_true, if_false]
     omega
   | true =>
     have he := evalSum_norm idx a ρ _ hneg
-    simp only [normObjective, objVal, objValue, if_true, rawSum_negTerms] at he ⊢
+    simp only [normObjective, objVal, Objective.value, if_true, rawSum_negTerms] at he ⊢
     omega
 
 /-! ### The variable table is injective -/
@@ -367,136 +370,141 @@ theorem valOf_varIndex (sts : List Stmt) (ρ : String → Bool) {x : String}
     simp only [List.find?_eq_none] at hn
     exact absurd (by simp) (hn x hx)
 
+
 /-! ### File level -/
 
-/-- The constraints of `instanceOf sts` hold under `a` iff the agreeing
-assignment `ρ` is a solution of the statements. -/
-theorem formulaSat_iff (sts : List Stmt) (a : Sat.PB.Valuation) (ρ : String → Bool)
-    (h : ∀ x ∈ termNames sts, a (varIndex sts x) = ρ x) :
-    FormulaSat (instanceOf sts).constrs a ↔ Solution sts ρ := by
-  simp only [FormulaSat, instanceOf, List.toList_toArray, List.mem_flatMap, Solution]
+theorem constraint_mem_stmts {F : File} {c : Constraint} (hc : c ∈ F.constraints) :
+    Stmt.constraint c ∈ F.stmts := by
+  simp only [File.stmts, List.mem_append, List.mem_map]
+  exact Or.inr ⟨c, hc, rfl⟩
+
+theorem objective_mem_stmts {F : File} {o : Objective} (ho : F.objective = some o) :
+    Stmt.objective o ∈ F.stmts := by
+  simp [File.stmts, ho]
+
+/-- The constraints of `instanceOf F` hold under `a` iff the agreeing
+assignment `ρ` is a solution of the file. -/
+theorem formulaSat_iff (F : File) (a : Sat.PB.Valuation) (ρ : String → Bool)
+    (h : ∀ x ∈ termNames F.stmts, a (varIndex F.stmts x) = ρ x) :
+    FormulaSat (instanceOf F).constrs a ↔ F.Solution ρ := by
+  simp only [FormulaSat, instanceOf, List.toList_toArray, List.mem_flatMap, File.Solution]
+  have hc : ∀ c ∈ F.constraints, ∀ t ∈ c.terms, a (varIndex F.stmts t.name) = ρ t.name :=
+    fun c hc t ht => h _ (mem_termNames (constraint_mem_stmts hc) (by simpa [Stmt.terms] using ht))
   constructor
-  · intro hc st hst
-    exact (normStmt_sat_iff _ a ρ st fun t ht => h _ (mem_termNames hst ht)).mp
-      fun c hc' => hc c ⟨st, hst, hc'⟩
-  · rintro hs c ⟨st, hst, hc⟩
-    exact (normStmt_sat_iff _ a ρ st fun t ht => h _ (mem_termNames hst ht)).mpr
-      (hs st hst) c hc
+  · intro hx c hcm
+    exact (normConstraint_sat_iff _ a ρ c (hc c hcm)).mp fun x hx' => hx x ⟨c, hcm, hx'⟩
+  · rintro hs x ⟨c, hcm, hx⟩
+    exact (normConstraint_sat_iff _ a ρ c (hc c hcm)).mpr (hs c hcm) x hx
 
-end PBCatcher.OPBSpec
+/-- The objective value the checker sees is the value of the file's
+objective, negated for `max:`. -/
+theorem objValue_eq (F : File) {o : Objective} (ho : F.objective = some o)
+    (a : Sat.PB.Valuation) (ρ : String → Bool)
+    (h : ∀ x ∈ termNames F.stmts, a (varIndex F.stmts x) = ρ x) :
+    (objVal (instanceOf F).objTerms a : Int) + (instanceOf F).objOffset =
+      if o.isMax then - o.value ρ else o.value ρ := by
+  simp only [OPBInstance.objTerms, OPBInstance.objOffset, instanceOf, ho, Option.map_some]
+  exact normObjective_value _ a ρ o fun t ht =>
+    h _ (mem_termNames (objective_mem_stmts ho) (by simpa [Stmt.terms] using ht))
 
-/-- The objective terms the commands pass to the checker: those of the
-normalized objective, or `[]`. -/
-def PBCatcher.OPBInstance.objTerms (I : PBCatcher.OPBInstance) : PBCatcher.Reflect.Objective :=
-  match I.objective with
-  | some o => o.terms
-  | none => []
-
-/-- The objective offset the commands pass to the checker: that of the
-normalized objective, or `0`. -/
-def PBCatcher.OPBInstance.objOffset (I : PBCatcher.OPBInstance) : Int :=
-  match I.objective with
-  | some o => o.offset
-  | none => 0
-
-namespace PBCatcher.OPBSpec
-
-open Sat.PB PBCatcher.Reflect
-
-theorem lastObjective_terms : ∀ (l : List Stmt) (m : Bool) (ts : List RawTerm) (k : Int),
-    lastObjective l = some (m, ts, k) → ∃ st ∈ l, st.terms = ts
-  | [], _, _, _, h => by simp [lastObjective] at h
-  | .objective m' ts' k' :: l, m, ts, k, h => by
-    simp only [lastObjective] at h
-    cases hr : lastObjective l with
-    | none =>
-      simp only [hr, Option.none_or, Option.some.injEq, Prod.mk.injEq] at h
-      exact ⟨_, List.mem_cons_self, by simp [Stmt.terms, h.2.1]⟩
-    | some p =>
-      simp only [hr, Option.some_or] at h
-      obtain ⟨st, h1, h2⟩ := lastObjective_terms l m ts k (by rw [hr, h])
-      exact ⟨st, List.mem_cons_of_mem _ h1, h2⟩
-  | .constraint .. :: l, m, ts, k, h => by
-    obtain ⟨st, h1, h2⟩ := lastObjective_terms l m ts k h
-    exact ⟨st, List.mem_cons_of_mem _ h1, h2⟩
-
-theorem minValue_eq (sts : List Stmt) (a : Sat.PB.Valuation) (ρ : String → Bool)
-    (h : ∀ x ∈ termNames sts, a (varIndex sts x) = ρ x) :
-    (objVal (instanceOf sts).objTerms a : Int) + (instanceOf sts).objOffset =
-      minValue sts ρ := by
-  simp only [OPBInstance.objTerms, OPBInstance.objOffset, instanceOf, minValue]
-  cases hl : lastObjective sts with
-  | none => simp [objVal, evalSum]
-  | some p =>
-    obtain ⟨m, ts, k⟩ := p
-    obtain ⟨st, hst, hts⟩ := lastObjective_terms sts m ts k hl
-    simp only [Option.map_some]
-    exact normObjective_value _ a ρ m ts k fun t ht =>
-      h _ (mem_termNames hst (hts ▸ ht))
-
-/-- `OPBDenotes` unfolded: the statements of the text and the instance built from them. -/
+/-- `OPBDenotes` unfolded: the file of the text and the instance built from it. -/
 theorem OPBDenotes.exists {s : String} {I : OPBInstance} (h : OPBDenotes s I) :
-    ∃ sts, readFile s = some sts ∧ instanceOf sts = I := by
+    ∃ F, readFile s = some F ∧ instanceOf F = I := by
   simp only [OPBDenotes, opbSpec] at h
   cases hr : readFile s with
   | none => simp [hr] at h
-  | some sts =>
+  | some F =>
     simp only [hr, Option.map_some, Option.some.injEq] at h
-    exact ⟨sts, rfl, h⟩
+    exact ⟨F, rfl, h⟩
 
 /-- **Unsatisfiability of the instance is unsatisfiability of the text.** -/
 theorem OPBDenotes.unsat {s : String} {I : OPBInstance} (h : OPBDenotes s I)
     (hu : formulaUnsat I.constrs) : OPBUnsat s := by
-  obtain ⟨sts, hr, rfl⟩ := h.exists
-  refine ⟨sts, hr, fun ρ hs => ?_⟩
-  obtain ⟨c, hc, hn⟩ := hu (valOf sts ρ)
-  exact hn (((formulaSat_iff sts _ ρ fun x hx => valOf_varIndex sts ρ hx).mpr hs) c hc)
+  obtain ⟨F, hr, rfl⟩ := h.exists
+  refine ⟨F, hr, fun ρ hs => ?_⟩
+  obtain ⟨c, hc, hn⟩ := hu (valOf F.stmts ρ)
+  exact hn (((formulaSat_iff F _ ρ fun x hx => valOf_varIndex F.stmts ρ hx).mpr hs) c hc)
 
 /-- A solution of the instance gives a solution of the text. -/
 theorem OPBDenotes.satisfiable {s : String} {I : OPBInstance} (h : OPBDenotes s I)
     (hs : formulaSatisfiable I.constrs) : OPBSatisfiable s := by
-  obtain ⟨sts, hr, rfl⟩ := h.exists
+  obtain ⟨F, hr, rfl⟩ := h.exists
   obtain ⟨a, ha⟩ := hs
-  exact ⟨sts, hr, fun x => a (varIndex sts x), (formulaSat_iff sts a _ fun _ _ => rfl).mp ha⟩
+  exact ⟨F, hr, fun x => a (varIndex F.stmts x), (formulaSat_iff F a _ fun _ _ => rfl).mp ha⟩
 
-/-- **Bounds on the normalized objective are bounds on the objective of the text.** -/
-theorem OPBDenotes.bounds {s : String} {I : OPBInstance} (h : OPBDenotes s I)
+/-- The file's objective behind the normalized objective of its instance. -/
+theorem instanceOf_objective {F : File} {o : OPBObjective}
+    (ho : (instanceOf F).objective = some o) :
+    ∃ f, F.objective = some f ∧ f.isMax = o.fromMax := by
+  simp only [instanceOf] at ho
+  cases hf : F.objective with
+  | none => simp [hf] at ho
+  | some f =>
+    rw [hf, Option.map_some, Option.some.injEq] at ho
+    subst ho
+    exact ⟨f, rfl, by obtain ⟨m, ts, k⟩ := f; rfl⟩
+
+/-- **Bounds on the normalized objective of a `min:` file are bounds on the
+minimum of the text's objective.** -/
+theorem OPBDenotes.minBounds {s : String} {I : OPBInstance} (h : OPBDenotes s I)
+    {o : OPBObjective} (ho : I.objective = some o) (hm : o.fromMax = false)
     {lb ub : Option Int} (hb : formulaBounds I.constrs I.objTerms I.objOffset lb ub) :
-    OPBBounds s lb ub := by
-  obtain ⟨sts, hr, rfl⟩ := h.exists
+    OPBMinBounds s lb ub := by
+  obtain ⟨F, hr, rfl⟩ := h.exists
+  obtain ⟨f, hf, hfm⟩ := instanceOf_objective ho
+  rw [hm] at hfm
   obtain ⟨hlb, hub⟩ := hb
-  refine ⟨sts, hr, ?_, ?_⟩
+  have hv : ∀ ρ, ∀ x ∈ termNames F.stmts, valOf F.stmts ρ (varIndex F.stmts x) = ρ x :=
+    fun ρ x hx => valOf_varIndex F.stmts ρ hx
+  refine ⟨F, f, hr, hf, hfm, ?_, ?_⟩
   · cases lb with
     | none =>
       intro ρ hs
-      exact hlb (valOf sts ρ)
-        ((formulaSat_iff sts _ ρ fun x hx => valOf_varIndex sts ρ hx).mpr hs)
+      exact hlb (valOf F.stmts ρ) ((formulaSat_iff F _ ρ (hv ρ)).mpr hs)
     | some lb =>
       intro ρ hs
-      have hv : ∀ x ∈ termNames sts, valOf sts ρ (varIndex sts x) = ρ x :=
-        fun x hx => valOf_varIndex sts ρ hx
-      have := hlb (valOf sts ρ) ((formulaSat_iff sts _ ρ fun x hx => hv x hx).mpr hs)
-      rwa [minValue_eq sts _ ρ fun x hx => hv x hx] at this
+      have := hlb (valOf F.stmts ρ) ((formulaSat_iff F _ ρ (hv ρ)).mpr hs)
+      rwa [objValue_eq F hf _ ρ (hv ρ), hfm, if_neg (by simp)] at this
   · cases ub with
     | none => trivial
     | some ub =>
       obtain ⟨a, ha, hle⟩ := hub
-      refine ⟨fun x => a (varIndex sts x), (formulaSat_iff sts a _ fun _ _ => rfl).mp ha, ?_⟩
-      rwa [← minValue_eq sts a _ fun _ _ => rfl]
+      refine ⟨fun x => a (varIndex F.stmts x), (formulaSat_iff F a _ fun _ _ => rfl).mp ha, ?_⟩
+      rwa [objValue_eq F hf a _ (fun _ _ => rfl), hfm, if_neg (by simp)] at hle
 
-/-- The meaning of a checker claim for an OPB text. -/
-def claimMeaning (s : String) : Claim → Prop
-  | .unsat => OPBUnsat s
-  | .sat => OPBSatisfiable s
-  | .bounds lb ub => OPBBounds s lb ub
-
-/-- **A claim about the instance is the same claim about the text**, with the
-objective and offset that the commands pass to the checker. -/
-theorem OPBDenotes.claim {s : String} {I : OPBInstance} (h : OPBDenotes s I) {c : Claim}
-    (hc : c.holds I.constrs I.objTerms I.objOffset) : claimMeaning s c := by
-  cases c with
-  | unsat => exact h.unsat hc
-  | sat => exact h.satisfiable hc
-  | bounds lb ub => exact h.bounds hc
+/-- **Bounds on the normalized objective of a `max:` file are bounds on the
+maximum of the text's objective**, with the signs turned: the checker's
+`formulaBounds` with lower bound `-ub` and upper bound `-lb` (the normalized
+objective is `-f`) gives `OPBMaxBounds s lb ub`. -/
+theorem OPBDenotes.maxBounds {s : String} {I : OPBInstance} (h : OPBDenotes s I)
+    {o : OPBObjective} (ho : I.objective = some o) (hm : o.fromMax = true)
+    {lb ub : Option Int}
+    (hb : formulaBounds I.constrs I.objTerms I.objOffset (ub.map (- ·)) (lb.map (- ·))) :
+    OPBMaxBounds s lb ub := by
+  obtain ⟨F, hr, rfl⟩ := h.exists
+  obtain ⟨f, hf, hfm⟩ := instanceOf_objective ho
+  rw [hm] at hfm
+  obtain ⟨hlb, hub⟩ := hb
+  have hv : ∀ ρ, ∀ x ∈ termNames F.stmts, valOf F.stmts ρ (varIndex F.stmts x) = ρ x :=
+    fun ρ x hx => valOf_varIndex F.stmts ρ hx
+  refine ⟨F, f, hr, hf, hfm, ?_, ?_⟩
+  · cases ub with
+    | none =>
+      intro ρ hs
+      exact hlb (valOf F.stmts ρ) ((formulaSat_iff F _ ρ (hv ρ)).mpr hs)
+    | some ub =>
+      intro ρ hs
+      have := hlb (valOf F.stmts ρ) ((formulaSat_iff F _ ρ (hv ρ)).mpr hs)
+      rw [objValue_eq F hf _ ρ (hv ρ), hfm, if_pos rfl] at this
+      simp only at this
+      omega
+  · cases lb with
+    | none => trivial
+    | some lb =>
+      obtain ⟨a, ha, hle⟩ := hub
+      refine ⟨fun x => a (varIndex F.stmts x), (formulaSat_iff F a _ fun _ _ => rfl).mp ha, ?_⟩
+      rw [objValue_eq F hf a _ (fun _ _ => rfl), hfm, if_pos rfl] at hle
+      simp only at hle
+      omega
 
 end PBCatcher.OPBSpec

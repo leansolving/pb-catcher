@@ -9,9 +9,14 @@ import PBCatcher.OPBSemantics
 /-!
 # The byte-level OPB parser refines the specification
 
-`parseOPBNamed_eq`: for every text `s`, `parseOPBNamed s` succeeds iff the
-specification reader `OPBSpec.opbSpec` does, and then with the same instance.
-Hence `parseOPBNamed_denotes`: `parseOPBNamed s = .ok I → OPBDenotes s I`.
+`parseOPBNamed_toOption`: for every text `s`,
+`(parseOPBNamed s).toOption = OPBSpec.opbSpec s`, that is, `parseOPBNamed s`
+succeeds iff the specification reader does, and then with the same instance.
+Hence `parseOPBNamed_denotes`: `parseOPBNamed s = .ok I → OPBDenotes s I`, and
+the corollaries `parseOPBNamed_unsat`, `parseOPBNamed_sat`,
+`parseOPBNamed_minBounds`, `parseOPBNamed_maxBounds`, which turn a checker
+statement about the parse into a statement of `PBCatcher/OPBSpecCore.lean`
+about the text.
 
 Proof outline:
 * §A bytes: `byteAt s i` is the `i`-th byte of `bytes s.toList`
@@ -25,7 +30,8 @@ Proof outline:
 * §D statements: the parser's statement functions against `objBody`,
   `constrBody`, `readStmt`, with the parser state described by the list of
   names seen so far.
-* §E lines and the file.
+* §E lines and the file: the parser's objective check (an objective only in
+  the initial state, `stmtStepChk`) is `fileOf` (`foldlM_chk_init`).
 -/
 
 namespace PBCatcher.OPBRefine
@@ -184,7 +190,7 @@ theorem takeWhile_append_stop {α} {Q : α → Bool} {rest : List α}
   | [] => by
     cases rest with
     | nil => rfl
-    | cons x _ => simp [List.takeWhile_cons, hr x rfl]
+    | cons x _ => simp [hr x rfl]
   | c :: l => by
     simp only [List.cons_append, List.takeWhile_cons]
     split <;> simp [takeWhile_append_stop hr l]
@@ -195,7 +201,7 @@ theorem dropWhile_append_stop {α} {Q : α → Bool} {rest : List α}
   | [] => by
     cases rest with
     | nil => rfl
-    | cons x _ => simp [List.dropWhile_cons, hr x rfl]
+    | cons x _ => simp [hr x rfl]
   | c :: l => by
     simp only [List.cons_append, List.dropWhile_cons]
     split
@@ -669,7 +675,7 @@ theorem WordAt.sign {s : String} {a e : Nat} {c : Char} {w : List Char}
       rw [bl_ascii (by decide)] at hw
       refine ⟨a + 1, w, hw, ?_, ?_⟩
       · simp only [OPB.digitsStart, hplus, hp2]; simp
-      · rw [intOf?_plus, hneg]; simp [hm]
+      · rw [intOf?_plus, hneg]; simp
     · have h1 : c ≠ '-' := fun hc => hm (by rw [hc]; rfl)
       have h2 : c ≠ '+' := fun hc => hp2 (by rw [hc]; rfl)
       refine ⟨a, c :: w, h, ?_, ?_⟩
@@ -688,7 +694,7 @@ theorem WordAt.int {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w)
     have hn : intOf? [] = none := by simp [intOf?, natOf?]
     rw [hn]
     refine ⟨?_, fun v hv => by simp at hv⟩
-    simp only [OPB.isInt, OPB.digitsStart, bl_nil, Nat.add_zero, Option.isSome_none]
+    simp only [OPB.isInt, OPB.digitsStart, Option.isSome_none]
     split <;> simp <;> intro h <;> omega
   | cons c w =>
     obtain ⟨k, ds, hw, hk, hi⟩ := h.sign
@@ -709,6 +715,41 @@ theorem isVarStart_ascii {c : Char} (h : isVarStart c) : c.toNat < 128 := by
 theorem WordAt.nil {s : String} {a e : Nat} (h : WordAt s a e []) : e = a := by
   obtain ⟨_, _, rfl⟩ := h; simp
 
+/-- The parser's test for `x0`, `x01`, ... against `isZeroXName`. -/
+theorem WordAt.isZeroX {s : String} {k e : Nat} {c d : Char} {ds : List Char}
+    (h : WordAt s k e (c :: d :: ds)) : OPB.isZeroX s k e = isZeroXName (c :: d :: ds) := by
+  obtain ⟨r, hp⟩ := h.pos
+  have hbx : (byteAt s k == 120) = (c.toNat == 120) := hp.byte_beq 120 (by decide)
+  show (byteAt s k == 120 && byteAt s (k + 1) == 48 && OPB.allDigits s (k + 2) e) = _
+  rw [hbx]
+  by_cases hc : c = 'x'
+  · subst hc
+    have h1 := h.cons
+    rw [bl_ascii (by decide)] at h1
+    obtain ⟨r1, hp1⟩ := h1.pos
+    have hb0 : (byteAt s (k + 1) == 48) = (d.toNat == 48) := hp1.byte_beq 48 (by decide)
+    rw [hb0]
+    by_cases hd : d = '0'
+    · subst hd
+      have h2 := h1.cons
+      rw [bl_ascii (by decide)] at h2
+      rw [show k + 2 = k + 1 + 1 by omega, h2.allDigits]
+      rfl
+    · have hd' : (d.toNat == 48) = false := by
+        simp only [beq_eq_false_iff_ne]; intro h'; exact hd ((char_eq_iff _ _).mpr h')
+      rw [hd']
+      unfold isZeroXName
+      split
+      · rename_i heq; simp only [List.cons.injEq] at heq; exact absurd heq.2.1 hd
+      · rfl
+  · have hc' : (c.toNat == 120) = false := by
+      simp only [beq_eq_false_iff_ne]; intro h'; exact hc ((char_eq_iff _ _).mpr h')
+    rw [hc']
+    unfold isZeroXName
+    split
+    · rename_i heq; simp only [List.cons.injEq] at heq; exact absurd heq.1 hc
+    · rfl
+
 theorem WordAt.isVar_eq {s : String} {k e : Nat} {v : List Char} (h : WordAt s k e v) :
     OPB.isVar s k e = OPBSpec.isVar v := by
   cases v with
@@ -718,7 +759,8 @@ theorem WordAt.isVar_eq {s : String} {k e : Nat} {v : List Char} (h : WordAt s k
   | cons c vs =>
     obtain ⟨r, hp⟩ := h.pos
     have hs : startB (byteAt s k) = isVarStart c := hp.compat compat_start
-    show (decide (k + 2 ≤ e) && startB (byteAt s k) && OPB.allVarBytes s (k + 1) e) = _
+    show (decide (k + 2 ≤ e) && startB (byteAt s k) && OPB.allVarBytes s (k + 1) e &&
+      !OPB.isZeroX s k e) = _
     rw [hs]
     cases hc : isVarStart c
     · cases vs <;> simp [OPBSpec.isVar, hc]
@@ -726,14 +768,19 @@ theorem WordAt.isVar_eq {s : String} {k e : Nat} {v : List Char} (h : WordAt s k
       have hw := h.cons
       rw [bl_ascii ha] at hw
       rw [hw.allVarBytes]
-      obtain ⟨post, _, he⟩ := h
-      simp [utf8Size_one ha] at he
       cases vs with
-      | nil => simp at he; simp [OPBSpec.isVar]; omega
+      | nil =>
+        obtain ⟨post, _, he⟩ := h
+        simp [utf8Size_one ha] at he
+        simp [OPBSpec.isVar]; omega
       | cons d ds =>
+        rw [h.isZeroX]
+        obtain ⟨post, _, he⟩ := h
+        simp [utf8Size_one ha] at he
         have := Char.utf8Size_pos d
-        simp at he
-        simp [OPBSpec.isVar, hc]; omega
+        simp only [OPBSpec.isVar, hc, Bool.true_and]
+        rw [decide_eq_true (by omega : k + 2 ≤ e)]
+        simp only [Bool.true_and]
 
 theorem litOf?_tilde (v : List Char) :
     litOf? ('~' :: v) = if isVar v then some (true, String.ofList v) else none := by
@@ -790,8 +837,8 @@ theorem isVar_ascii : ∀ {v : List Char}, isVar v → ∀ c ∈ v, c.toNat < 12
   | c :: d :: ds, h, x, hx => by
     simp only [isVar, Bool.and_eq_true, List.all_eq_true] at h
     rcases List.mem_cons.mp hx with rfl | hx
-    · exact isVarStart_ascii h.1
-    · have := h.2 x hx
+    · exact isVarStart_ascii h.1.1
+    · have := h.1.2 x hx
       rcases Nat.lt_or_ge x.toNat 128 with h' | h'
       · exact h'
       · simp [isVarChar_high h'] at this
@@ -1120,7 +1167,7 @@ theorem dropEndCR_cons {c : Char} (hc : c ≠ '\r') (q : List Char) :
   split
   · rename_i h
     simp only [List.isEmpty_iff] at h
-    rw [h]; simp [List.dropWhile_cons, hc]
+    rw [h]; simp [hc]
   · simp
 
 theorem dropEndCR_suffix (p : List Char) : ∃ t, p = dropEndCR p ++ t := by
@@ -1334,8 +1381,7 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
           · have hc : c = '=' := (char_eq_iff _ _).mpr c61
             subst hc
             have hrt' : OPB.readTok s i = .rel 2 (i' + 1) (i' + bl ('=' :: q)) (i' + bl piece) := by
-              rw [hrt]; simp only [h62, h60, hge, h61, c61, Bool.false_and, Bool.false_eq_true,
-                if_false]; rfl
+              rw [hrt]; simp only [h62, h60, h61, c61]; rfl
             have hw1 := hw'.cons
             rw [bl_ascii (by decide)] at hw1
             rw [classify_eq]
@@ -1669,7 +1715,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
               · subst hy; simp [hidx]
               · have : (x == y) = false := by simpa using hy
                 rw [this, hn2 y]
-                simp only [cond_false, List.mem_append, List.mem_singleton]
+                simp only [List.mem_append, List.mem_singleton]
                 by_cases hys : y ∈ seen
                 · have : (seen ++ [x]).idxOf y = seen.idxOf y := by
                     rw [List.idxOf_append, if_pos hys]
@@ -1784,7 +1830,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
             intro hE
             simp only [Agree] at hE
             subst hE
-            simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, hes,
+            simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false,
               constrBody, hiw, Option.map_some, Agree, List.foldl_nil, true_and]
             refine ⟨hN, hC, ?_⟩
             have hd := hi2 d hiw
@@ -1802,7 +1848,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
         | error msg =>
           intro _
           by_cases hi : OPB.isInt s ra e
-          · simp [hi, hes, Agree]
+          · simp [hi, Agree]
           · simp [hi, Agree]
     | rel0 h1 hra hR2 =>
       rename_i k ra e j ts'
@@ -1830,7 +1876,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
               intro hE
               simp only [Agree] at hE
               subst hE
-              simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, hes,
+              simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false,
                 constrBody, hiw, Option.map_some, Agree, List.foldl_nil, true_and]
               refine ⟨hN, hC, ?_⟩
               have hd := hi2 d hiw
@@ -1848,7 +1894,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
           | error msg =>
             intro _
             by_cases hi : OPB.isInt s a e2
-            · simp [hi, hes, Agree]
+            · simp [hi, Agree]
             · simp [hi, Agree]
       | eol h2 => simp [h2, Agree, constrBody]
       | semi h2 _ => simp [h2, Agree, constrBody]
@@ -2055,12 +2101,20 @@ structure RState where
 
 /-- The parser's step over one raw statement. -/
 def stmtStep (base : Nat) (S : RState) : Stmt → RState
-  | .constraint ts r d =>
+  | .constraint ⟨ts, r, d⟩ =>
     let A := ts.foldl (stepAcc base) ⟨[], 0, 0, S.seen, S.maxX⟩
     ⟨S.constrs ++ finishConstr A r d, S.objective, A.seen, A.maxX⟩
-  | .objective m ts k =>
+  | .objective ⟨m, ts, k⟩ =>
     let A := ts.foldl (stepAcc base) ⟨[], 0, 0, S.seen, S.maxX⟩
     ⟨S.constrs, some (finishObj A m k), A.seen, A.maxX⟩
+
+/-- The parser's step with its placement check: an objective is read only
+in the initial state (no constraint and no objective yet). -/
+def stmtStepChk (base : Nat) (S : RState) : Stmt → Option RState
+  | .objective o =>
+    if S.constrs.isEmpty && S.objective.isNone then some (stmtStep base S (.objective o))
+    else none
+  | .constraint c => some (stmtStep base S (.constraint c))
 
 /-- The parser state `st` is described by `S`. -/
 def StRel (base : Nat) (st : OPB.St) (S : RState) : Prop :=
@@ -2075,26 +2129,34 @@ theorem agree_mono {α β : Type} {r : Except String α} {o : Option β} {R R' :
     (h : Agree r o R) (hR : ∀ a b, R a b → R' a b) : Agree r o R' := by
   revert h; cases r <;> cases o <;> simp [Agree]; exact hR _ _
 
+/-- A constraint statement passes the placement check. -/
+theorem agree_bind_constraint {α : Type} (base : Nat) (S : RState) (r : Except String α)
+    (x : Option (List RawTerm × Rel × Int)) (R : α → RState → Prop) :
+    Agree r ((x.map fun (t, r', d) => Stmt.constraint ⟨t, r', d⟩).bind (stmtStepChk base S)) R ↔
+      Agree r x (fun a b => R a (stmtStep base S (.constraint ⟨b.1, b.2.1, b.2.2⟩))) := by
+  cases r <;> cases x <;> simp [Agree, stmtStepChk]
+
 theorem readStmt_other (ts : List Token) (h : ∀ w ts', ts ≠ .word w :: ts') :
-    readStmt ts = (constrBody ts).map fun (t, r, d) => .constraint t r d := by
+    readStmt ts = (constrBody ts).map fun (t, r, d) => .constraint ⟨t, r, d⟩ := by
   unfold readStmt; split
   · rename_i w ts'; exact absurd rfl (h w ts')
   · rfl
 
-/-- **One statement line**: the parser's `stmt` against `readStmt`. -/
+/-- **One statement line**: the parser's `stmt` against `readStmt` and the
+placement check. -/
 theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Reads s i ts p)
     {st : OPB.St} {S : RState} (hS : StRel base st S) :
-    Agree (OPB.stmt s base cap i st) (readStmt ts)
-      (fun r stm => r.1 = p ∧ StRel base r.2 (stmtStep base S stm)) := by
+    Agree (OPB.stmt s base cap i st) ((readStmt ts).bind (stmtStepChk base S))
+      (fun r S' => r.1 = p ∧ StRel base r.2 S') := by
   obtain ⟨hN, hC, hM, hCs, hO⟩ := hS
   obtain ⟨constrs, objective, names, order, maxX, tc⟩ := st
   simp only at hN hC hM hCs hO
   subst hM hO
   have hcon : ∀ {i'}, Reads s i' ts p → (∀ w ts', ts ≠ .word w :: ts') →
       Agree (OPB.terms s base cap none i' [] 0 0 constrs S.objective names order S.maxX tc)
-        (readStmt ts) (fun r stm => r.1 = p ∧ StRel base r.2 (stmtStep base S stm)) := by
+        ((readStmt ts).bind (stmtStepChk base S)) (fun r S' => r.1 = p ∧ StRel base r.2 S') := by
     intro i' hR' hne
-    rw [readStmt_other ts hne, agree_map]
+    rw [readStmt_other ts hne, agree_bind_constraint]
     refine agree_mono (terms_constr s base cap _ ts rfl hR' [] 0 0 constrs S.objective names
       order S.maxX tc S.seen hN hC) ?_
     rintro ⟨p', st'⟩ ⟨rts, r, d⟩ ⟨h1, h2, h3, h4, h5, h6⟩
@@ -2112,15 +2174,29 @@ theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Rea
     rename_i a e j w ts'
     simp only [OPB.stmt, h1]
     rw [hw.minMax]
-    have hobj : ∀ m, Agree (OPB.terms s base cap (some m) j [] 0 0 constrs S.objective names order
-        S.maxX tc) ((objBody ts').map fun (t, k) => Stmt.objective m t k)
-        (fun r stm => r.1 = p ∧ StRel base r.2 (stmtStep base S stm)) := by
+    have hempty : constrs.isEmpty = S.constrs.isEmpty := by
+      rw [← Array.isEmpty_toList, hCs]
+    have hobj : ∀ m, Agree
+        (if (constrs.isEmpty && S.objective.isNone) = true then
+          OPB.terms s base cap (some m) j [] 0 0 constrs S.objective names order S.maxX tc
+         else .error "an objective must be the first statement and occur only once")
+        (((objBody ts').map fun (t, k) => Stmt.objective ⟨m, t, k⟩).bind (stmtStepChk base S))
+        (fun r S' => r.1 = p ∧ StRel base r.2 S') := by
       intro m
-      rw [agree_map]
-      refine agree_mono (terms_obj s base cap m _ ts' rfl hR2 [] 0 0 constrs S.objective names
-        order S.maxX tc S.seen hN hC) ?_
-      rintro ⟨p', st'⟩ ⟨rts, k⟩ ⟨h1, h2, h3, h4, h5, h6⟩
-      exact ⟨h1, h2, h3, h4, by rw [h5, hCs]; rfl, h6⟩
+      rw [hempty]
+      by_cases hc : (S.constrs.isEmpty && S.objective.isNone) = true
+      · rw [if_pos hc]
+        have hb : ((objBody ts').map fun (t, k) => Stmt.objective ⟨m, t, k⟩).bind
+            (stmtStepChk base S) =
+            (objBody ts').map fun (t, k) => stmtStep base S (.objective ⟨m, t, k⟩) := by
+          cases objBody ts' <;> simp [stmtStepChk, hc]
+        rw [hb, agree_map]
+        refine agree_mono (terms_obj s base cap m _ ts' rfl hR2 [] 0 0 constrs S.objective names
+          order S.maxX tc S.seen hN hC) ?_
+        rintro ⟨p', st'⟩ ⟨rts, k⟩ ⟨h1, h2, h3, h4, h5, h6⟩
+        exact ⟨h1, h2, h3, h4, by rw [h5, hCs]; rfl, h6⟩
+      · rw [if_neg hc]
+        cases objBody ts' <;> simp [Agree, stmtStepChk, hc]
     by_cases hmin : w = ['m', 'i', 'n', ':']
     · simp only [hmin, if_true, readStmt]; exact hobj false
     · by_cases hmax : w = ['m', 'a', 'x', ':']
@@ -2137,7 +2213,7 @@ theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Rea
           cases hlab : isLabel ('@' :: w')
           · simp [Agree]
           · simp only [if_true]
-            rw [agree_map]
+            rw [agree_bind_constraint]
             refine agree_mono (terms_constr s base cap _ ts' rfl hR2 [] 0 0 constrs S.objective
               names order S.maxX tc S.seen hN hC) ?_
             rintro ⟨p', st'⟩ ⟨rts, r, d⟩ ⟨h1, h2, h3, h4, h5, h6⟩
@@ -2145,7 +2221,7 @@ theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Rea
         · have h64 : (c.toNat == 64) = false := by
             simp only [beq_eq_false_iff_ne]; intro h'; exact hc ((char_eq_iff _ _).mpr h')
           simp only [h64, Bool.false_eq_true, if_false, List.head?_cons, Option.some.injEq, hc]
-          rw [agree_map]
+          rw [agree_bind_constraint]
           refine agree_mono (terms_constr s base cap _ _ rfl (Reads.word h1 hw hne hR2) [] 0 0
             constrs S.objective names order S.maxX tc S.seen hN hC) ?_
           rintro ⟨p', st'⟩ ⟨rts, r, d⟩ ⟨h1, h2, h3, h4, h5, h6⟩
@@ -2231,11 +2307,12 @@ theorem lines_ge {s : String} {base cap i line : Nat} {st : OPB.St}
 theorem readLine_blank {l : List Char} (h : l.dropWhile isBlank = []) : readLine l = some none := by
   simp [readLine, h]
 
-/-- **The lines of the text**: the parser's `lines` against `readLines ∘ splitLines`. -/
+/-- **The lines of the text**: the parser's `lines` against `readLines ∘ splitLines`
+followed by the parser's steps with the placement check. -/
 theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char), r.length = n →
     ∀ {i line : Nat} {st : OPB.St} {S : RState}, Pos s i r → StRel base st S →
-    Agree (OPB.lines s base cap i line st) (readLines (splitLines r))
-      (fun st' sts => StRel base st' (sts.foldl (stmtStep base) S))
+    Agree (OPB.lines s base cap i line st)
+      ((readLines (splitLines r)).bind fun sts => sts.foldlM (stmtStepChk base) S) (StRel base)
   | n, r, hn, i, line, st, S, hp, hS => by
     by_cases hlt : i < s.utf8ByteSize
     · rw [OPB.lines, dif_pos hlt]
@@ -2316,8 +2393,8 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
         have hnext : ∀ {p : Nat} {st' : OPB.St} {S' : RState}, p = i + bl l → StRel base st' S' →
             Agree (if h2 : i < p + 1 then OPB.lines s base cap (p + 1) (line + 1) st'
               else .error "internal error: no progress")
-              (readLines (restLines rest))
-              (fun st'' sts => StRel base st'' (sts.foldl (stmtStep base) S')) := by
+              ((readLines (restLines rest)).bind fun sts => sts.foldlM (stmtStepChk base) S')
+              (StRel base) := by
           intro p st' S' hp' hS'
           rw [dif_pos (by omega)]
           have hpr := hend hp'
@@ -2363,7 +2440,7 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
           have hsk2 : OPB.skipWs s (OPB.skipWs s i) = OPB.skipWs s i := by
             rw [hpsk.skipWs.1]
             have hcb : isBlank c = false := dropWhile_head_ne hd
-            simp [List.takeWhile_cons, hcb]
+            simp [hcb]
           have hR := hR0.move (i' := OPB.skipWs s i) (by rw [readTok_eq, readTok_eq, hsk2])
           have hst := stmt_agree (cap := cap) hR hS
           revert hst
@@ -2371,34 +2448,132 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
           | none =>
             cases OPB.stmt s base cap (OPB.skipWs s i) st <;> simp [Agree]
           | some stm =>
-            cases OPB.stmt s base cap (OPB.skipWs s i) st with
-            | error msg => simp [Agree]
-            | ok r =>
-              obtain ⟨p, st'⟩ := r
-              simp only [Agree]
-              rintro ⟨rfl, hS'⟩
-              have := hnext (p := i + bl l) rfl hS'
-              revert this
-              cases readLines (restLines rest) <;>
-                cases (if h2 : i < i + bl l + 1 then
-                  OPB.lines s base cap (i + bl l + 1) (line + 1) st'
-                  else .error "internal error: no progress") <;> simp [Agree, List.foldl_cons]
+            cases hchk : stmtStepChk base S stm with
+            | none =>
+              cases OPB.stmt s base cap (OPB.skipWs s i) st with
+              | error msg =>
+                intro _
+                cases readLines (restLines rest) <;> simp [Agree, hchk]
+              | ok r => simp [Agree, hchk]
+            | some S' =>
+              cases OPB.stmt s base cap (OPB.skipWs s i) st with
+              | error msg => simp [Agree, hchk]
+              | ok r =>
+                obtain ⟨p, st'⟩ := r
+                simp only [Agree, Option.bind_some, hchk]
+                rintro ⟨rfl, hS'⟩
+                have := hnext (p := i + bl l) rfl hS'
+                revert this
+                cases readLines (restLines rest) <;>
+                  cases (if h2 : i < i + bl l + 1 then
+                    OPB.lines s base cap (i + bl l + 1) (line + 1) st'
+                    else .error "internal error: no progress") <;> simp [Agree, hchk]
     · rw [lines_ge (by omega)]
       have hr : r = [] := by
         have := hp.size; rw [← bl_eq_zero]; omega
       subst hr
-      simp [splitLines, readLines, readLine, tokens, Agree]; exact hS
+      simp [splitLines, readLines, readLine, Agree]; exact hS
 termination_by n => n
 
 /-- The initial parser state, as lists. -/
 def RState.init : RState := ⟨[], none, [], 0⟩
 
+/-! ### The placement check against `fileOf` -/
+
+theorem finishConstr_ne_nil (A : Acc) (r : Rel) (d : Int) : finishConstr A r d ≠ [] := by
+  cases r <;> simp [finishConstr]
+
+/-- A state after a statement fails the check for an objective. -/
+def Started (S : RState) : Prop := (S.constrs.isEmpty && S.objective.isNone) = false
+
+theorem started_constraint (base : Nat) (S : RState) (c : Constraint) :
+    Started (stmtStep base S (.constraint c)) := by
+  obtain ⟨ts, r, d⟩ := c
+  simp only [Started, stmtStep, Bool.and_eq_false_iff]
+  left
+  simp [finishConstr_ne_nil]
+
+theorem started_objective (base : Nat) (S : RState) (o : Objective) :
+    Started (stmtStep base S (.objective o)) := by
+  obtain ⟨m, ts, k⟩ := o
+  simp [Started, stmtStep]
+
+theorem foldlM_chk_started (base : Nat) : ∀ (sts : List Stmt) (S : RState), Started S →
+    sts.foldlM (stmtStepChk base) S =
+      (constraintsOf sts).map fun _ => sts.foldl (stmtStep base) S
+  | [], S, _ => by simp [constraintsOf]
+  | .objective o :: sts, S, hS => by
+    simp only [Started] at hS
+    simp [List.foldlM_cons, stmtStepChk, hS, constraintsOf]
+  | .constraint c :: sts, S, _ => by
+    have ih := foldlM_chk_started base sts _ (started_constraint base S c)
+    simp only [List.foldlM_cons, stmtStepChk, Option.bind_eq_bind, Option.bind_some, ih,
+      constraintsOf, Option.map_map, List.foldl_cons]
+    rfl
+
+/-- **The parser's placement check is `fileOf`.** -/
+theorem foldlM_chk_init (base : Nat) (sts : List Stmt) :
+    sts.foldlM (stmtStepChk base) RState.init =
+      (fileOf sts).map fun _ => sts.foldl (stmtStep base) RState.init := by
+  cases sts with
+  | nil => simp [fileOf, constraintsOf]
+  | cons st sts =>
+    cases st with
+    | objective o =>
+      have ih := foldlM_chk_started base sts _ (started_objective base RState.init o)
+      simp only [List.foldlM_cons, stmtStepChk, RState.init, List.isEmpty_nil,
+        Option.isNone_none, Bool.and_self, if_true, Option.bind_eq_bind, Option.bind_some]
+      rw [show (⟨[], none, [], 0⟩ : RState) = RState.init from rfl, ih]
+      simp only [fileOf, Option.map_map, List.foldl_cons]
+      rfl
+    | constraint c =>
+      have ih := foldlM_chk_started base sts _ (started_constraint base RState.init c)
+      simp only [List.foldlM_cons, stmtStepChk, Option.bind_eq_bind, Option.bind_some, ih]
+      simp only [fileOf, constraintsOf, Option.map_map, List.foldl_cons]
+      rfl
+
+theorem constraintsOf_stmts : ∀ {sts : List Stmt} {cs : List Constraint},
+    constraintsOf sts = some cs → cs.map .constraint = sts
+  | [], cs, h => by simp [constraintsOf] at h; subst h; rfl
+  | .objective _ :: _, _, h => by simp [constraintsOf] at h
+  | .constraint c :: sts, cs, h => by
+    simp only [constraintsOf, Option.map_eq_some_iff] at h
+    obtain ⟨cs', h1, rfl⟩ := h
+    simp [constraintsOf_stmts h1]
+
+/-- The statements of the file of a list of statements are that list. -/
+theorem stmts_of_fileOf {sts : List Stmt} {F : File} (h : fileOf sts = some F) :
+    F.stmts = sts := by
+  unfold fileOf at h
+  split at h
+  · rename_i o sts'
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨cs, h1, rfl⟩ := h
+    simp [File.stmts, constraintsOf_stmts h1]
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨cs, h1, rfl⟩ := h
+    simp [File.stmts, constraintsOf_stmts h1]
+
 theorem parseWith_agree (s : String) (base : Nat) :
     Agree (OPB.parseWith s base) (readFile s)
-      (fun st sts => StRel base st (sts.foldl (stmtStep base) RState.init)) := by
+      (fun st F => StRel base st (F.stmts.foldl (stmtStep base) RState.init)) := by
   unfold OPB.parseWith readFile
-  exact lines_agree s base _ _ _ rfl (Pos.start s)
+  have h := lines_agree s base (min (2 ^ 25) (s.utf8ByteSize / 2 + 2)) _ _ rfl
+    (i := 0) (line := 1) (st := {}) (S := RState.init) (Pos.start s)
     ⟨namesOK_empty base, fun k hk => by simp at hk, rfl, rfl, rfl⟩
+  revert h
+  cases readLines (splitLines s.toList) with
+  | none =>
+    cases OPB.lines s base (min (2 ^ 25) (s.utf8ByteSize / 2 + 2)) 0 1 {} <;> simp [Agree]
+  | some sts =>
+    simp only [Option.bind_some]
+    rw [foldlM_chk_init]
+    cases hf : fileOf sts with
+    | none =>
+      cases OPB.lines s base (min (2 ^ 25) (s.utf8ByteSize / 2 + 2)) 0 1 {} <;> simp [Agree]
+    | some F =>
+      cases OPB.lines s base (min (2 ^ 25) (s.utf8ByteSize / 2 + 2)) 0 1 {} <;>
+        simp [Agree, stmts_of_fileOf hf]
 
 /-! ### From the parser's fold to the specification's normal form -/
 
@@ -2499,6 +2674,17 @@ theorem map_negTerms (F : String → Nat) (ts : List RawTerm) :
       (ts.map fun t => normTerm t.coeff (t.lit F)).map flipT := by
   simp [negTerms, normTerm_neg, RawTerm.lit]
 
+/-- The constraints of a statement (none for an objective). -/
+def normStmt (idx : String → Nat) : Stmt → List Sat.PB.Constr
+  | .constraint c => normConstraint idx c
+  | .objective _ => []
+
+/-- The last objective of a list of statements. -/
+def lastObjective : List Stmt → Option Objective
+  | [] => none
+  | .objective o :: sts => (lastObjective sts).or (some o)
+  | .constraint _ :: sts => lastObjective sts
+
 theorem stmts_fold (b : Nat) : ∀ (sts : List Stmt) (S : RState),
     let R := sts.foldl (stmtStep b) S
     R.seen = (termNames sts).foldl nameStep S.seen ∧
@@ -2509,16 +2695,14 @@ theorem stmts_fold (b : Nat) : ∀ (sts : List Stmt) (S : RState),
   | [], S => by simp [termNames, lastObjective]
   | st :: sts, S => by
     obtain ⟨h1, h2, h3⟩ := stmts_fold b sts (stmtStep b S st)
-    have hT : ∀ (ts : List RawTerm), termNames (st :: sts) = ts.map (·.name) ++ termNames sts →
-        True := fun _ _ => trivial
     simp only [List.foldl_cons]
     have htn : termNames (st :: sts) = st.terms.map (·.name) ++ termNames sts := by
       simp [termNames]
     obtain ⟨a1, a2, a3, a4, a5⟩ := terms_fold b st.terms ⟨[], 0, 0, S.seen, S.maxX⟩
     have hseen : (stmtStep b S st).seen = (st.terms.map (·.name)).foldl nameStep S.seen := by
-      cases st <;> simp only [stmtStep, Stmt.terms] at a1 ⊢ <;> exact a1
+      rcases st with ⟨_, _, _⟩ | ⟨_, _, _⟩ <;> simp only [stmtStep, Stmt.terms] at a1 ⊢ <;> exact a1
     have hmax : (stmtStep b S st).maxX = (st.terms.map (·.name)).foldl xStep S.maxX := by
-      cases st <;> simp only [stmtStep, Stmt.terms] at a2 ⊢ <;> exact a2
+      rcases st with ⟨_, _, _⟩ | ⟨_, _, _⟩ <;> simp only [stmtStep, Stmt.terms] at a2 ⊢ <;> exact a2
     refine ⟨by rw [h1, htn, List.foldl_append, hseen], by rw [h2, htn, List.foldl_append, hmax],
       fun fin hfin => ?_⟩
     obtain ⟨h3a, h3b⟩ := h3 fin hfin
@@ -2530,16 +2714,18 @@ theorem stmts_fold (b : Nat) : ∀ (sts : List Stmt) (S : RState),
     simp only [List.append_nil] at hacc
     rw [h3a, h3b]
     cases st with
-    | constraint ts r d =>
+    | constraint c =>
+      obtain ⟨ts, r, d⟩ := c
       simp only [Stmt.terms] at hacc a3 a4
       refine ⟨?_, ?_⟩
-      · simp only [stmtStep, List.flatMap_cons, List.append_assoc]
+      · simp only [stmtStep, List.flatMap_cons, List.append_assoc, normStmt]
         congr 2
         simp only [finishConstr, hacc, a3, a4, List.reverse_reverse, Nat.zero_add]
-        cases r <;> simp [normStmt, geForm, negSum_negTerms, negSum_eq, negAbs_negTerms, map_negTerms] <;>
-          (try constructor) <;> (try congr 1) <;> omega
+        cases r <;> simp [normConstraint, geForm, negSum_eq, negAbs_negTerms,
+          map_negTerms] <;> (try constructor) <;> (try congr 1) <;> omega
       · simp only [stmtStep, lastObjective]
-    | objective m ts k =>
+    | objective o =>
+      obtain ⟨m, ts, k⟩ := o
       simp only [Stmt.terms] at hacc a3 a4
       refine ⟨?_, ?_⟩
       · simp [stmtStep, normStmt]
@@ -2547,13 +2733,13 @@ theorem stmts_fold (b : Nat) : ∀ (sts : List Stmt) (S : RState),
         cases hl : lastObjective sts with
         | some o => simp
         | none =>
-          simp only [Option.map_none, Option.none_or, Option.or_some, Option.map_some]
+          simp only [Option.map_none, Option.or_some, Option.map_some]
           congr 1
           simp only [finishObj, normObjective, hacc, a3, a4, List.reverse_reverse, Nat.zero_add]
-          cases m <;> simp [negSum_negTerms, negSum_eq, negAbs_negTerms, map_negTerms] <;> omega
+          cases m <;> simp [negSum_eq, negAbs_negTerms, map_negTerms] <;> omega
 
-theorem normStmt_congr {f g : String → Nat} {st : Stmt} (h : ∀ t ∈ st.terms, f t.name = g t.name) :
-    normStmt f st = normStmt g st := by
+theorem normConstraint_congr {f g : String → Nat} {c : Constraint}
+    (h : ∀ t ∈ c.terms, f t.name = g t.name) : normConstraint f c = normConstraint g c := by
   have hm : ∀ ts : List RawTerm, (∀ t ∈ ts, f t.name = g t.name) →
       ts.map (fun t => normTerm t.coeff (t.lit f)) = ts.map (fun t => normTerm t.coeff (t.lit g)) :=
     fun ts h => List.map_congr_left fun t ht => by rw [lit_congr (h t ht)]
@@ -2561,14 +2747,14 @@ theorem normStmt_congr {f g : String → Nat} {st : Stmt} (h : ∀ t ∈ st.term
       ∀ t ∈ negTerms ts, f t.name = g t.name := fun ts h t ht => by
     simp only [negTerms, List.mem_map] at ht
     obtain ⟨t', h1, rfl⟩ := ht; exact h t' h1
-  cases st with
-  | objective => rfl
-  | constraint ts r d =>
-    simp only [Stmt.terms] at h
-    cases r <;> simp [normStmt, geForm, hm ts h, hm _ (hn ts h)]
+  obtain ⟨ts, r, d⟩ := c
+  simp only at h
+  cases r <;> simp [normConstraint, geForm, hm ts h, hm _ (hn ts h)]
 
-theorem normObjective_congr {f g : String → Nat} {m : Bool} {ts : List RawTerm} {k : Int}
-    (h : ∀ t ∈ ts, f t.name = g t.name) : normObjective f (m, ts, k) = normObjective g (m, ts, k) := by
+theorem normObjective_congr {f g : String → Nat} {o : Objective}
+    (h : ∀ t ∈ o.terms, f t.name = g t.name) : normObjective f o = normObjective g o := by
+  obtain ⟨m, ts, k⟩ := o
+  simp only at h
   have hm : ∀ ts : List RawTerm, (∀ t ∈ ts, f t.name = g t.name) →
       ts.map (fun t => normTerm t.coeff (t.lit f)) = ts.map (fun t => normTerm t.coeff (t.lit g)) :=
     fun ts h => List.map_congr_left fun t ht => by rw [lit_congr (h t ht)]
@@ -2584,36 +2770,53 @@ theorem flatMap_congr' {α β} {f g : α → List β} : ∀ {l : List α}, (∀ 
     simp only [List.flatMap_cons, h a List.mem_cons_self,
       flatMap_congr' fun x hx => h x (List.mem_cons_of_mem _ hx)]
 
+theorem flatMap_normStmt (idx : String → Nat) (F : File) :
+    F.stmts.flatMap (normStmt idx) = F.constraints.flatMap (normConstraint idx) := by
+  cases ho : F.objective <;> simp [File.stmts, ho, normStmt, List.flatMap_map]
+
+theorem lastObjective_constraints : ∀ cs : List Constraint,
+    lastObjective (cs.map .constraint) = none
+  | [] => rfl
+  | _ :: cs => by simp [lastObjective, lastObjective_constraints cs]
+
+theorem lastObjective_stmts (F : File) : lastObjective F.stmts = F.objective := by
+  cases ho : F.objective <;>
+    simp [File.stmts, ho, lastObjective, lastObjective_constraints]
+
 /-- The instance from the parser state of a run with base `b`, when the index
 map of that run agrees with the variable table on the names of the file. -/
-theorem instance_of_run {sts : List Stmt} {b : Nat} {st : OPB.St}
-    (hS : StRel b st (sts.foldl (stmtStep b) RState.init))
-    (hidx : ∀ x ∈ termNames sts, idxB b (otherNames sts) x = varIndex sts x)
-    (hnames : ∀ k, k < (otherNames sts).length → b + k = xBound sts + k) :
+theorem instance_of_run {F : File} {b : Nat} {st : OPB.St}
+    (hS : StRel b st (F.stmts.foldl (stmtStep b) RState.init))
+    (hidx : ∀ x ∈ termNames F.stmts, idxB b (otherNames F.stmts) x = varIndex F.stmts x)
+    (hnames : ∀ k, k < (otherNames F.stmts).length → b + k = xBound F.stmts + k) :
     ({ numVars := st.maxX + st.order.size, constrs := st.constrs, objective := st.objective,
-       names := st.order.toList } : OPBInstance) = instanceOf sts := by
+       names := st.order.toList } : OPBInstance) = instanceOf F := by
   obtain ⟨⟨hN1, -, -⟩, -, hM, hC, hO⟩ := hS
-  obtain ⟨f1, f2, f3⟩ := stmts_fold b sts RState.init
-  have f1' : (sts.foldl (stmtStep b) RState.init).seen = otherNames sts := f1
-  have f2' : (sts.foldl (stmtStep b) RState.init).maxX = xBound sts := f2
+  obtain ⟨f1, f2, f3⟩ := stmts_fold b F.stmts RState.init
+  have f1' : (F.stmts.foldl (stmtStep b) RState.init).seen = otherNames F.stmts := f1
+  have f2' : (F.stmts.foldl (stmtStep b) RState.init).maxX = xBound F.stmts := f2
   obtain ⟨g1, g2⟩ := f3 _ ⟨[], (List.append_nil _).symm⟩
   rw [f1'] at g1 g2 hN1
-  have g1' : (sts.foldl (stmtStep b) RState.init).constrs =
-      sts.flatMap (normStmt (idxB b (otherNames sts))) := by rw [g1]; rfl
-  have g2' : (sts.foldl (stmtStep b) RState.init).objective =
-      (lastObjective sts).map (normObjective (idxB b (otherNames sts))) := by
-    rw [g2]; cases lastObjective sts <;> rfl
-  have hcon : ∀ st ∈ sts, normStmt (idxB b (otherNames sts)) st = normStmt (varIndex sts) st :=
-    fun st hst => normStmt_congr fun t ht => hidx _ (OPBSpec.mem_termNames hst ht)
-  have hobj : (lastObjective sts).map (normObjective (idxB b (otherNames sts))) =
-      (lastObjective sts).map (normObjective (varIndex sts)) := by
-    cases hl : lastObjective sts with
+  have g1' : (F.stmts.foldl (stmtStep b) RState.init).constrs =
+      F.constraints.flatMap (normConstraint (idxB b (otherNames F.stmts))) := by
+    rw [g1, ← flatMap_normStmt]; rfl
+  have g2' : (F.stmts.foldl (stmtStep b) RState.init).objective =
+      F.objective.map (normObjective (idxB b (otherNames F.stmts))) := by
+    rw [g2, lastObjective_stmts]; cases F.objective <;> rfl
+  have hcon : ∀ c ∈ F.constraints, normConstraint (idxB b (otherNames F.stmts)) c =
+      normConstraint (varIndex F.stmts) c :=
+    fun c hc => normConstraint_congr fun t ht =>
+      hidx _ (OPBSpec.mem_termNames (OPBSpec.constraint_mem_stmts hc)
+        (by simpa [Stmt.terms] using ht))
+  have hobj : F.objective.map (normObjective (idxB b (otherNames F.stmts))) =
+      F.objective.map (normObjective (varIndex F.stmts)) := by
+    cases hl : F.objective with
     | none => rfl
     | some o =>
-      obtain ⟨m, ts, k⟩ := o
-      obtain ⟨st', hst', hts⟩ := OPBSpec.lastObjective_terms sts m ts k hl
       simp only [Option.map_some, Option.some.injEq]
-      exact normObjective_congr fun t ht => hidx _ (OPBSpec.mem_termNames hst' (hts ▸ ht))
+      exact normObjective_congr fun t ht =>
+        hidx _ (OPBSpec.mem_termNames (OPBSpec.objective_mem_stmts hl)
+          (by simpa [Stmt.terms] using ht))
   unfold instanceOf
   congr 1
   · rw [hM, f2', ← Array.length_toList, hN1, List.length_mapIdx]
@@ -2636,7 +2839,7 @@ theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSp
     rw [hr] at h0
     revert h0
     cases OPB.parseWith s 0 <;> simp [Agree, Except.toOption, bind, Except.bind]
-  | some sts =>
+  | some F =>
     rw [hr] at h0
     revert h0
     cases hp : OPB.parseWith s 0 with
@@ -2646,17 +2849,17 @@ theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSp
       simp only [Agree] at h0
       have hS0 := h0
       obtain ⟨⟨hN1, -, hN3⟩, -, hM, -, -⟩ := h0
-      obtain ⟨f1, f2, -⟩ := stmts_fold 0 sts RState.init
-      have f1' : (sts.foldl (stmtStep 0) RState.init).seen = otherNames sts := f1
-      have f2' : (sts.foldl (stmtStep 0) RState.init).maxX = xBound sts := f2
-      have hxb : st0.maxX = xBound sts := by rw [hM, f2']
-      have hon : st0.order.toList = (otherNames sts).mapIdx fun k x => (x, 0 + k) := by
+      obtain ⟨f1, f2, -⟩ := stmts_fold 0 F.stmts RState.init
+      have f1' : (F.stmts.foldl (stmtStep 0) RState.init).seen = otherNames F.stmts := f1
+      have f2' : (F.stmts.foldl (stmtStep 0) RState.init).maxX = xBound F.stmts := f2
+      have hxb : st0.maxX = xBound F.stmts := by rw [hM, f2']
+      have hon : st0.order.toList = (otherNames F.stmts).mapIdx fun k x => (x, 0 + k) := by
         rw [hN1, f1']
       simp only [bind, Except.bind, pure, Except.pure]
       by_cases hc : (st0.order.isEmpty || st0.maxX == 0) = true
       · rw [if_pos hc]
         simp only [Except.toOption, Option.map_some, Option.some.injEq]
-        have hc' : otherNames sts = [] ∨ xBound sts = 0 := by
+        have hc' : otherNames F.stmts = [] ∨ xBound F.stmts = 0 := by
           simp only [Bool.or_eq_true, Array.isEmpty_iff, beq_iff_eq] at hc
           rcases hc with h | h
           · left
@@ -2671,7 +2874,7 @@ theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSp
           | none =>
             rcases hc' with h | h
             · have := OPBSpec.nameStep_fold_mem _ [] x hx hxi
-              exact absurd (show x ∈ otherNames sts from this) (by rw [h]; simp)
+              exact absurd (show x ∈ otherNames F.stmts from this) (by rw [h]; simp)
             · simp [h]
         · rcases hc' with h | h
           · rw [h] at hk; simp at hk
@@ -2710,15 +2913,32 @@ theorem parseOPBNamed_of_denotes {s : String} {I : OPBInstance} (h : OPBDenotes 
   cases parseOPBNamed s <;> simp [Except.toOption]
 
 /-- A parse that the checker proves unsatisfiable: no assignment of the
-variable names satisfies the constraint lines of the text. -/
+variable names satisfies the constraints of the text. -/
 theorem parseOPBNamed_unsat {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I)
     (hu : PBCatcher.Reflect.formulaUnsat I.constrs) : OPBUnsat s :=
   (parseOPBNamed_denotes h).unsat hu
 
-/-- A checker claim about a parse is the same claim about the text. -/
-theorem parseOPBNamed_claim {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I)
-    {c : PBCatcher.Reflect.Claim} (hc : c.holds I.constrs I.objTerms I.objOffset) :
-    claimMeaning s c :=
-  (parseOPBNamed_denotes h).claim hc
+/-- A parse that the checker proves satisfiable: some assignment of the
+variable names satisfies the constraints of the text. -/
+theorem parseOPBNamed_sat {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I)
+    (hs : PBCatcher.Reflect.formulaSatisfiable I.constrs) : OPBSatisfiable s :=
+  (parseOPBNamed_denotes h).satisfiable hs
+
+/-- Checker bounds on the normalized objective of a `min:` text are bounds on
+its minimum. -/
+theorem parseOPBNamed_minBounds {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I)
+    {o : OPBObjective} (ho : I.objective = some o) (hm : o.fromMax = false) {lb ub : Option Int}
+    (hb : PBCatcher.Reflect.formulaBounds I.constrs I.objTerms I.objOffset lb ub) :
+    OPBMinBounds s lb ub :=
+  (parseOPBNamed_denotes h).minBounds ho hm hb
+
+/-- Checker bounds `-ub`, `-lb` on the normalized objective of a `max:` text
+(the negated objective) are the bounds `lb`, `ub` on its maximum. -/
+theorem parseOPBNamed_maxBounds {s : String} {I : OPBInstance} (h : parseOPBNamed s = .ok I)
+    {o : OPBObjective} (ho : I.objective = some o) (hm : o.fromMax = true) {lb ub : Option Int}
+    (hb : PBCatcher.Reflect.formulaBounds I.constrs I.objTerms I.objOffset
+      (ub.map (- ·)) (lb.map (- ·))) :
+    OPBMaxBounds s lb ub :=
+  (parseOPBNamed_denotes h).maxBounds ho hm hb
 
 end PBCatcher.OPBRefine

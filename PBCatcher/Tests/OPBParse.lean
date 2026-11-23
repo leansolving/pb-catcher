@@ -16,11 +16,13 @@ objective). Run at build time on
 2. hand-written edge cases, each with its expected verdict;
 3. random formulas printed in OPB syntax with random layout (whitespace,
    CRLF, comments, blank lines, labels, glued relations and semicolons, named
-   and `x<N>` variables, huge and negative coefficients), whose parse must also
-   equal the formula computed directly from the generated statements;
-4. random byte mutations of such files (insertions, deletions, replacements
-   from a set of bytes that matter to the lexer), where only agreement of the
-   two parsers is required.
+   and `x<N>` variables, huge and negative coefficients, an objective only as
+   the first statement), whose parse must also equal the formula computed
+   directly from the generated statements;
+4. random mutations of such files (insertions, deletions, replacements of
+   characters that matter to the lexer, including NUL, form feed, byte order
+   mark and no-break space; joined and duplicated lines), where only agreement
+   of the two parsers is required.
 `applications/difftest_opb.lean` runs 1 on any list of files (large
 formulas) and 3 and 4 at larger counts.
 -/
@@ -63,10 +65,10 @@ def Rng.pick {α} [Inhabited α] (g : Rng) (xs : List α) : α × Rng :=
   let (i, g) := g.below xs.length
   (xs[i]!, g)
 
-/-- Variable names: `x<N>`, and named variables (including spellings that are
-not `x<N>`: `x0`, `x01`, upper-case `X1`). -/
+/-- Variable names: `x<N>`, and named variables (including spellings close
+to `x<N>`: upper-case `X1`, `x1a`, `x-1`, `x0a`). -/
 def namedPool : List String :=
-  ["a1", "foo", "x0", "x01", "X1", "_b", "y-1", "z^2", "w[3]", "v{4}", "bar_baz", "xx"]
+  ["a1", "foo", "x1a", "x-1", "x0a", "X1", "_b", "y-1", "z^2", "w[3]", "v{4}", "bar_baz", "xx"]
 
 /-- A generated statement: integer terms over (negated?, variable name). -/
 inductive GStmt where
@@ -105,11 +107,12 @@ def genTerms (g : Rng) (n maxX : Nat) (named : Bool) :
     ts := ts.push (c, neg == 0, v)
   return (ts.toList, g)
 
-def genStmt (g : Rng) (maxX : Nat) (named : Bool) : GStmt × Rng :=
+/-- A random statement; an objective with probability `1/12` if `objOk`. -/
+def genStmt (g : Rng) (maxX : Nat) (named : Bool) (objOk : Bool := false) : GStmt × Rng :=
   let (k, g) := g.below 12
   let (n, g) := g.below 6
   let (ts, g) := genTerms g n maxX named
-  if k == 0 then
+  if objOk && k == 0 then
     let (isMax, g) := g.below 2
     let (hasC, g) := g.below 2
     let (c, g) := genCoeff g
@@ -191,7 +194,8 @@ def genFile (g : Rng) (size : Nat) : String × List GStmt × Rng := Id.run do
       g := g1
       out := out ++ c ++ nl
     else
-      let (st, g1) := genStmt g (maxX + 1) (named == 0)
+      -- an objective only as the first statement
+      let (st, g1) := genStmt g (maxX + 1) (named == 0) (objOk := sts.isEmpty)
       let (line, g2) := printStmt g1 st
       g := g2
       sts := sts.push st
@@ -203,7 +207,7 @@ def genFile (g : Rng) (size : Nat) : String × List GStmt × Rng := Id.run do
 /-- The parse result the statements must give, computed directly: indices
 (`x<N>` is `N-1`, other names above the largest `x<N>` index in order of
 first appearance), `≥`/`≤` normal forms with nonnegative coefficients, `=`
-as `≥` then `≤`, the last objective in minimization form. -/
+as `≥` then `≤`, the objective in minimization form. -/
 def expected (sts : List GStmt) : OPBInstance := Id.run do
   let litsOf : GStmt → List (Int × Bool × String)
     | .constr _ ts _ _ => ts
@@ -247,25 +251,42 @@ def expected (sts : List GStmt) : OPBInstance := Id.run do
   return { numVars := maxX + order.size, constrs := cs, objective := obj,
            names := order.toList }
 
-/-- Bytes that matter to the lexer, for mutations. -/
+/-- Characters that matter to the lexer, for mutations (with vertical tab, form
+feed, NUL, byte order mark and no-break space, which are not blanks). -/
 def mutBytes : List String :=
   [" ", "\t", "\r", "\n", ";", "*", "~", "@", ">", "<", "=", "+", "-", "0", "1",
-   "x", "a", ":", "m", "\x0b", "é", "_", "^", "[", "%"]
+   "x", "a", ":", "m", "\x0b", "\x0c", "\x00", "\uFEFF", "\u00A0", "é", "_", "^", "[", "%"]
 
-/-- Apply `k` random byte mutations (insert, delete, replace) to `s` (ASCII
-positions; the mutated text stays valid UTF-8 since `é` is inserted whole and
-only ASCII bytes are deleted or replaced). -/
+/-- Apply `k` random mutations to `s`: insert, delete or replace a character
+(from `mutBytes`), join a line with the next one (delete an LF), or duplicate a
+line. The text stays valid UTF-8 since whole characters are inserted and
+deleted. -/
 def mutate (g : Rng) (s : String) (k : Nat) : String × Rng := Id.run do
   let mut g := g
   let mut cs := s.toList
   for _ in [0:k] do
-    let (op, g1) := g.below 3
+    let (op, g1) := g.below 5
     let (pos, g2) := g1.below (cs.length + 1)
     let (b, g3) := g2.pick mutBytes
     g := g3
     let ins := b.toList
     if op == 0 || cs.isEmpty then
       cs := cs.take pos ++ ins ++ cs.drop pos
+    else if op == 3 then
+      -- join: delete the first LF at or after `pos`
+      let rest := cs.drop pos
+      match rest.idxOf? '\n' with
+      | some i => cs := cs.take (pos + i) ++ cs.drop (pos + i + 1)
+      | none => pure ()
+    else if op == 4 then
+      -- duplicate the line containing `pos`
+      let before := cs.take pos
+      let st := before.length - ((before.reverse.idxOf? '\n').getD before.length)
+      let rest := cs.drop st
+      let len := (rest.idxOf? '\n').map (· + 1) |>.getD rest.length
+      let line := rest.take len
+      let line := if line.getLast? == some '\n' then line else line ++ ['\n']
+      cs := cs.take st ++ line ++ cs.drop st
     else
       let p := min pos (cs.length - 1)
       if op == 1 then cs := cs.take p ++ cs.drop (p + 1)
@@ -314,10 +335,18 @@ def edgeCases : List (String × Bool × String) := [
   ("max objective", true, "max: +2 x1 -3 ~x2 ;\n"),
   ("objective with constant", true, "min: 1 x1 -2 x2 +7 ;\n"),
   ("objective constant only", true, "max: -5 ;\n"),
-  ("two objectives (the last counts)", true, "min: 1 x1 ;\n+1 x2 >= 1 ;\nmax: 2 x2 3 ;\n"),
+  ("objective after a comment and a blank line", true, "* c\n\nmin: 1 x1 ;\n+1 x2 >= 1 ;\n"),
+  ("two objectives", false, "min: 1 x1 ;\nmax: 2 x2 3 ;\n+1 x2 >= 1 ;\n"),
+  ("objective after a constraint", false, "+1 x2 >= 1 ;\nmin: 1 x1 ;\n"),
+  ("second objective after constraints", false, "min: 1 x1 ;\n+1 x2 >= 1 ;\nmax: 2 x2 3 ;\n"),
   ("= and <= constraints", true, "+1 x1 +2 x2 = 2 ;\n-1 x1 +3 ~x3 <= -1 ;\n"),
   ("labels", true, "@c1 +1 x1 >= 1 ;\n@lbl_2^[x]{y} 1 x2 <= 0 ;\n"),
-  ("named and x<N> variables mixed", true, "+1 foo +1 x3 >= 1 ;\n+1 x0 +1 x01 +1 X1 -1 ~foo >= 0 ;\n"),
+  ("named and x<N> variables mixed", true, "+1 foo +1 x3 >= 1 ;\n+1 x0a +1 x1a +1 X1 +1 x-1 -1 ~foo >= 0 ;\n"),
+  ("x0", false, "+1 x0 >= 0 ;\n"),
+  ("x01", false, "+1 x1 +1 x01 >= 1 ;\n"),
+  ("~x007", false, "+1 ~x007 >= 0 ;\n"),
+  ("x01 in an objective", false, "min: 1 x01 ;\n"),
+  ("x01 next to x1 (a competition reader reads x1 twice)", false, "1 x1 >= 1 ;\n-1 x01 >= 0 ;\n"),
   ("named variables only", true, "+1 a1 +1 b2 >= 1 ;\n1 ~b2 1 c3 = 1 ;\n"),
   ("named variable first seen in the objective", true, "min: 1 obj_v ;\n+1 x2 >= 1 ;\n"),
   ("negated literals", true, "+1 ~x1 -1 ~x2 >= 0 ;\n"),
@@ -328,10 +357,10 @@ def edgeCases : List (String × Bool × String) := [
   ("duplicate variables", true, "+1 x1 +2 x1 -1 ~x1 >= 1 ;\n"),
   ("no terms", true, ">= 0 ;\n= -3 ;\n"),
   ("glued relation and rhs", true, "+1 x1 >=1 ;\n+1 x2 <=-2;\n+1 x3 =+0 ;\n"),
-  ("glued semicolon", true, "+1 x1 >= 1;\nmin: 1 x1;\n"),
+  ("glued semicolon", true, "min: 1 x1;\n+1 x1 >= 1;\n"),
   ("blank lines and comments in the middle", true, "+1 x1 >= 1 ;\n\n* c\n   * c2\n+1 x2 >= 1 ;\n"),
   ("missing final newline", true, "+1 x1 >= 1 ;\n+1 x2 >= 1 ;"),
-  ("CRLF line endings", true, "* c\r\n+1 x1 >= 1 ;\r\n\r\nmin: 1 x2 ;\r\n"),
+  ("CRLF line endings", true, "* c\r\nmin: 1 x2 ;\r\n+1 x1 >= 1 ;\r\n\r\n"),
   ("tabs", true, "\t+1\tx1\t>=\t1\t;\t\n"),
   ("CR at piece ends", true, "+1\r x1 \r>=\r 1 \r;\r\n"),
   ("large x index", true, "+1 x123456789012345678901234567890 >= 1 ;\n"),
@@ -374,6 +403,9 @@ def edgeCases : List (String × Bool × String) := [
   ("non-ASCII byte", false, "+1 xé >= 1 ;\n"),
   ("non-ASCII space", false, "+1 x1 >= 1 ;\n"),
   ("NUL byte", false, "+1 x1 >= 1 ;\x00\n"),
+  ("form feed as separator", false, "+1\x0cx1 >= 1 ;\n"),
+  ("byte order mark", false, "\uFEFF+1 x1 >= 1 ;\n"),
+  ("no-break space as separator", false, "+1\u00A0x1 >= 1 ;\n"),
   ("CR as line separator", false, "+1 x1 >= 1 ;\r+1 x2 >= 1 ;\r")]
 
 end PBCatcher.Tests.OPBParse
@@ -387,19 +419,19 @@ open PBCatcher PBCatcher.Tests.OPBParse in
     | .sameOk => unless ok do throw (IO.userError s!"OPB edge case '{what}': accepted")
     | .sameErr => if ok then throw (IO.userError s!"OPB edge case '{what}': rejected")
   -- spot checks of the values
-  match parseOPBNamed "+1 foo +1 x3 >= 1 ;\n-2 ~foo +1 bar = 1 ;\nmax: 3 x1 -1 bar 4 ;\n" with
+  match parseOPBNamed "max: 3 x1 -1 bar 4 ;\n+1 foo +1 x3 >= 1 ;\n-2 ~foo +1 bar = 1 ;\n" with
   | .error e => throw (IO.userError s!"named: {e}")
   | .ok i =>
     let cs := i.constrs.map fun c => (c.terms, c.degree)
     let want : Array (List Sat.PB.Term × Nat) := #[
-      ([(1, .pos 3), (1, .pos 2)], 1),
-      ([(2, .pos 3), (1, .pos 4)], 3),
-      ([(2, .neg 3), (1, .neg 4)], 0)]
-    unless cs == want && i.numVars == 5 && i.names == [("foo", 3), ("bar", 4)] do
+      ([(1, .pos 4), (1, .pos 2)], 1),
+      ([(2, .pos 4), (1, .pos 3)], 3),
+      ([(2, .neg 4), (1, .neg 3)], 0)]
+    unless cs == want && i.numVars == 5 && i.names == [("bar", 3), ("foo", 4)] do
       throw (IO.userError s!"named: {repr cs} {i.numVars} {i.names}")
     match i.objective with
     | some o =>
-      unless o.terms == [(3, .neg 0), (1, .pos 4)] && o.offset == -7 && o.fromMax do
+      unless o.terms == [(3, .neg 0), (1, .pos 3)] && o.offset == -7 && o.fromMax do
         throw (IO.userError s!"named: objective {repr o}")
     | none => throw (IO.userError "named: objective missing")
   IO.println s!"OPB edge cases: {edgeCases.length} agree with the reference and their verdicts"

@@ -3168,6 +3168,20 @@ structure OPBInstance where
   names : List (String × Nat)
   deriving Repr
 
+/-- The objective terms the commands pass to the checker: those of the
+normalized objective, or `[]`. -/
+def OPBInstance.objTerms (I : OPBInstance) : List Sat.PB.Term :=
+  match I.objective with
+  | some o => o.terms
+  | none => []
+
+/-- The objective offset the commands pass to the checker: that of the
+normalized objective, or `0`. -/
+def OPBInstance.objOffset (I : OPBInstance) : Int :=
+  match I.objective with
+  | some o => o.offset
+  | none => 0
+
 /-! #### Reference OPB parser (string based, not used at runtime) -/
 
 /-- End-of-line marker in the OPB token stream. -/
@@ -3202,15 +3216,20 @@ private def opbTokens (s : String) : Array String := Id.run do
   b == 95 || b == 45 || b == 94 || b == 91 || b == 93 || b == 123 || b == 125
 
 /-- `s` without its first `k` bytes is an OPB variable: VeriPB's `Var`
-token `[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+` (`opb_token.rs`). -/
+token `[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+` (`opb_token.rs`), except `x`
+followed by digits with a leading `0` (`x0`, `x01`; see
+`OPBSpec.isZeroXName`). -/
 private def opbVarAt (s : String) (k : Nat) : Bool := Id.run do
   let n := s.utf8ByteSize
   if k + 2 > n then return false
   let b := byteAt s k
   if !((b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || b == 95) then return false
+  let mut zeroX := b == 120 && byteAt s (k + 1) == 48
   for i in [k + 1:n] do
-    if !opbVarByte (byteAt s i) then return false
-  return true
+    let c := byteAt s i
+    if !opbVarByte c then return false
+    if c < 48 || c > 57 then zeroX := false
+  return !zeroX
 
 /-- Is an OPB token a literal (`name` or `~name`)? -/
 private def opbIsLit (w : String) : Bool :=
@@ -3291,6 +3310,8 @@ def parseOPBNamedRef (s : String) : Except String OPBInstance := do
   while pos < n do
     let w := toks[pos]!
     if w == "min:" || w == "max:" then
+      if objective.isSome || !constrs.isEmpty then
+        throw "OPB parse: an objective must be the first statement and occur only once"
       let isMax := w == "max:"
       pos := pos + 1
       let mut terms : List (Int × Sat.PB.Literal) := []
@@ -3358,8 +3379,13 @@ builds the term lists of the constraints directly. All functions are total
       LIT   ::= "~"? VAR        VAR   ::= [a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+
       LABEL ::= "@"[a-zA-Z0-9_^\[\]{}]+      REL ::= ">=" | "<=" | "="
 
-  A trailing INT of an objective is its constant. The last objective line
-  of the file counts.
+  A trailing INT of an objective is its constant. A VAR of the form `x`
+  followed by digits with a leading `0` (`x0`, `x01`) is rejected. At most
+  one objective, and only as the first statement.
+
+`PBCatcher/OPBSpecCore.lean` states this language declaratively (the trusted
+specification), and `PBCatcher/OPBRefine.lean` proves that `parseOPBNamed`
+computes it (`parseOPBNamed_toOption`).
 
 `x<N>` (`N ≥ 1` without leading zeros) is index `N-1`; every other variable
 name gets an index above the largest `x<N>` index, in order of first
@@ -3469,12 +3495,18 @@ def allVarBytes (s : String) (i e : Nat) : Bool :=
   else true
 termination_by e - i
 
+/-- `[k, e)` is `x` followed by decimal digits with a leading `0` (`x0`,
+`x01`, ...: not a variable name, see `OPBSpec.isZeroXName`; 120 = `x`,
+48 = `0`). -/
+@[inline] def isZeroX (s : String) (k e : Nat) : Bool :=
+  byteAt s k == 120 && byteAt s (k + 1) == 48 && allDigits s (k + 2) e
+
 /-- `[k, e)` is an OPB variable (VeriPB's `Var` token
-`[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+`). -/
+`[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+`, except `isZeroX`). -/
 @[inline] def isVar (s : String) (k e : Nat) : Bool :=
   let b := byteAt s k
   k + 2 ≤ e && ((b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || b == 95) &&
-    allVarBytes s (k + 1) e
+    allVarBytes s (k + 1) e && !isZeroX s k e
 
 /-- The variable `[k, e)` is `x<N>` with `N ≥ 1` in decimal without leading
 zeros (120 = `x`, 49..57 = `1`..`9`). -/
@@ -3694,7 +3726,10 @@ def stmt (s : String) (base cap i : Nat) (st : St) : Except String (Nat × St) :
     | .word a e j =>
       match minMax? s a e with
       | some isMax =>
-        terms s base cap (some isMax) j [] 0 0 constrs objective names order maxX tc
+        -- every constraint adds at least one entry to `constrs`
+        if constrs.isEmpty && objective.isNone then
+          terms s base cap (some isMax) j [] 0 0 constrs objective names order maxX tc
+        else .error "an objective must be the first statement and occur only once"
       | none =>
         -- 64 = '@'
         if byteAt s a == 64 then
@@ -3731,14 +3766,16 @@ decreasing_by all_goals (simp_wf; (try simp (config := { zetaDelta := true }) on
 /-- Parse an OPB file with named variables numbered from `base`. The term
 cache covers the variables below `min 2^24 (n/4 + 1)` for a file of `n`
 bytes, so its array has at most `n/2 + 2` entries. -/
-def parseWith (s : String) (base : Nat) : Except String St :=
+protected def parseWith (s : String) (base : Nat) : Except String St :=
   lines s base (min (2 ^ 25) (s.utf8ByteSize / 2 + 2)) 0 1 {}
 
 end OPB
 
-/-- Parse an OPB file (PB competition format, as VeriPB's `opb_parser.rs`):
-`*` comment lines, an optional `min:`/`max:` objective with an optional
-constant, constraints with `>=`, `<=` or `=` (an `=` constraint becomes its
+/-- Parse an OPB file (the dialect of `PBCatcher/OPBSpecCore.lean`: the
+language of VeriPB's `opb_parser.rs`, restricted to canonical `x`-names and a
+single leading objective): `*` comment lines, an optional `min:`/`max:`
+objective with an optional constant as the first statement, constraints with
+`>=`, `<=` or `=` (an `=` constraint becomes its
 `≥` part followed by its `≤` part, which keeps VeriPB's constraint IDs),
 optional `@label` prefixes, and variable names matching VeriPB's `Var`
 token (see the module doc for the index assignment). Integers are
@@ -3747,7 +3784,8 @@ any other token is a parse error. A negative coefficient `-a·l` becomes
 `a·¬l` with the right-hand side adjusted, and a negative right-hand side is
 then clamped to `0`. The grammar is given above (byte-level OPB parser);
 `parseOPBNamedRef` is the earlier string-based implementation of the same
-function. -/
+function. `PBCatcher/OPBRefine.lean` proves `(parseOPBNamed s).toOption =
+OPBSpec.opbSpec s` for every `s`. -/
 def parseOPBNamed (s : String) : Except String OPBInstance := do
   let st ← OPB.parseWith s 0
   -- named variables mixed with `x<N>`: number the names from the largest

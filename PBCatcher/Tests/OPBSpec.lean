@@ -15,8 +15,8 @@ structurally equal results. `PBCatcher/OPBRefine.lean` proves the agreement for
 every input; these checks guard the proof's statement against a slip in the
 specification's executable reading. Inputs: the edge cases and the random and
 mutated files of `Tests/OPBParse.lean`, and every `.opb` file under
-`PBCatcher/Tests/data/` and `applications/` (the largest is 163 kB; the
-specification reader handles it in well under a second when compiled).
+`PBCatcher/Tests/data/` and `applications/` (the largest is 163 kB). The
+checks run in the interpreter at build time; the whole file takes about 4 s.
 -/
 
 namespace PBCatcher.Tests.OPBSpecTest
