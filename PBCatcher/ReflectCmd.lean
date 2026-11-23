@@ -5,6 +5,7 @@ Authors: Stefan Szeider
 -/
 import PBCatcher.Reflect
 import PBCatcher.StepRefine
+import PBCatcher.ReflectText
 
 /-!
 # Theorem-producing commands for the reflection checker
@@ -133,14 +134,36 @@ def mkClaimProof (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : 
       (args.push (transferEqTrue fastExpr verExpr eqThm ax))
   | .notTrue => throwError "VeriPB reflection checker rejected the proof"
 
-/-- `veripb_reflect name "file.opb" "proof.pbp"` checks a VeriPB kernel proof
-by reflection (native evaluation of the checker, `nativeEqTrue`: one per-use
-axiom `_native.veripb_reflect.ax_*`, as `native_decide`; see
-`mkFormulaUnsatProof`) and registers a theorem matching the proof's conclusion (which
-must close the proof: `output ... ; conclusion ... ; end pseudo-Boolean
-proof ;`; an output claim `output DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL
-FILE` is accepted when its bound-side preconditions hold, `outputClaimOk`,
-but is not certified: the theorem is the conclusion's):
+/-- Add the theorem `name : type := value`: type-check the proof term in
+`MetaM` first, then add it with the kernel check run synchronously
+(`Elab.async` off), so that "Registered" is printed only after the kernel
+accepted the theorem. -/
+def registerReflectThm (name : Name) (type value : Expr) (what : String) :
+    TermElabM Unit := do
+  Meta.check value
+  unless ← isDefEq (← inferType value) type do
+    throwError "veripb_reflect: proof term does not have the stated type {type}"
+  withOptions (Elab.async.set · false) do
+    addAndCompile <| Declaration.thmDecl {
+      name
+      levelParams := []
+      type := type
+      value := value
+    }
+  Lean.logInfo m!"Registered {name} : {what} (checked via reflection)"
+
+/-! ## `veripb_reflect_array`: theorems about the constraint array -/
+
+/-- `veripb_reflect_array name "file.opb" "proof.pbp"` checks a VeriPB kernel
+proof by reflection (native evaluation of the checker, `nativeEqTrue`: one
+per-use axiom `_native.veripb_reflect.ax_*`, as `native_decide`; see
+`mkFormulaUnsatProof`) and registers a theorem about the constraint array
+that `parseOPBNamed` reads from the OPB file, matching the proof's conclusion
+(which must close the proof: `output ... ; conclusion ... ; end
+pseudo-Boolean proof ;`; an output claim `output
+DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL FILE` is accepted when its bound-side
+preconditions hold, `outputClaimOk`, but is not certified: the theorem is
+the conclusion's):
 * `conclusion UNSAT : id` (no logged solution): `name : formulaUnsat F`;
 * `conclusion SAT [: lits]`: `name : formulaSatisfiable F`;
 * `conclusion BOUNDS lb : id ub [: lits]`:
@@ -149,8 +172,12 @@ The objective in the statement is the normalized min-form `objVal obj v +
 offset` (normalized nonnegative terms `obj`, constant `offset`). For
 `max: f` the parser negates the objective, so the statement is about `−f`:
 `lb` gives `f ≤ −lb` for every solution and `ub` gives a solution with
-`f ≥ −ub`. -/
-elab "veripb_reflect " n:ident
+`f ≥ −ub`.
+
+This was the statement form of `veripb_reflect` up to version 0.8.0. The
+statement is about the array, which the OPB parser computed from the file;
+`veripb_reflect` states the theorem about the OPB text instead. -/
+elab "veripb_reflect_array " n:ident
     ppSpace opbFile:str ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId
   let opbPath := opbFile.getString
@@ -169,21 +196,6 @@ elab "veripb_reflect " n:ident
     let numVarsExpr := mkRawNatLit inst.numVars
     let objExpr ← mkObjectiveExpr objective
     let offsetExpr := toExpr offset
-    let register (type value : Expr) (what : String) : TermElabM Unit := do
-      -- type-check the proof term in `MetaM` first, then add it with the
-      -- kernel check run synchronously (`Elab.async` off), so that
-      -- "Registered" is printed only after the kernel accepted the theorem
-      Meta.check value
-      unless ← isDefEq (← inferType value) type do
-        throwError "veripb_reflect: proof term does not have the stated type {type}"
-      withOptions (Elab.async.set · false) do
-        addAndCompile <| Declaration.thmDecl {
-          name
-          levelParams := []
-          type := type
-          value := value
-        }
-      Lean.logInfo m!"Registered {name} : {what} (checked via reflection)"
     let maxNote := (if fromMax then
       " [max: objective, bounds on its negation]" else "") ++
       Reflect.outputClaimNote proofStr
@@ -192,7 +204,7 @@ elab "veripb_reflect " n:ident
     if Reflect.lastConclusionIsUnsat proofStr then
       if let some proof ← mkFormulaUnsatProof? `veripb_reflect
           constrsExpr numVarsExpr proofStr (some (← getRef)) objExpr inst.names then
-        register (mkApp (mkConst ``formulaUnsat) constrsExpr) proof
+        registerReflectThm name (mkApp (mkConst ``formulaUnsat) constrsExpr) proof
           ("formulaUnsat" ++ Reflect.outputClaimNote proofStr)
         return
       -- rejected: `proofClaimFast?` below rejects it too (`hasUnsatConclusion`
@@ -210,6 +222,140 @@ elab "veripb_reflect " n:ident
         | .bounds lb ub =>
           s!"formulaBounds, {Reflect.showBound lb} ≤ objective ≤ \
             {Reflect.showBound ub}{maxNote}"
-      register (Reflect.claimTypeExpr constrsExpr objExpr offsetExpr claim) proof what
+      registerReflectThm name (Reflect.claimTypeExpr constrsExpr objExpr offsetExpr claim)
+        proof what
+
+/-! ## `veripb_reflect`: theorems about the OPB text -/
+
+register_option pbcatcher.veripbReflect.maxOPBBytes : Nat := {
+  defValue := 1000000
+  descr := "veripb_reflect: the largest OPB file, in bytes, whose text is put \
+    into a theorem statement; a larger file is refused (raise this option, or \
+    use veripb_reflect_array, which states the theorem about the parsed \
+    constraint array)"
+}
+
+/-- `Expr` of a text claim. -/
+def mkTextClaimExpr : TextClaim → Expr
+  | .unsat => mkConst ``TextClaim.unsat
+  | .sat => mkConst ``TextClaim.sat
+  | .minBounds lb ub => mkApp2 (mkConst ``TextClaim.minBounds) (toExpr lb) (toExpr ub)
+  | .maxBounds lb ub => mkApp2 (mkConst ``TextClaim.maxBounds) (toExpr lb) (toExpr ub)
+
+/-- Statement of a text claim about the OPB text `opbExpr`: `TextClaim.meaning`
+unfolded, a predicate of `PBCatcher/OPBSpecCore.lean`. -/
+def textClaimTypeExpr (opbExpr : Expr) : TextClaim → Expr
+  | .unsat => mkApp (mkConst ``OPBSpec.OPBUnsat) opbExpr
+  | .sat => mkApp (mkConst ``OPBSpec.OPBSatisfiable) opbExpr
+  | .minBounds lb ub => mkApp3 (mkConst ``OPBSpec.OPBMinBounds) opbExpr (toExpr lb) (toExpr ub)
+  | .maxBounds lb ub => mkApp3 (mkConst ``OPBSpec.OPBMaxBounds) opbExpr (toExpr lb) (toExpr ub)
+
+/-- A proof of the text claim `c` about the OPB text `opbStr` from the
+certificate `proofStr`, by one native evaluation of
+`Fast.checkOPBBoolFast opbStr proofStr` (for `c = .unsat` with `unsatEntry`)
+or `Fast.checkOPBClaimBoolFast opbStr proofStr c`, recorded by `nativeEqTrue`
+as a per-use axiom; the result is `Fast.checkOPBBoolFast_sound opbStr proofStr
+ax` or `Fast.checkOPBClaimBoolFast_sound opbStr proofStr c ax`. The term
+contains the two texts as string literals and no constraint array. `none` if
+the checker rejects. -/
+def mkTextProof? (tacName : Name) (opbStr proofStr : String) (c : TextClaim)
+    (unsatEntry : Bool) (ref? : Option Syntax) : MetaM (Option Expr) := do
+  let opbExpr := mkStrLit opbStr
+  let proofExpr := mkStrLit proofStr
+  if unsatEntry && c == .unsat then
+    let fastExpr := mkApp2 (mkConst ``Fast.checkOPBBoolFast) opbExpr proofExpr
+    match ← Lean.Meta.nativeEqTrue tacName fastExpr (axiomDeclRange? := ref?) with
+    | .success ax => return some (mkApp3 (mkConst ``Fast.checkOPBBoolFast_sound) opbExpr proofExpr ax)
+    | .notTrue => return none
+  else
+    let cExpr := mkTextClaimExpr c
+    let fastExpr := mkApp3 (mkConst ``Fast.checkOPBClaimBoolFast) opbExpr proofExpr cExpr
+    match ← Lean.Meta.nativeEqTrue tacName fastExpr (axiomDeclRange? := ref?) with
+    | .success ax =>
+      return some (mkApp4 (mkConst ``Fast.checkOPBClaimBoolFast_sound) opbExpr proofExpr cExpr ax)
+    | .notTrue => return none
+
+/-- A bound of `OPBMaxBounds` for the messages (`none` is `-INF`). -/
+private def showMaxBound : Option Int → String
+  | none => "-INF"
+  | some v => toString v
+
+/-- `veripb_reflect name "file.opb" "proof.pbp"` checks a VeriPB kernel proof
+by reflection and registers a theorem about the text of the OPB file, stated
+with the predicates of the trusted module `PBCatcher/OPBSpecCore.lean`
+(`text` is the file's content as a string literal):
+* `conclusion UNSAT : id` (no logged solution): `name : OPBUnsat text`;
+* `conclusion SAT [: lits]`: `name : OPBSatisfiable text`;
+* `conclusion BOUNDS lb : id ub [: lits]` on a `min: f` file:
+  `name : OPBMinBounds text lb ub` (every solution has `f ≥ lb`, some
+  solution has `f ≤ ub`; `INF` is `none`);
+* `conclusion BOUNDS lb : id ub [: lits]` on a `max: f` file:
+  `name : OPBMaxBounds text (-ub) (-lb)` (VeriPB's bounds are on `-f`: every
+  solution has `f ≤ -lb`, some solution has `f ≥ -ub`; `INF` is `none`).
+A BOUNDS conclusion about a file without an objective is refused (no
+statement about the text is offered; `veripb_reflect_array` states it about
+the array). The conclusion must close the proof (`output ... ; conclusion ...
+; end pseudo-Boolean proof ;`); an output claim other than `NONE` is checked
+on its bound side only and is not part of the theorem.
+
+The proof is one native evaluation (`nativeEqTrue`, one per-use axiom
+`_native.veripb_reflect.ax_*`, as `native_decide`) of
+`Fast.checkOPBBoolFast text cert` or `Fast.checkOPBClaimBoolFast text cert c`,
+which parse the text and run the fast checker, and the kernel-checked
+soundness theorem `Fast.checkOPBBoolFast_sound` or
+`Fast.checkOPBClaimBoolFast_sound` (`PBCatcher/ReflectText.lean`) applied to
+that axiom. The certificate text appears only in the proof term. Files above
+`pbcatcher.veripbReflect.maxOPBBytes` bytes (default 1,000,000) are refused,
+since the text becomes part of the statement and of the `.olean`. -/
+elab "veripb_reflect " n:ident
+    ppSpace opbFile:str ppSpace proofFile:str : command => do
+  let name := (← getCurrNamespace) ++ n.getId
+  let opbPath := opbFile.getString
+  let proofPath := proofFile.getString
+  let limit := pbcatcher.veripbReflect.maxOPBBytes.get (← getOptions)
+  liftTermElabM do
+    let opbStr ← IO.FS.readFile (System.FilePath.mk opbPath)
+    if opbStr.utf8ByteSize > limit then
+      throwError "veripb_reflect: the OPB file has {opbStr.utf8ByteSize} bytes, above the \
+        limit of {limit} bytes for a text in a theorem statement; raise it with \
+        `set_option pbcatcher.veripbReflect.maxOPBBytes {opbStr.utf8ByteSize} in`, or use \
+        `veripb_reflect_array` (theorem about the parsed constraint array)"
+    let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
+    let inst ← match PBCatcher.parseOPBNamed opbStr with
+      | .ok r => pure r
+      | .error e => throwError "OPB parse error: {e}"
+    let opbExpr := mkStrLit opbStr
+    let note := Reflect.outputClaimNote proofStr
+    -- UNSAT without solution logging: the entry point `Fast.checkOPBBoolFast`
+    if Reflect.lastConclusionIsUnsat proofStr then
+      if let some proof ← mkTextProof? `veripb_reflect opbStr proofStr .unsat true
+          (some (← getRef)) then
+        registerReflectThm name (textClaimTypeExpr opbExpr .unsat) proof
+          ("OPBUnsat (statement about the OPB text)" ++ note)
+        return
+    match Fast.proofClaimFast? inst.constrs inst.numVars inst.objTerms inst.objOffset
+        inst.names proofStr with
+    | none => throwError "VeriPB reflection checker rejected the proof"
+    | some claim =>
+      let tc : TextClaim ← match claim, inst.objective with
+        | .unsat, _ => pure .unsat
+        | .sat, _ => pure .sat
+        | .bounds lb ub, some o =>
+          pure (if o.fromMax then .maxBounds (ub.map (- ·)) (lb.map (- ·)) else .minBounds lb ub)
+        | .bounds _ _, none =>
+          throwError "veripb_reflect: a BOUNDS conclusion about a formula without an \
+            objective has no statement about the OPB text; use veripb_reflect_array"
+      match ← mkTextProof? `veripb_reflect opbStr proofStr tc false (some (← getRef)) with
+      | none => throwError "VeriPB reflection checker rejected the proof"
+      | some proof =>
+        let what := match tc with
+          | .unsat => "OPBUnsat"
+          | .sat => "OPBSatisfiable"
+          | .minBounds lb ub =>
+            s!"OPBMinBounds, {Reflect.showBound lb} ≤ min ≤ {Reflect.showBound ub}"
+          | .maxBounds lb ub =>
+            s!"OPBMaxBounds, {showMaxBound lb} ≤ max ≤ {showMaxBound ub}"
+        registerReflectThm name (textClaimTypeExpr opbExpr tc) proof
+          (what ++ " (statement about the OPB text)" ++ note)
 
 end PBCatcher.Reflect

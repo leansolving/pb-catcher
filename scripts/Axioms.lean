@@ -11,8 +11,9 @@ introduces for native evaluation. Anything else (in particular `sorryAx`)
 fails the run with a nonzero exit code.
 
 The theorems in `strictTheorems` (`scripts/AxiomAudit.lean`: the fast path
-equals the verified checker, the soundness corollaries of the fast checker,
-and the `@[csimp]` rules that the compiler applies to the checker code:
+equals the verified checker, the soundness corollaries of the fast checker
+and of its entry points on the OPB text, the OPB parser and normal-form
+theorems, and the `@[csimp]` rules that the compiler applies to the checker code:
 `NormRefine.normalizeConstr_eq_fast` and the stack-safe runtime forms of
 recursive definitions such as `Reflect.mkDBRec_eq_tr`) must not use native
 evaluation either:
@@ -26,8 +27,9 @@ test covers `local` attributes, which leave no trace in an importing module.
 
 Every native axiom is classified by `PBCatcher.AxiomAudit.classifyNative`:
 its type must be syntactically `@Eq Bool e true`, and either `e` is an
-application of the fast checker (`Fast.checkProofBoolFast` or
-`Fast.checkProofClaimBoolFast`), or `e` is a `Decidable.decide` term
+application of a fast checker entry point (`Fast.checkProofBoolFast`,
+`Fast.checkProofClaimBoolFast`, or on the OPB text `Fast.checkOPBBoolFast`
+and `Fast.checkOPBClaimBoolFast`), or `e` is a `Decidable.decide` term
 (`native_decide`) that does not reach any checker entry point or step loop
 through definition bodies. Any other native axiom fails the run, and so does
 any native axiom of the second kind: the witness and exhaustive-search checks

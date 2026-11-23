@@ -6266,6 +6266,64 @@ theorem checkProofClaim_sound (constrs : Array Constr) (numVars : Nat)
   proofClaim?_sound constrs numVars objective offset names proofStr claim
     (of_decide_eq_true h)
 
+/-! ## Entry points on the OPB text
+
+`veripb_reflect` states its theorems about the OPB text with the predicates
+of `PBCatcher/OPBSpecCore.lean`. Its native evaluation runs one of the two
+functions below, which parse the text with `parseOPBNamed` and run the fast
+checker on the result; their soundness theorems are in the non-precompiled
+module `PBCatcher/ReflectText.lean` (they need the refinement proofs). -/
+
+/-- A statement about an OPB text, as `veripb_reflect` produces it, with the
+bounds in the orientation of the file's objective: `minBounds lb ub` is
+`OPBMinBounds`, `maxBounds lb ub` is `OPBMaxBounds`. -/
+inductive TextClaim where
+  | unsat
+  | sat
+  | minBounds (lb ub : Option Int)
+  | maxBounds (lb ub : Option Int)
+  deriving DecidableEq, Repr
+
+/-- The checker claim about the parsed instance `I` that gives the text
+claim: the bounds of a `max:` file turned into bounds on the normalized
+objective `-f` (lower bound `-ub`, upper bound `-lb`); `none` if the file has
+no objective or one of the other sense. -/
+def TextClaim.toClaim (I : PBCatcher.OPBInstance) : TextClaim → Option Claim
+  | .unsat => some .unsat
+  | .sat => some .sat
+  | .minBounds lb ub =>
+    match I.objective with
+    | some o => if o.fromMax then none else some (.bounds lb ub)
+    | none => none
+  | .maxBounds lb ub =>
+    match I.objective with
+    | some o => if o.fromMax then some (.bounds (ub.map (- ·)) (lb.map (- ·))) else none
+    | none => none
+
+namespace Fast
+
+/-- UNSAT on the texts: `parseOPBNamed opb`, then `checkProofBoolFast` on the
+instance (objective terms and name table as `veripb_reflect_array` passes
+them). `false` if the OPB text does not parse. -/
+def checkOPBBoolFast (opb proof : String) : Bool :=
+  match PBCatcher.parseOPBNamed opb with
+  | .ok I => checkProofBoolFast I.constrs I.numVars I.objTerms I.names proof
+  | .error _ => false
+
+/-- A text claim on the texts: `parseOPBNamed opb`, then
+`checkProofClaimBoolFast` on the instance with the checker claim of
+`TextClaim.toClaim`. `false` if the OPB text does not parse or the claim does
+not fit its objective. -/
+def checkOPBClaimBoolFast (opb proof : String) (c : TextClaim) : Bool :=
+  match PBCatcher.parseOPBNamed opb with
+  | .ok I =>
+    match c.toClaim I with
+    | some k => checkProofClaimBoolFast I.constrs I.numVars I.objTerms I.objOffset I.names proof k
+    | none => false
+  | .error _ => false
+
+end Fast
+
 /-! ## Elaboration command using reflection -/
 
 open Lean Lean.Meta Lean.Elab Lean.Elab.Command

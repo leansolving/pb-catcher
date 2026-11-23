@@ -15,11 +15,15 @@ Shared by the axiom audit `scripts/Axioms.lean` and its negative self-test
 `@Eq Bool e true` per use, named `…._native.<tactic>.ax_N`. A native axiom is
 accepted only if its type is syntactically `@Eq Bool e true` and
 
-* the head constant of `e` is the fast checker
-  `PBCatcher.Reflect.Fast.checkProofBoolFast` (5 arguments) or
-  `PBCatcher.Reflect.Fast.checkProofClaimBoolFast` (7 arguments): the
-  evaluation of a reflection command, transferred to the verified checker by
-  the proved equality in the proof term; or
+* the head constant of `e` is a fast checker entry point
+  `PBCatcher.Reflect.Fast.checkProofBoolFast` (5 arguments),
+  `PBCatcher.Reflect.Fast.checkProofClaimBoolFast` (7 arguments), or one of
+  the entry points on the OPB text `PBCatcher.Reflect.Fast.checkOPBBoolFast`
+  (2 arguments) and `PBCatcher.Reflect.Fast.checkOPBClaimBoolFast`
+  (3 arguments): the evaluation of a reflection command, transferred to the
+  verified checker by the proved equality in the proof term (for the text
+  entry points inside the soundness theorems `Fast.checkOPBBoolFast_sound`
+  and `Fast.checkOPBClaimBoolFast_sound`); or
 * `e` is a `Decidable.decide` term (the `native_decide` form) whose
   constants do not reach a checker entry point or step loop (`checkerConsts`)
   through definition bodies: the transitive closure follows the values of
@@ -58,7 +62,9 @@ open Lean
 `f a₁ … aₙ = true` with `(f, n)` in this list is accepted. -/
 def fastCheckers : List (Name × Nat) :=
   [(`PBCatcher.Reflect.Fast.checkProofBoolFast, 5),
-   (`PBCatcher.Reflect.Fast.checkProofClaimBoolFast, 7)]
+   (`PBCatcher.Reflect.Fast.checkProofClaimBoolFast, 7),
+   (`PBCatcher.Reflect.Fast.checkOPBBoolFast, 2),
+   (`PBCatcher.Reflect.Fast.checkOPBClaimBoolFast, 3)]
 
 /-- Checker entry points and step loops, verified and fast. A `native_decide`
 axiom whose term reaches one of them is rejected. -/
@@ -66,7 +72,8 @@ def checkerConsts : List Name :=
   [`PBCatcher.Reflect.checkProofBool, `PBCatcher.Reflect.proofClaim?,
    `PBCatcher.Reflect.checkProofClaimBool, `PBCatcher.Reflect.execStepsFuel,
    `PBCatcher.Reflect.Fast.execFStepsFuel, `PBCatcher.Reflect.Fast.checkProofBoolFast,
-   `PBCatcher.Reflect.Fast.proofClaimFast?, `PBCatcher.Reflect.Fast.checkProofClaimBoolFast]
+   `PBCatcher.Reflect.Fast.proofClaimFast?, `PBCatcher.Reflect.Fast.checkProofClaimBoolFast,
+   `PBCatcher.Reflect.Fast.checkOPBBoolFast, `PBCatcher.Reflect.Fast.checkOPBClaimBoolFast]
 
 /-- Theorems that may depend only on `propext`, `Classical.choice` and
 `Quot.sound` (no native evaluation): the refinement theorems of the fast path,
@@ -83,6 +90,9 @@ def strictTheorems : List Name :=
    `PBCatcher.Reflect.Fast.StepRefine.checkProofClaimBoolFast_eq,
    `PBCatcher.Reflect.Fast.StepRefine.checkProofBoolFast_sound,
    `PBCatcher.Reflect.Fast.StepRefine.checkProofClaimBoolFast_sound,
+   -- soundness of the entry points on the OPB text (`PBCatcher/ReflectText.lean`)
+   `PBCatcher.Reflect.Fast.checkOPBBoolFast_sound,
+   `PBCatcher.Reflect.Fast.checkOPBClaimBoolFast_sound,
    `PBCatcher.NormRefine.normalizeConstrFast_eq,
    `PBCatcher.NormRefine.normalizeConstr_eq_fast,
    -- the OPB parser refines the specification (`PBCatcher/OPBRefine.lean`), and

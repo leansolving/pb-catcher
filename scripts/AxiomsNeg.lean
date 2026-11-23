@@ -75,12 +75,28 @@ run_meta do
       value := ax }
   | .notTrue => throwError "control n3: evaluation returned false"
 
--- N4-N8: `native_decide` on terms that reach a checker constant.
+-- N4-N9: `native_decide` on terms that reach a checker constant (N9: the
+-- entry point on the OPB text).
 theorem n4 : wrappedCheck #[] 0 [] [] "" = false := by native_decide
 theorem n5 : (wrappedClaim #[] 0 [] 0 [] "").isNone = true := by native_decide
 theorem n6 : wrappedClaimBool #[] 0 [] 0 [] "" .unsat = false := by native_decide
 theorem n7 : innocent () = true := by native_decide
 theorem n8 : Fast.checkProofBoolFast #[] 0 [] [] "" = false := by native_decide
+theorem n9 : Fast.checkOPBBoolFast "" "" = false := by native_decide
+
+-- N10: `nativeEqTrue` axiom about a wrapper of the text entry point.
+def wrappedOPBNot (opb proof : String) : Bool := !Fast.checkOPBBoolFast opb proof
+run_meta do
+  let e := mkApp2 (mkConst ``wrappedOPBNot) (mkStrLit "") (mkStrLit "")
+  match ← Meta.nativeEqTrue `axioms_neg e with
+  | .success ax =>
+    let type := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) e (mkConst ``Bool.true)
+    addDecl <| .thmDecl {
+      name := `AxiomsNeg.n10
+      levelParams := []
+      type := type
+      value := ax }
+  | .notTrue => throwError "control n10: evaluation returned false"
 
 -- P1: an ordinary `native_decide` check.
 theorem p1 : (2 : Nat) + 2 = 4 := by native_decide
@@ -103,11 +119,16 @@ def controls : List (Name × Option NativeKind) :=
    (``n6, none),
    (``n7, none),
    (``n8, none),
+   (``n9, none),
+   (``n10, none),
    (``p1, some .decide),
    (``p2, some .decide),
    (``p3, some .decide),
    (``PaleyShowcase.paley13_no_is4, some .fast),
-   (``ChromaticShowcase.petersen_chi, some .fast)]
+   (``ChromaticShowcase.petersen_chi, some .fast),
+   (``PBCatcher.Tests.Reflect.php21_reflect, some .fast),
+   (``PBCatcher.Tests.Reflect.solution_logging_max_objective_reflect, some .fast),
+   (``PBCatcher.Tests.Reflect.vc6_bounds_array, some .fast)]
 
 run_meta do
   let env ← getEnv

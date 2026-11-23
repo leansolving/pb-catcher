@@ -8,9 +8,13 @@ import PBCatcher.ReflectCmd
 /-!
 # Reflection-based Checker Tests
 
-Test the reflection-based checker (`veripb_reflect`: native evaluation of
-the fast checker, rewritten to the verified `checkProofBool`)
-on a small OPB instance with VeriPB kernel proof.
+Test the reflection-based checker on small OPB instances with VeriPB kernel
+proofs: `veripb_reflect` (theorems about the OPB text, stated with the
+predicates of `PBCatcher/OPBSpecCore.lean`; native evaluation of
+`Fast.checkOPBBoolFast` or `Fast.checkOPBClaimBoolFast`) and, on a few
+instances, `veripb_reflect_array` (theorems about the parsed constraint
+array; native evaluation of the fast checker, rewritten to the verified
+`checkProofBool`).
 -/
 
 namespace PBCatcher.Tests.Reflect
@@ -155,12 +159,19 @@ veripb_reflect vc6_bounds_reflect
   "PBCatcher/Tests/data/vc6.opb"
   "PBCatcher/Tests/data/vc6_linear_kernel.pbp"
 
+example := (vc6_bounds_reflect : PBCatcher.OPBSpec.OPBMinBounds _ (some 3) (some 3))
+
+-- The same certificate with the statement about the parsed constraint array.
+veripb_reflect_array vc6_bounds_array
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/vc6_linear_kernel.pbp"
+
 -- Optimum 3, attained: `(∃ v, FormulaSat F v ∧ objVal obj v + 0 = 3) ∧
 -- ∀ v, FormulaSat F v → 3 ≤ objVal obj v + 0`.
 open PBCatcher.Reflect in
-example := formulaBounds_optimum vc6_bounds_reflect
+example := formulaBounds_optimum vc6_bounds_array
 
-example := (vc6_bounds_reflect : PBCatcher.Reflect.formulaBounds _ _ 0 (some 3) (some 3))
+example := (vc6_bounds_array : PBCatcher.Reflect.formulaBounds _ _ 0 (some 3) (some 3))
 
 -- The same proof with `soli ... : 3`, with the upper bound from the logged
 -- solution, without an upper bound, and with an upper bound above the best.
@@ -205,7 +216,7 @@ veripb_reflect off3_reflect
   "PBCatcher/Tests/data/concl/off3.opb"
   "PBCatcher/Tests/data/concl/off3_ok.pbp"
 
-example := (off3_reflect : PBCatcher.Reflect.formulaBounds _ _ (-6) (some (-2)) (some (-2)))
+example := (off3_reflect : PBCatcher.OPBSpec.OPBMinBounds _ (some (-2)) (some (-2)))
 
 -- Unsatisfiable instance with an objective: `BOUNDS INF : id INF` and a
 -- (vacuous) finite lower bound.
@@ -216,6 +227,45 @@ veripb_reflect php21_obj_inf_reflect
 veripb_reflect php21_obj_lb_reflect
   "PBCatcher/Tests/data/php21_obj.opb"
   "PBCatcher/Tests/data/concl/php21_obj_lb.pbp"
+
+-- `BOUNDS INF` on a formula without an objective: no statement about the
+-- OPB text is offered (`OPBMinBounds`/`OPBMaxBounds` need an objective);
+-- `veripb_reflect_array` states it about the array (objective `[]`, offset 0).
+/--
+error: veripb_reflect: a BOUNDS conclusion about a formula without an objective has no statement about the OPB text; use veripb_reflect_array
+-/
+#guard_msgs in
+veripb_reflect php21_noobj_inf_bad
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/concl/php21_obj_inf.pbp"
+
+veripb_reflect_array php21_noobj_inf_array
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/concl/php21_obj_inf.pbp"
+
+example := (php21_noobj_inf_array : PBCatcher.Reflect.formulaBounds _ [] 0 none none)
+
+-- Negative control: a certificate for another formula yields no theorem.
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect vc6_php21_cert_bad
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/php21_kernel.pbp"
+
+-- The size limit on the OPB text of a statement.
+/--
+error: veripb_reflect: the OPB file has 98 bytes, above the limit of 90 bytes for a text in a theorem statement; raise it with `set_option pbcatcher.veripbReflect.maxOPBBytes 98 in`, or use `veripb_reflect_array` (theorem about the parsed constraint array)
+-/
+#guard_msgs in
+set_option pbcatcher.veripbReflect.maxOPBBytes 90 in
+veripb_reflect php21_limit_bad
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/php21_kernel.pbp"
+
+set_option pbcatcher.veripbReflect.maxOPBBytes 98 in
+veripb_reflect php21_limit_reflect
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/php21_kernel.pbp"
 
 -- SAT: a listed solution, and a logged solution.
 veripb_reflect sat3_hint_reflect
@@ -232,7 +282,7 @@ veripb_reflect allfalse_empty_hint_reflect
   "PBCatcher/Tests/data/concl/allfalse.opb"
   "PBCatcher/Tests/data/concl/allfalse_empty_hint.pbp"
 
-example := (allfalse_empty_hint_reflect : PBCatcher.Reflect.formulaSatisfiable _)
+example := (allfalse_empty_hint_reflect : PBCatcher.OPBSpec.OPBSatisfiable _)
 
 -- VeriPB 3 test suite: BOUNDS INF, SAT after sol, bounds with offsets and a
 -- max: objective (the bounds refer to its negation).
@@ -241,7 +291,7 @@ veripb_reflect conclusion_BOUNDS_infeasible_reflect
   "PBCatcher/Tests/data/v3/conclusion_BOUNDS_infeasible_kernel.pbp"
 
 example := (conclusion_BOUNDS_infeasible_reflect :
-  PBCatcher.Reflect.formulaBounds _ _ _ none none)
+  PBCatcher.OPBSpec.OPBMinBounds _ none none)
 
 veripb_reflect conclusion_SAT_sol_in_proof_reflect
   "PBCatcher/Tests/data/v3/conclusion_SAT_sol_in_proof.opb"
@@ -255,9 +305,17 @@ veripb_reflect solution_logging_max_objective_reflect
   "PBCatcher/Tests/data/v3/solution_logging_max_objective.opb"
   "PBCatcher/Tests/data/v3/solution_logging_max_objective_kernel.pbp"
 
--- `max: 2 x1 + 2 x2 + 2 x3` is `2 ~x1 + 2 ~x2 + 2 ~x3 - 6` in min form:
--- the bounds -2, -2 say that the maximum of the original objective is 2.
+-- `max: 2 x1 + 2 x2 + 2 x3`: the maximum of the objective is 2. The
+-- certificate's bounds -2, -2 are on the negated objective, which is
+-- `2 ~x1 + 2 ~x2 + 2 ~x3 - 6` in min form (the array statement below).
 example := (solution_logging_max_objective_reflect :
+  PBCatcher.OPBSpec.OPBMaxBounds _ (some 2) (some 2))
+
+veripb_reflect_array solution_logging_max_objective_array
+  "PBCatcher/Tests/data/v3/solution_logging_max_objective.opb"
+  "PBCatcher/Tests/data/v3/solution_logging_max_objective_kernel.pbp"
+
+example := (solution_logging_max_objective_array :
   PBCatcher.Reflect.formulaBounds _ _ (-6) (some (-2)) (some (-2)))
 
 -- `obji -2` asserts the value -2 without a solution: it gives the lower
@@ -268,7 +326,7 @@ veripb_reflect objective_improving_reflect
   "PBCatcher/Tests/data/v3/objective_improving_kernel.pbp"
 
 example := (objective_improving_reflect :
-  PBCatcher.Reflect.formulaBounds _ _ (-6) (some (-2)) (some (-2)))
+  PBCatcher.OPBSpec.OPBMinBounds _ (some (-2)) (some (-2)))
 
 -- `obji` without a witnessed solution: lower bound only.
 veripb_reflect obji3_lb_reflect
@@ -276,7 +334,7 @@ veripb_reflect obji3_lb_reflect
   "PBCatcher/Tests/data/concl/obji3_lb.pbp"
 
 example := (obji3_lb_reflect :
-  PBCatcher.Reflect.formulaBounds _ _ (-6) (some (-2)) none)
+  PBCatcher.OPBSpec.OPBMinBounds _ (some (-2)) none)
 
 -- Rejected after `obji` (VeriPB and CakePB too): a finite upper bound
 -- without a solution, UNSAT, SAT without a solution, INF lower bound.
@@ -324,7 +382,7 @@ veripb_reflect conclusion_BOUNDS_objective_change_reflect
   "PBCatcher/Tests/data/v3/conclusion_BOUNDS_objective_change_kernel.pbp"
 
 example := (conclusion_BOUNDS_objective_change_reflect :
-  PBCatcher.Reflect.formulaBounds _ _ 0 (some 2) (some 2))
+  PBCatcher.OPBSpec.OPBMinBounds _ (some 2) (some 2))
 
 -- Rejected (CakePB too): an `obju` goal without proofgoal that is not
 -- trivial, a wrong new objective, an `eobj` that does not match.
@@ -350,7 +408,7 @@ veripb_reflect ou3_eobj_bad
 -- conditions; the theorem is the conclusion's and the info message says
 -- that the claim about the output formula is not certified.
 /--
-info: Registered PBCatcher.Tests.Reflect.optimization_output_reflect : formulaBounds, 2 ≤ objective ≤ 2 [output claim EQUIOPTIMAL FILE not certified] (checked via reflection)
+info: Registered PBCatcher.Tests.Reflect.optimization_output_reflect : OPBMinBounds, 2 ≤ min ≤ 2 (statement about the OPB text) [output claim EQUIOPTIMAL FILE not certified] (checked via reflection)
 -/
 #guard_msgs in
 veripb_reflect optimization_output_reflect
@@ -363,7 +421,7 @@ veripb_reflect vc6_out_equiopt_reflect
 
 -- The UNSAT path (`checkProofBool`) accepts the same footers.
 /--
-info: Registered PBCatcher.Tests.Reflect.php21_out_derivable_reflect : formulaUnsat [output claim DERIVABLE FILE not certified] (checked via reflection)
+info: Registered PBCatcher.Tests.Reflect.php21_out_derivable_reflect : OPBUnsat (statement about the OPB text) [output claim DERIVABLE FILE not certified] (checked via reflection)
 -/
 #guard_msgs in
 veripb_reflect php21_out_derivable_reflect
