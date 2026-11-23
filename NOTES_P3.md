@@ -20,4 +20,24 @@ Branch `p3` from bcd8ea9. Not pushed.
    .opb files of the repository accepted by both parsers and the specification.
    Parse time old/new dylib on the same oleans, 3 alternating runs (laptop, load ~2):
    f20 min 262/269 ms, f20n min 656/670 ms (+2.7 %, +2.1 %), noise between runs about 5 %.
+2. DONE Part B code (e08e892). `Reflect.lean`: `TextClaim`, `TextClaim.toClaim`,
+   `Fast.checkOPBBoolFast`, `Fast.checkOPBClaimBoolFast` (precompiled). `ReflectText.lean`:
+   `TextClaim.meaning`, `Fast.checkOPBBoolFast_sound`, `Fast.checkOPBClaimBoolFast_sound`
+   (standard axioms only). `ReflectCmd.lean`: `veripb_reflect` (text form, option
+   `pbcatcher.veripbReflect.maxOPBBytes`), `veripb_reflect_array` (old form). Tests: 93
+   Registered (+4: three `_array` theorems and the limit test). Audit: fast entry points +2,
+   strict theorems +2, AxiomsNeg controls n9, n10 and three positive controls; both exit 0.
+3. B4 measurements (laptop, `lake env lean --load-dynlib … -o x.olean`, file with the import
+   alone 0.48 s): text form 10 kB 0.49 s / 15 kB olean, 100 kB 0.47 s / 105 kB, 1 MB 0.50 s /
+   1.0 MB, 10 MB 1.00 s / 10.0 MB; array form 10 kB 0.66 s / 156 kB, 100 kB 3.09 s / 1.37 MB
+   (needs maxRecDepth), 1 MB and 10 MB exceed the default heartbeats.
+   With maxHeartbeats 0: array 1 MB 361 s (IR compilation 332 s), 3.0 GB, olean 12.7 MB;
+   array 10 MB fails (maximum recursion depth, also with maxRecDepth 1e6); text 100 MB
+   7.7 s, 3.5 GB, olean 100 MB, kernel type checking 37 ms. Default limit set to 16,000,000
+   bytes (776 of the 875 linear PB24 instances); above it the command refuses (no fallback).
+4. DONE docs (README architecture, statement forms, trust base; module docs of Reflect,
+   ReflectFast, ReflectCmd, OPBSpecCore). `isZeroX` tests byte k+1 first (one byte read less
+   per x-literal). All 138 .opb files: old and new parser give identical results (repr hash,
+   old and new dylib). Paley(101) 619/612/618 ms (before 615/614/615). Fuzz seeds 7 and 11:
+   0 failures.
 

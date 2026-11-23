@@ -36,10 +36,13 @@ The checker components it builds on live in two companion modules:
 reason about) and `PBCatcher.ReflectFast` (array-based runtime
 replacement).  The step loop itself stays here, next to its soundness
 proofs.  This module proves soundness and provides the `Expr` builders that
-the theorem-producing commands share; the commands themselves
-(`veripb_reflect`, `mkFormulaUnsatProof`, `mkClaimProof`) are in
-`PBCatcher.ReflectCmd`, which also imports the proofs that the fast checker
-equals the verified one (`PBCatcher.StepRefine`).
+the theorem-producing commands share, and the entry points on the OPB text
+(`Fast.checkOPBBoolFast`, `Fast.checkOPBClaimBoolFast`, at the end); the
+commands themselves (`veripb_reflect`, `veripb_reflect_array`,
+`mkFormulaUnsatProof`, `mkClaimProof`) are in `PBCatcher.ReflectCmd`, which
+also imports the proofs that the fast checker equals the verified one
+(`PBCatcher.StepRefine`) and the soundness of the text entry points
+(`PBCatcher.ReflectText`).
 
 ## Trust assumptions
 
@@ -80,8 +83,11 @@ differential tests), runs with the same proved replacement.
   when the threshold and the witnessed value coincide
 * `PBCatcher.Reflect.Fast.checkProofBoolFast` — Array-based runtime
   implementation (`ReflectFast.lean`), the function that native evaluation runs
-* `PBCatcher.Reflect.mkFormulaUnsatProof` and `veripb_reflect` — in
-  `PBCatcher.ReflectCmd`
+* `PBCatcher.Reflect.Fast.checkOPBBoolFast`, `Fast.checkOPBClaimBoolFast` —
+  parse the OPB text, then run the fast checker (soundness in
+  `PBCatcher.ReflectText`)
+* `PBCatcher.Reflect.mkFormulaUnsatProof`, `veripb_reflect` and
+  `veripb_reflect_array` — in `PBCatcher.ReflectCmd`
 -/
 
 namespace PBCatcher.Reflect

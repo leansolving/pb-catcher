@@ -41,8 +41,10 @@ general OPB format and from the restricted format of the PB competitions
   The header line `* #variable= … #constraint= …` is a comment like any
   other: its counts are not read and not checked.
 * Blanks are space, tab and CR. CRs at the ends of a piece are dropped, a CR
-  inside a piece makes it invalid; no other whitespace is accepted (vertical
-  tab, form feed, NUL, non-ASCII spaces such as NBSP or a byte order mark).
+  inside a piece makes it invalid. Other whitespace (vertical tab, form feed,
+  NUL, non-ASCII spaces such as NBSP, a byte order mark) is not blank: outside
+  a comment line it makes the line invalid, so a text that starts with a byte
+  order mark is rejected.
 * Variable names have at least two characters,
   `[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+` (VeriPB's names; the competition format
   allows only `x<N>`, the general format also quoted names). A name `x`

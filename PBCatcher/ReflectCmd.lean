@@ -10,10 +10,29 @@ import PBCatcher.ReflectText
 /-!
 # Theorem-producing commands for the reflection checker
 
-`mkFormulaUnsatProof`, `mkClaimProof` and the `veripb_reflect` command build
-proof terms of the following shape (UNSAT case; the claim case is the same
-with `checkProofClaimBoolFast`, `checkProofClaimBoolFast_eq`,
-`checkProofClaimBool` and `checkProofClaim_sound`):
+Two forms of theorems.
+
+`veripb_reflect` states its theorem about the text `s` of the OPB file with
+the predicates of the trusted module `PBCatcher/OPBSpecCore.lean`
+(`OPBUnsat s`, `OPBSatisfiable s`, `OPBMinBounds s lb ub`,
+`OPBMaxBounds s lb ub`). Its proof term is
+
+```
+Fast.checkOPBBoolFast_sound s c ax          -- or
+Fast.checkOPBClaimBoolFast_sound s c k ax
+```
+
+where `c` is the certificate text, `k` the `TextClaim`, and
+`ax : Fast.checkOPBBoolFast s c = true` the per-use axiom of one native
+evaluation; the soundness theorems (`PBCatcher/ReflectText.lean`) contain the
+parser proof and the fast = verified equalities below. The term contains the
+two texts as string literals and no constraint array.
+
+`veripb_reflect_array`, `mkFormulaUnsatProof` and `mkClaimProof` state
+theorems about a constraint array and build proof terms of the following
+shape (UNSAT case; the claim case is the same with `checkProofClaimBoolFast`,
+`checkProofClaimBoolFast_eq`, `checkProofClaimBool` and
+`checkProofClaim_sound`):
 
 ```
 checkProof_sound c n o names s
@@ -39,10 +58,12 @@ This module is not precompiled: it imports the refinement proofs
 precompiled module must not import a module of another library (see the
 comment in `lakefile.toml`). The commands are cheap; OPB parsing and the
 checker functions run in the precompiled modules. The closed term handed to
-native evaluation (the constraint array literal, or an application's
-`encode …` term, applied to the checker) is compiled by `nativeEqTrue`
-itself as an auxiliary definition, and that definition calls the
-precompiled checker.
+native evaluation (the two texts, the constraint array literal, or an
+application's `encode …` term, applied to the checker) is compiled by
+`nativeEqTrue` itself as an auxiliary definition, and that definition calls
+the precompiled checker. A string literal costs nothing to compile, an array
+literal is compiled term by term, so `veripb_reflect` is much cheaper than
+`veripb_reflect_array` on large files.
 
 Downstream projects that build their own `formulaUnsat` theorems import this
 module (or `PBCatcher`) and call `PBCatcher.Reflect.mkFormulaUnsatProof`.
@@ -227,8 +248,15 @@ elab "veripb_reflect_array " n:ident
 
 /-! ## `veripb_reflect`: theorems about the OPB text -/
 
+/-- The default limit (16 MB) of `veripb_reflect` on the OPB text. The cost of
+the text form grows linearly and stays small (measured on a laptop, against
+0.5 s for the import alone: 1 MB 0.5 s, 10 MB 1.0 s, 100 MB 7.7 s and 3.5 GB of
+memory; the kernel check of the theorem takes milliseconds), but the `.olean`
+of the module grows by the size of the text, and the statement carries it.
+The limit covers the OPB files of this repository (at most 163 kB) and 776
+of the 875 linear PB24 competition instances. -/
 register_option pbcatcher.veripbReflect.maxOPBBytes : Nat := {
-  defValue := 1000000
+  defValue := 16000000
   descr := "veripb_reflect: the largest OPB file, in bytes, whose text is put \
     into a theorem statement; a larger file is refused (raise this option, or \
     use veripb_reflect_array, which states the theorem about the parsed \
@@ -305,8 +333,10 @@ which parse the text and run the fast checker, and the kernel-checked
 soundness theorem `Fast.checkOPBBoolFast_sound` or
 `Fast.checkOPBClaimBoolFast_sound` (`PBCatcher/ReflectText.lean`) applied to
 that axiom. The certificate text appears only in the proof term. Files above
-`pbcatcher.veripbReflect.maxOPBBytes` bytes (default 1,000,000) are refused,
-since the text becomes part of the statement and of the `.olean`. -/
+`pbcatcher.veripbReflect.maxOPBBytes` bytes (default 16,000,000) are
+refused, since the text becomes part of the statement and of the `.olean`;
+the command does not fall back to `veripb_reflect_array`, because that would
+change the statement without the user asking for it. -/
 elab "veripb_reflect " n:ident
     ppSpace opbFile:str ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId

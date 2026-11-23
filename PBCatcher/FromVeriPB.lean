@@ -3499,7 +3499,7 @@ termination_by e - i
 `x01`, ...: not a variable name, see `OPBSpec.isZeroXName`; 120 = `x`,
 48 = `0`). -/
 @[inline] def isZeroX (s : String) (k e : Nat) : Bool :=
-  byteAt s k == 120 && byteAt s (k + 1) == 48 && allDigits s (k + 2) e
+  byteAt s (k + 1) == 48 && byteAt s k == 120 && allDigits s (k + 2) e
 
 /-- `[k, e)` is an OPB variable (VeriPB's `Var` token
 `[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+`, except `isZeroX`). -/

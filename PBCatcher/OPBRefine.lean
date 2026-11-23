@@ -720,7 +720,8 @@ theorem WordAt.isZeroX {s : String} {k e : Nat} {c d : Char} {ds : List Char}
     (h : WordAt s k e (c :: d :: ds)) : OPB.isZeroX s k e = isZeroXName (c :: d :: ds) := by
   obtain ⟨r, hp⟩ := h.pos
   have hbx : (byteAt s k == 120) = (c.toNat == 120) := hp.byte_beq 120 (by decide)
-  show (byteAt s k == 120 && byteAt s (k + 1) == 48 && OPB.allDigits s (k + 2) e) = _
+  show (byteAt s (k + 1) == 48 && byteAt s k == 120 && OPB.allDigits s (k + 2) e) = _
+  rw [Bool.and_comm (byteAt s (k + 1) == 48)]
   rw [hbx]
   by_cases hc : c = 'x'
   · subst hc

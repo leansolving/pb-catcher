@@ -12,10 +12,12 @@ Runtime implementation of the verified reflection checker
 (`PBCatcher.Reflect.checkProofBool` and `PBCatcher.Reflect.proofClaim?`, see
 `Reflect.lean`). The theorem-producing commands (`ReflectCmd.lean` and the
 application modules) evaluate the functions of this file natively, under
-their own names: `checkProofBoolFast` and `checkProofClaimBoolFast`.
+their own names: `checkProofBoolFast` and `checkProofClaimBoolFast`, and
+for `veripb_reflect` the entry points on the OPB text `checkOPBBoolFast` and
+`checkOPBClaimBoolFast` (`Reflect.lean`), which parse the text and call them.
 
 **Proved equal to the verified checker.** The `nativeEqTrue` axiom
-produced by `veripb_reflect` states that `Fast.checkProofBoolFast` (or
+produced by `veripb_reflect_array` states that `Fast.checkProofBoolFast` (or
 `Fast.checkProofClaimBoolFast`) returns `true` on the given input. The
 produced proof term rewrites this with `StepRefine.checkProofBoolFast_eq`
 (or `StepRefine.checkProofClaimBoolFast_eq`) to the statement about the
