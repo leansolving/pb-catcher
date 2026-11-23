@@ -1,9 +1,10 @@
 /-
 Self-test of the native-axiom classifier of the axiom audit.
 
-Run after `lake build`:
+Run after `lake build`, with the precompiled checker library loaded (`.so` in
+place of `.dylib` on Linux):
 
-    lake env lean scripts/AxiomsNeg.lean
+    lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/AxiomsNeg.lean
 
 Declares forged and wrapped native axioms (negative controls) and genuine ones
 (positive controls) and checks that `PBCatcher.AxiomAudit.classifyNative`,
@@ -20,6 +21,9 @@ Further controls cover the other decision functions of the audit
   `strictTheorems` are flagged by `csimpUnlisted`; C1 is also seen by
   `Compiler.hasCSimpAttribute`, while C2 is invisible to it once its section
   is closed and is caught by the shape test alone.
+* C4, C5: an `unsafe def` of the form `@f = @g` and a `@[local csimp]
+  unsafe def` inside a closed section are flagged by `csimpUnlisted` (the
+  shape test covers every constant kind, not only theorems and axioms).
 * D1: the `native_decide` theorem P1 is classified `.decide` by `tallyNative`
   and `NativeTally.failures` rejects it; the fast-checker theorem
   `ChromaticShowcase.petersen_chi` is accepted.
@@ -27,6 +31,14 @@ Further controls cover the other decision functions of the audit
   or the proof-side `NormRefine.R` is flagged by `normalizerCallee?`; F1:
   compiled code that calls `normalizeConstr` here runs `normalizeConstrFast`
   (the `@[csimp]` rule fires in an importing module) and is not flagged.
+* E1: a hand-written axiom with a native-axiom name, an allowed head and
+  arity and a false evaluation (`Fast.checkOPBBoolFast "" "" = true`) is
+  accepted by `classifyNative` as `.fast` and rejected by `reevaluates`;
+  E2: an axiom recorded by `Lean.Meta.nativeEqTrue` while a `@[local csimp]`
+  rule inside a section replaced `Fast.checkOPBBoolFast` by a constant-true
+  function is rejected by `reevaluates` once the section is closed; E3: a
+  native axiom of the project (`PaleyShowcase.paley13_no_is4`) re-evaluates
+  to `true`.
 * I1: the `@[implemented_by]` fixture `innocent` is flagged by
   `nativeImplAttr?`, and the module filter `isProjectModule` excludes this
   script and the audit library.
@@ -185,6 +197,41 @@ def fastIdS (n : Nat) : Nat := n
   rfl
 end ScopedCSimp
 
+-- C4: an `unsafe def` of the form `@f = @g` (Lean accepts `@[csimp]` on it).
+def slowIdU (n : Nat) : Nat := n + 0
+def fastIdU (n : Nat) : Nat := n
+unsafe def slowIdU_eq_fastIdU : @slowIdU = @fastIdU := unsafeCast ()
+
+-- C5: a `local` `@[csimp]` attribute on an `unsafe def`; the entry
+-- disappears with the section.
+section
+def slowIdLU (n : Nat) : Nat := n + 0
+def fastIdLU (n : Nat) : Nat := n
+@[local csimp] unsafe def slowIdLU_eq_fastIdLU : @slowIdLU = @fastIdLU := unsafeCast ()
+end
+
+-- E1: a hand-written axiom with the name shape of `nativeEqTrue`, an allowed
+-- head and arity, and a false statement (n9 proves `= false`).
+axiom «_native».forgeFast.ax_1 : Fast.checkOPBBoolFast "" "" = true
+
+-- E2: a genuine `nativeEqTrue` axiom recorded while a local rule replaces the
+-- fast checker by a constant-true function; the rule ends with the section.
+def alwaysTrue (_ _ : String) : Bool := true
+section
+@[local csimp] unsafe def fastIsTrue : @Fast.checkOPBBoolFast = @alwaysTrue := unsafeCast ()
+run_meta do
+  let e := mkApp2 (mkConst ``Fast.checkOPBBoolFast) (mkStrLit "") (mkStrLit "")
+  match ← Meta.nativeEqTrue `axioms_neg e with
+  | .success ax =>
+    let type := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) e (mkConst ``Bool.true)
+    addDecl <| .thmDecl {
+      name := `AxiomsNeg.e2
+      levelParams := []
+      type := type
+      value := ax }
+  | .notTrue => throwError "control e2: evaluation returned false"
+end
+
 -- S1: compiled code that calls the list normalizer (no `@[csimp]` rule
 -- replaces `normalizeConstr.go`).
 def slowNormUser (c : Constr) : Constr :=
@@ -201,13 +248,14 @@ run_meta do
   let env ← getEnv
   let mut failures : Array MessageData := #[]
   let mut lines : Array MessageData := #[]
-  -- C1-C3
+  -- C1-C5
   unless Compiler.hasCSimpAttribute env ``slowId_eq_fastId do
     failures := failures.push m!"C1: @[csimp] theorem not detected by hasCSimpAttribute"
   lines := lines.push m!"C2: hasCSimpAttribute after the section: {Compiler.hasCSimpAttribute env ``slowIdL_eq_fastIdL}"
   let recorded := csimpRecorded env
   for (code, c, flag) in [("C1", ``slowId_eq_fastId, true), ("C2", ``slowIdL_eq_fastIdL, true),
-      ("C3", ``ScopedCSimp.slowIdS_eq_fastIdS, true)] do
+      ("C3", ``ScopedCSimp.slowIdS_eq_fastIdS, true), ("C4", ``slowIdU_eq_fastIdU, true),
+      ("C5", ``slowIdLU_eq_fastIdLU, true)] do
     let (cands, unlisted) := csimpUnlisted env recorded #[c]
     lines := lines.push m!"{code}: candidate {cands.contains c}, flagged {unlisted.contains c}"
     unless unlisted.contains c == flag do
@@ -250,6 +298,34 @@ run_meta do
   logInfo (MessageData.joinSep lines.toList "\n")
   unless failures.isEmpty do
     throwError m!"csimp, native_decide, normalizer and implemented_by self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
-  logInfo m!"csimp, native_decide, normalizer and implemented_by self-test: 8 controls as expected"
+  logInfo m!"csimp, native_decide, normalizer and implemented_by self-test: 10 controls as expected"
+
+-- E1-E3
+set_option maxHeartbeats 0 in
+run_meta do
+  let env ← getEnv
+  let mut failures : Array MessageData := #[]
+  let mut lines : Array MessageData := #[]
+  let mut checked := 0
+  for (code, c, expect) in [("E1", ``«_native».forgeFast.ax_1, false), ("E2", ``e2, false),
+      ("E3", ``PaleyShowcase.paley13_no_is4, true)] do
+    let axs ← nativeAxiomsOf c
+    if axs.isEmpty then
+      failures := failures.push m!"{code}: no native axiom in {c}"
+    for ax in axs do
+      checked := checked + 1
+      let some (.axiomInfo i) := env.find? ax
+        | failures := failures.push m!"{code}: axiom {ax} not found"
+      let kind := classifyNative env i.type
+      let r ← reevaluates i.type
+      lines := lines.push m!"{code}: {ax}: classified {match kind with | .ok k => s!"{repr k}" | .error e => s!"rejected ({e})"}, re-evaluates to {r}"
+      unless (match kind with | .ok .fast => true | _ => false) do
+        failures := failures.push m!"{code}: {ax} not classified .fast"
+      unless r == expect do
+        failures := failures.push m!"{code}: {ax} re-evaluates to {r}, expected {expect}"
+  logInfo (MessageData.joinSep lines.toList "\n")
+  unless failures.isEmpty do
+    throwError m!"re-evaluation self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
+  logInfo m!"re-evaluation self-test: 3 controls, {checked} native axioms, 2 forged rejected and 1 genuine accepted as expected"
 
 end AxiomsNeg

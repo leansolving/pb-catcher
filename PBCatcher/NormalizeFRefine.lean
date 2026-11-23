@@ -274,7 +274,7 @@ theorem twoScanPos_ok (c : FConstr) (l : Nat) :
     rw [twoScanPos, dif_pos hj, if_neg he]
     exact this
   | case3 j hj =>
-    intro hs hpre
+    intro _ hpre
     left
     simp only
     rw [twoScanPos, dif_neg hj]
@@ -569,7 +569,7 @@ theorem sumOf_eq_mcoef (c : FConstr) (look : Nat → Nat) (V : Array Nat)
       exact (blk_ne hb2 hj1 hj2 (by omega) (by omega) (Ne.symm hxj)).1 (hxl.trans hj3.symm)
   · rename_i hne
     have hnone : ∀ j, c.split ≤ j → j < c.coeffs.size → c.lits[j]! ≠ c.lits[p]! := by
-      rcases (hI p hp).1 with ⟨-, h⟩ | ⟨h1, h2, h3⟩
+      rcases (hI p hp).1 with ⟨-, h⟩ | ⟨-, h2, -⟩
       · exact h
       · exact absurd (by omega) hne
     rw [List.filter_eq_nil_iff.mpr]
@@ -781,7 +781,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
         rename_i hB
         have hB' : look (c.lits[k]! ^^^ 1) = c.coeffs.size := by simpa using hB
         have hnoc : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! ≠ c.lits[k]! ^^^ 1 := by
-          rcases (hI k hk).2 with ⟨-, h⟩ | ⟨h1', h2', h3'⟩
+          rcases (hI k hk).2 with ⟨-, h⟩ | ⟨-, h2', -⟩
           · exact h
           · omega
         have Pg' : ∀ p q, p < k + 1 → p < q → q < c.coeffs.size → V[p]! ≠ 0 → V[q]! ≠ 0 →
@@ -851,7 +851,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
             rename_i hMg
             have hMg' : look (c.lits[k]!) = c.coeffs.size := by simpa using hMg
             have hnolk : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! ≠ c.lits[k]! := by
-              rcases (hI k hk).1 with ⟨-, h⟩ | ⟨h1', h2', h3'⟩
+              rcases (hI k hk).1 with ⟨-, h⟩ | ⟨-, h2', -⟩
               · exact h
               · omega
             have hmk : mcoef c look k = 0 := by unfold mcoef; rw [hMg']; simp
@@ -874,11 +874,11 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
   · have hd' : (Id.run r).fst = some (normalizeGeneralF c) := hd
     simp only [Id.run_bind, hd']
     exact hgen
-  · obtain ⟨hnone, V, hVs, Pa, Pb, Pd1, Pd2, Prs, Pf, Pg, Po1, Po2⟩ := hP
+  · obtain ⟨hnone, V, hVs, -, Pb, Pd1, Pd2, Prs, Pf, Pg, Po1, Po2⟩ := hP
     have hnone' : (Id.run r).fst = none := hnone
     simp only [Id.run_bind, hnone', Id.run_pure]
     unfold Id.run
-    obtain ⟨f1, f2⟩ := final_fold r.2.2.2.2 c.lits r.2.2.1 r.2.2.2.1 c.split c.coeffs.size
+    obtain ⟨-, f2⟩ := final_fold r.2.2.2.2 c.lits r.2.2.1 r.2.2.2.1 c.split c.coeffs.size
       (by omega) Po1
     rw [fromFConstr_dec]
     dsimp only

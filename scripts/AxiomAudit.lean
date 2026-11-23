@@ -39,12 +39,15 @@ The module also holds the other decision functions of the audit, so that
 
 * `projectModules`: the modules the audit scans (root `PBCatcher` or
   `PBCatcherKernel`; the scripts are not among them);
-* `csimpCandidate`, `csimpUnlisted`: every theorem or axiom of the form
-  `@f = @g` (the only form a `@[csimp]` rule can have) and every constant
+* `csimpCandidate`, `csimpUnlisted`: every constant (of any kind: theorem,
+  axiom, definition, `unsafe` definition, `opaque`) of the form `@f = @g`
+  (the only form a `@[csimp]` rule can have) and every constant
   recorded in the `csimp` extension (global, scoped, or local while active)
   must be in `strictTheorems`, so `local` and `scoped` attributes, which
   `Compiler.hasCSimpAttribute` does not see from an importing module, are
   covered;
+* `reevaluates`: the evaluation that a native axiom asserts is rerun and
+  must return `true`;
 * `normalizerCallee?`: compiled code other than the list normalizer itself
   and the proof-side `NormRefine.R` must not call them;
 * `nativeImplAttr?`: no project constant may carry `@[implemented_by]` or
@@ -236,6 +239,20 @@ def nativeAxiomsOf (c : Name) : CoreM (Array Name) := do
     if let some (.axiomInfo _) := (← getEnv).find? c then return #[c]
   return (← collectAxioms c).filter isNative
 
+/-- Rerun the evaluation that a native axiom of type `ty` asserts: `true` if
+`ty` is `@Eq Bool e true` and `Lean.Meta.nativeEqTrue` evaluates `e` to
+`true` now. The evaluation runs the same compiled code as the command that
+recorded the axiom (the precompiled checker library must be loaded with
+`--load-dynlib`), so it adds evidence that the evaluation took place, and it
+does not remove the compiler from the trusted base. The axiom that the rerun
+records is discarded. -/
+def reevaluates (ty : Expr) : MetaM Bool := do
+  let some e := eqBoolTrue? ty | return false
+  withoutModifyingEnv do
+    match ← Meta.nativeEqTrue `pbcatcher_audit e with
+    | .success _ => return true
+    | .notTrue => return false
+
 /-- The classification of a set of native axioms. -/
 structure NativeTally where
   /-- Axioms about the fast checker (accepted). -/
@@ -291,13 +308,13 @@ def csimpRecorded (env : Environment) : NameSet := Id.run do
   return s
 
 /-- `c` is a `@[csimp]` candidate: recorded in the extension (`recorded`, or
-active in the current scope), or a theorem or axiom of the form `@f = @g`. -/
+active in the current scope), or a constant of any kind (theorem, axiom,
+definition, `unsafe` definition, `opaque`) of the form `@f = @g`. -/
 def csimpCandidate (env : Environment) (recorded : NameSet) (c : Name) : Bool :=
   recorded.contains c || Compiler.hasCSimpAttribute env c ||
     match env.find? c with
-    | some (.thmInfo i) => constReplacementShape i.type
-    | some (.axiomInfo i) => constReplacementShape i.type
-    | _ => false
+    | some info => constReplacementShape info.type
+    | none => false
 
 /-- The `@[csimp]` candidates among `cs`, and those of them missing from
 `strictTheorems` (to be rejected). -/

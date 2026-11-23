@@ -23,7 +23,11 @@ jobs:
           echo "LD_LIBRARY_PATH=$(lean --print-libdir)" >> "$GITHUB_ENV"
           export LD_LIBRARY_PATH="$(lean --print-libdir)"
           lake build
+      - name: Link the precompiled checker library for the audit scripts
+        # `lake build` does not link the library-level shared object; the
+        # audit reruns the native evaluations and loads it with --load-dynlib.
+        run: lake build PBCatcherReflect:shared
       - name: Axiom audit
-        run: lake env lean scripts/Axioms.lean
+        run: lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.so scripts/Axioms.lean
       - name: Axiom audit self-test (forged and wrapped native axioms are rejected)
-        run: lake env lean scripts/AxiomsNeg.lean
+        run: lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.so scripts/AxiomsNeg.lean

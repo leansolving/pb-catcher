@@ -195,7 +195,7 @@ offset` (normalized nonnegative terms `obj`, constant `offset`). For
 `lb` gives `f ≤ −lb` for every solution and `ub` gives a solution with
 `f ≥ −ub`.
 
-This was the statement form of `veripb_reflect` up to version 0.8.0. The
+This was the statement form of `veripb_reflect` before version 0.8.0. The
 statement is about the array, which the OPB parser computed from the file;
 `veripb_reflect` states the theorem about the OPB text instead. -/
 elab "veripb_reflect_array " n:ident

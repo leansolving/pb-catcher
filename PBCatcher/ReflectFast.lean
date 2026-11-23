@@ -27,8 +27,9 @@ The verified normalizer `PBCatcher.normalizeConstr` (called here and in
 shared functions such as `rupNegate`, `substGoal` and `conclusionClaim`)
 runs as `normalizeConstrFast` in compiled code through the `@[csimp]` rule
 `NormRefine.normalizeConstr_eq_fast` (`NormalizeRefine.lean`, imported via
-`ReflectCheck.lean`): Lean accepts such a rule only for a theorem
-`@f = @g`, which the kernel checks.
+`ReflectCheck.lean`): Lean accepts a rule for any constant of type
+`@f = @g`; the audit (`scripts/Axioms.lean`) requires each rule to
+be a theorem in its strict list, which the kernel checks.
 
 The fast path computes the same results as the verified loop (proved, see
 above) and takes the same steps, with three exceptions: a run of consecutive

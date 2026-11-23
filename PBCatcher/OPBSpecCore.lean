@@ -11,8 +11,8 @@ The theorems that `veripb_reflect` produces are stated with the predicates of
 this module: `OPBUnsat s`, `OPBSatisfiable s`, `OPBMinBounds s lb ub` and
 `OPBMaxBounds s lb ub`, where `s` is the text of an OPB file as a string
 literal. To know what such a theorem says, a reader reads this module and
-nothing else: it imports only Lean's prelude, so every name below is defined
-here or in the prelude. The rest of the OPB development is proved, not
+nothing else: it has no import line, so every name below is defined here or
+in Lean's core library `Init`. The rest of the OPB development is proved, not
 trusted: `PBCatcher/OPBSpec.lean` (variable table and normal form),
 `PBCatcher/OPBSemantics.lean` (the normal form keeps the meaning of §3),
 `PBCatcher/OPBRefine.lean` (the parser computes the specification), and

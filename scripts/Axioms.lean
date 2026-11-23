@@ -1,9 +1,10 @@
 /-
 Axiom audit for the whole project.
 
-Run after `lake build`:
+Run after `lake build`, with the precompiled checker library loaded (`.so` in
+place of `.dylib` on Linux):
 
-    lake env lean scripts/Axioms.lean
+    lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/Axioms.lean
 
 Every theorem of the project may depend only on `propext`, `Classical.choice`,
 `Quot.sound` and the per-use `_native.*.ax_N` axioms that `Lean.Meta.nativeEqTrue`
@@ -20,8 +21,9 @@ evaluation either:
 they may depend only on `propext`, `Classical.choice` and `Quot.sound`.
 
 Every `@[csimp]` candidate of the project must be in `strictTheorems`, so a
-compiler replacement rule cannot rest on native evaluation: every theorem or
-axiom of the form `@f = @g` (the only form Lean accepts for `@[csimp]`) and
+compiler replacement rule cannot rest on native evaluation: every constant of
+the form `@f = @g` (the only form Lean accepts for `@[csimp]`; Lean accepts it
+on a theorem, an axiom, a definition, an `unsafe` definition or an `opaque`) and
 every constant recorded in the `csimp` extension, global or scoped. The shape
 test covers `local` attributes, which leave no trace in an importing module.
 
@@ -31,7 +33,13 @@ application of a fast checker entry point (`Fast.checkProofBoolFast`,
 `Fast.checkProofClaimBoolFast`, or on the OPB text `Fast.checkOPBBoolFast`
 and `Fast.checkOPBClaimBoolFast`), or `e` is a `Decidable.decide` term
 (`native_decide`) that does not reach any checker entry point or step loop
-through definition bodies. Any other native axiom fails the run, and so does
+through definition bodies. Every native axiom about the fast checker is then
+checked by `PBCatcher.AxiomAudit.reevaluates`: the evaluation it asserts is
+rerun with `Lean.Meta.nativeEqTrue` and must return `true`, so a hand-written
+axiom with the right name and type shape but a false evaluation fails the run.
+The rerun executes the same compiled checker as the command that recorded the
+axiom: it adds evidence that the evaluation took place and returns `true`, and
+the compiler stays in the trusted base. Any other native axiom fails the run, and so does
 any native axiom of the second kind: the witness and exhaustive-search checks
 of the applications use kernel evaluation (`decide`, `decide +kernel`), so
 the project has no `native_decide` axiom. `scripts/AxiomsNeg.lean` checks
@@ -54,6 +62,8 @@ Each check fails if it scans no project module or no declaration.
 -/
 import PBCatcher
 import AxiomAudit
+
+set_option maxHeartbeats 0
 
 open Lean PBCatcher.AxiomAudit
 
@@ -105,6 +115,16 @@ run_cmd do
   let tally := tallyNative env nativeAxs.toList
   logInfo m!"native axiom audit: {nativeAxs.size} distinct native axioms, {tally.fast} about the fast checker, {tally.decide.size} native_decide checks that do not reach the checker, {tally.rejected.size} rejected"
   logInfo m!"native_decide audit: {tally.decide.size} native_decide axioms (0 allowed)"
+  let mut fastAxs : Array (Name × Expr) := #[]
+  for ax in nativeAxs.toList do
+    match env.find? ax with
+    | some (.axiomInfo i) =>
+      if let .ok .fast := classifyNative env i.type then fastAxs := fastAxs.push (ax, i.type)
+    | _ => pure ()
+  let mut notTrue : Array Name := #[]
+  for (ax, ty) in fastAxs do
+    unless (← Elab.Command.liftTermElabM (reevaluates ty)) do notTrue := notTrue.push ax
+  logInfo m!"re-evaluation audit: {fastAxs.size} native axioms re-evaluated, {fastAxs.size - notTrue.size} true, {notTrue.size} not true"
   let scan := scanNormalizer env
   logInfo m!"normalizer audit: {scan.fastUsers} compiled declarations call normalizeConstrFast, {scan.flagged.size} call the list normalizer or NormRefine.R"
   logInfo m!"normalizer declaration audit: {scan.modules} project modules, {scan.decls} compiled declarations scanned, {scan.exempt.size} exempt ({", ".intercalate (normalizerConsts.map toString)} and their auxiliaries), {scan.flagged.size} flagged"
@@ -134,6 +154,10 @@ run_cmd do
     throwError m!"native_decide axioms (the project must use none): {tally.decide.toList}"
   if tally.fast == 0 then
     throwError "no native axiom about the fast checker found (audit sees no data)"
+  unless notTrue.isEmpty do
+    throwError m!"native axioms whose evaluation is not true when rerun: {notTrue.toList}"
+  unless fastAxs.size == tally.fast do
+    throwError m!"re-evaluation audit saw {fastAxs.size} fast-checker axioms, the tally {tally.fast}"
   unless scan.flagged.isEmpty do
     throwError m!"compiled code calls the list normalizer or NormRefine.R (import PBCatcher.NormalizeRefine before these definitions): {scan.flagged.toList}"
   if scan.decls == 0 then

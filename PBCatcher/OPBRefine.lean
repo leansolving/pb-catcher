@@ -643,7 +643,7 @@ theorem WordAt.digits {s : String} {a e : Nat} {ds : List Char} (h : WordAt s a 
     obtain ⟨post, hp, rfl⟩ := h
     simp [natOf?]
   | cons d ds =>
-    have hlt : a < e := by obtain ⟨post, hp, rfl⟩ := h; have := @bl_pos d ds; omega
+    have hlt : a < e := by obtain ⟨post, -, rfl⟩ := h; have := @bl_pos d ds; omega
     by_cases hd : (d :: ds).all Char.isDigit
     · rw [natOf?_some (List.cons_ne_nil _ _) hd, h.allDigits, hd]
       simp only [hlt, decide_true, Bool.and_self, Option.isSome_some, Option.some.injEq,
@@ -993,7 +993,7 @@ theorem WordAt.byteAt_idx {s : String} {a e : Nat} {w : List Char} (h : WordAt s
 
 theorem bytes_inj_ascii : ∀ (w : List Char) (bs : List UInt8), bytes w = bs →
     (∀ b ∈ bs, b.toNat < 128) → w = bs.map fun b => Char.ofNat b.toNat
-  | [], bs, h, _ => by simp at h; simp [← h]
+  | [], bs, h, _ => by rw [bytes_nil] at h; subst h; rfl
   | c :: w, bs, h, hb => by
     rw [bytes_cons] at h
     rcases Nat.lt_or_ge c.toNat 128 with hc | hc
@@ -1240,7 +1240,7 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
       have hclf : c ≠ '\n' := fun h' => hlf (h' ▸ hmem c List.mem_cons_self)
       have hrlf : '\n' ∉ r := fun h' => hlf (hmem _ (List.mem_cons_of_mem _ h'))
       rw [hd] at hpsk hl
-      generalize hbdef : l.takeWhile isBlank = b at hsk hl
+      generalize l.takeWhile isBlank = b at hsk hl
       have hpos : Pos s (i + bl b) (c :: (r ++ rest)) := by rw [← hsk]; simpa using hpsk
       have h10 : (byteAt s (i + bl b) == 10) = false := by
         rw [hpos.byte_beq 10 (by decide)]
@@ -1293,7 +1293,7 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
           have := hpp; rw [ht] at this; simpa using this
         have hl2 : LineAt s (i' + bl piece) r2 :=
           ⟨rest, Pos.append hpp, hrest, fun h' => hrlf (hr ▸ List.mem_append_right _ h')⟩
-        have hlen2 : r2.length < n := by
+        have _hlen2 : r2.length < n := by
           have := (List.dropWhile_suffix (p := (!isSep ·)) (l := r)).length_le
           rw [← hr2] at this; omega
         have ih := reads_tokens r2.length rfl hl2
@@ -1642,8 +1642,6 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
       subst hcI
       have hsums : ((neg && cN != 0) = true) = ((if neg then -(cN : Int) else (cN : Int)) < 0) := by
         cases neg <;> by_cases h0 : cN = 0 <;> simp [h0] <;> omega
-      have habs : (if neg then -(cN : Int) else (cN : Int)).natAbs = cN := by
-        cases neg <;> simp
       obtain ⟨hxv1, hxv2⟩ := hwv.xvar hvar
       have hvne : vc ≠ [] := by intro h0; subst h0; simp [OPBSpec.isVar] at hvar
       cases hxi : xIndex? x with
@@ -1724,7 +1722,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
                 · simp [hys, Ne.symm hy]
             · rcases List.mem_append.mp hy with hy | hy
               · exact hn3 y hy
-              · simp at hy; rw [hy]; exact hxi
+              · rw [List.mem_singleton.mp hy]; exact hxi
           · rw [hns]
             congr 1
             · rw [ht, geTerm_norm]
@@ -1920,7 +1918,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
             intro ⟨names', order', tc', hN', hC', heq⟩
             simp only
             rw [heq]
-            have hlen : ts''.length < n := by simp at hn; omega
+            have _hlen : ts''.length < n := by simp at hn; omega
             have ih := terms_constr s base cap ts''.length ts'' rfl hR3
               (normTerm c (RawTerm.lit (idxB base (nameStep seen x)) ⟨c, ng, x⟩) :: acc)
               (if c < 0 then nsum + c.natAbs else nsum) (if c < 0 then psum else psum + c.natAbs)
@@ -2026,7 +2024,7 @@ theorem terms_obj (s : String) (base cap : Nat) (isMax : Bool) : ∀ (n : Nat) (
             intro ⟨names', order', tc', hN', hC', heq⟩
             simp only
             rw [heq]
-            have hlen : ts''.length < n := by simp at hn; omega
+            have _hlen : ts''.length < n := by simp at hn; omega
             have ih := terms_obj s base cap isMax ts''.length ts'' rfl hR3
               (normTerm c (RawTerm.lit (idxB base (nameStep seen x)) ⟨c, ng, x⟩) :: acc)
               (if c < 0 then nsum + c.natAbs else nsum) (if c < 0 then psum else psum + c.natAbs)
@@ -2362,7 +2360,7 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
           rw [if_pos h10, dif_pos (by omega)]
           have hp' := hpsk.cons
           rw [bl_ascii (by decide)] at hp'
-          have hlen : r'.length < n := by rw [← hn]; simp; omega
+          have _hlen : r'.length < n := by rw [← hn]; simp; omega
           have ih := lines_agree s base cap r'.length r' rfl (line := line + 1) hp' hS
           simp only [readLines, readLine_blank hd, restLines]
           revert ih
@@ -2408,7 +2406,7 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
             subst hx
             have hp'' := hpr.cons
             rw [bl_ascii (by decide)] at hp''
-            have hlen : r'.length < n := by rw [← hn]; simp; omega
+            have _hlen : r'.length < n := by rw [← hn]; simp; omega
             exact lines_agree s base cap r'.length r' rfl hp'' hS'
         by_cases hc : c = '*'
         · subst hc
@@ -2535,7 +2533,7 @@ theorem foldlM_chk_init (base : Nat) (sts : List Stmt) :
 
 theorem constraintsOf_stmts : ∀ {sts : List Stmt} {cs : List Constraint},
     constraintsOf sts = some cs → cs.map .constraint = sts
-  | [], cs, h => by simp [constraintsOf] at h; subst h; rfl
+  | [], cs, h => by simp only [constraintsOf, Option.some.injEq] at h; subst h; rfl
   | .objective _ :: _, _, h => by simp [constraintsOf] at h
   | .constraint c :: sts, cs, h => by
     simp only [constraintsOf, Option.map_eq_some_iff] at h
@@ -2849,7 +2847,7 @@ theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSp
       intro h0
       simp only [Agree] at h0
       have hS0 := h0
-      obtain ⟨⟨hN1, -, hN3⟩, -, hM, -, -⟩ := h0
+      obtain ⟨⟨hN1, -, -⟩, -, hM, -, -⟩ := h0
       obtain ⟨f1, f2, -⟩ := stmts_fold 0 F.stmts RState.init
       have f1' : (F.stmts.foldl (stmtStep 0) RState.init).seen = otherNames F.stmts := f1
       have f2' : (F.stmts.foldl (stmtStep 0) RState.init).maxX = xBound F.stmts := f2
@@ -2891,7 +2889,7 @@ theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSp
           simp only [Agree] at h1
           simp only [Except.toOption, Option.map_some, Option.some.injEq]
           rw [hxb] at h1
-          refine instance_of_run h1 (fun x hx => ?_) (fun k hk => rfl)
+          refine instance_of_run h1 (fun x _ => ?_) (fun k _ => rfl)
           unfold idxB varIndex
           cases xIndex? x <;> rfl
 

@@ -847,7 +847,6 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
       rcases st with ⟨fst, deg, outC, outL, rem⟩
       simp only at hnone Po1 Prs PB Pl Pr
       subst hnone
-      have hkn : k < c.coeffs.size := by omega
       have hak : c.coeffs[k]! ≠ 0 := hb1.1 k (Nat.zero_le _) hk
       -- a new output literal `lits[k]` is compatible with the old outputs
       have hnew : ∀ u ∈ decA outC outL, litOfCode c.lits[k]! ≠ u.2 ∧
@@ -884,7 +883,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
         · exact Or.inl h
         · exact Or.inr ⟨h1, h2⟩
       have hne01 : look (c.lits[k]!) ≠ look (c.lits[k]! ^^^ 1) ∨ look (c.lits[k]!) = c.coeffs.size := by
-        rcases hidx0 with h | ⟨h1, h2⟩
+        rcases hidx0 with h | ⟨-, h2⟩
         · exact Or.inr h
         · left; intro e
           rcases (hI k hk).1 with ⟨h, -⟩ | ⟨-, -, h3⟩
@@ -1001,7 +1000,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
   · have hd' : (Id.run r).fst = some (normalizeGeneralF c) := hd
     simp only [Id.run_bind, hd']
     exact hgen
-  · obtain ⟨hnone, Po1, Prs, PB, Pl, Pr⟩ := hP
+  · obtain ⟨hnone, Po1, Prs, PB, -, Pr⟩ := hP
     have hnone' : (Id.run r).fst = none := hnone
     simp only [Id.run_bind, hnone', Id.run_pure]
     unfold Id.run
