@@ -901,8 +901,14 @@ state the step continues from, so the work is done once per constraint. -/
 def FBoolCheckState.extendIdx (st : FBoolCheckState) : FBoolCheckState := Id.run do
   if st.idxUpTo == st.nextId then return st
   let rebuild := st.idxUpTo == 0 || st.idxCount > 2 * st.db.size + 1024
-  let mut occ := if rebuild then {} else st.occIdx
-  let mut nidx := if rebuild then {} else st.normIdx
+  -- The two indices are taken out of `st` before they are updated, so that `st`
+  -- no longer refers to them and every `alter`/`push` below works in place
+  -- (otherwise each touched occurrence array is copied once per call).
+  let occ0 := st.occIdx
+  let nidx0 := st.normIdx
+  let st := { st with occIdx := {}, normIdx := {} }
+  let mut occ := if rebuild then {} else occ0
+  let mut nidx := if rebuild then {} else nidx0
   let mut count := if rebuild then 0 else st.idxCount
   if rebuild then
     for (id, c) in st.db do
