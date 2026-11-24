@@ -492,7 +492,7 @@ theorem findIdx?_congr {α β : Type} (p : α → Bool) (q : β → Bool) :
     have h0 := h 0 (by simp) (by simp)
     simp only [List.getElem_cons_zero] at h0
     rw [h0, findIdx?_congr p q xs ys (by simpa using hl)
-      (fun k h1 h2 => by simpa using h (k + 1) (by simpa using h1) (by simpa using h2))]
+      (fun k h1 h2 => h (k + 1) (by simpa using h1) (by simpa using h2))]
 
 theorem findZero_eq (cs ls : Array Nat) :
     cs.findIdx? (· == 0) = PBCatcher.findZeroIdx (decA cs ls) := by
@@ -502,8 +502,6 @@ theorem findZero_eq (cs ls : Array Nat) :
   apply findIdx?_congr
   · simp
   · intro k h1 h2
-    simp only
-    simp at h1
     simp [h1]
 
 /-! ### The scans of `normalizeArraysGeneral` -/
@@ -805,6 +803,7 @@ private theorem phaseALoop_spec (coeffs lits : Array Nat) (k : Nat) (cs ls : Arr
       · simp [h1]
       · rw [decA_push _ _ _ _ h1, h2, htake, List.filter_append]
         simp [lv, ha']
+        rw [List.filter_cons_of_pos (by simpa [lv] using ha), List.filter_nil]
     · rw [if_neg ha]
       have ha' : coeffs[k]! = 0 := by simpa using ha
       apply phaseALoop_spec coeffs lits (k + 1) cs ls mx h1
@@ -983,8 +982,7 @@ theorem fvc_go_some (U : List Term) (d i j : Nat) (hij : i < j) (hj : j < U.leng
         exact hfirst (s + 1 + r) (by omega) (by omega) (by omega)
     rw [hf]
     simp only
-    rw [show s + 1 + (j - s - 1) = j by omega, List.get!Internal_eq_getElem!,
-      getElem!_pos U j hj]
+    rw [show s + 1 + (j - s - 1) = j by omega, getElem!_pos U j hj]
     exact if_pos hle
   | succ k ih =>
     intro s hk hs
@@ -1383,7 +1381,6 @@ theorem phaseC_spec (cs ls : Array Nat) (n L : Nat) (hcs : cs.size = n)
       intro k b _ hk ⟨h1, h2, h3, h4, h5⟩
       have hkn : k < cs.size := by omega
       rw [Nat.zero_add] at hk
-      dsimp only
       split
       · rename_i ha
         have ha' : cs[k]! ≠ 0 := by simpa using ha
@@ -1468,6 +1465,20 @@ theorem phaseC_spec (cs ls : Array Nat) (n L : Nat) (hcs : cs.size = n)
         refine ⟨h1, Nat.le_succ_of_le h2, h3, ?_, h5⟩
         rw [h4, take_succ_decA cs ls k hkn, List.filter_append]
         simp [lv, ha'])
+  -- Lean 4.36 packs the loop state as `(slot, outC, outL)`; the invariant is
+  -- stated on the 4.30 order `⟨outC, outL, slot⟩` and transported by `foldl_hom`.
+  rw [show (Array.replicate L n, Array.mkEmpty n, Array.mkEmpty n) =
+      (fun (b : MProd (Array Nat) (MProd (Array Nat) (Array Nat))) => (b.snd.snd, b.fst, b.snd.fst))
+        ⟨Array.mkEmpty n, Array.mkEmpty n, Array.replicate L n⟩ from rfl,
+    List.foldl_hom (fun (b : MProd (Array Nat) (MProd (Array Nat) (Array Nat))) =>
+      (b.snd.snd, b.fst, b.snd.fst)) (g₁ := fun b a =>
+      if (cs[a]! != 0) = true then
+        if (b.snd.snd[ls[a]!]! == n) = true then
+          ⟨b.fst.push cs[a]!, b.snd.fst.push ls[a]!, b.snd.snd.set! ls[a]! b.fst.size⟩
+        else ⟨b.fst.set! b.snd.snd[ls[a]!]! (b.fst[b.snd.snd[ls[a]!]!]! + cs[a]!), b.snd.fst,
+          b.snd.snd⟩
+      else ⟨b.fst, b.snd.fst, b.snd.snd⟩)
+      (fun x y => by dsimp only; split <;> (try split) <;> rfl)]
   simp only [Nat.zero_add] at H
   unfold CInv at H
   rw [List.take_of_length_le (by simp; omega)] at H

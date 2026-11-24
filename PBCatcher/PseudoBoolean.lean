@@ -50,7 +50,7 @@ def Literal.negate : Literal → Literal
   | .neg i => .pos i
 
 /-- A Boolean valuation: maps variable indices to `true`/`false`. -/
-def Valuation := Nat → Bool
+abbrev Valuation := Nat → Bool
 
 /-- Evaluate a literal under a valuation: 1 if satisfied, 0 otherwise. -/
 def evalLit (v : Valuation) : Literal → Nat
@@ -889,7 +889,10 @@ theorem PropVal.mk_implies {p} {as ps} (as₁) : as = List.reverseAux as₁ ps �
       ∀ bs, PropVal.mk (as₁.reverseAux bs) n' ↔ PropVal.mk bs n from this 0 _ rfl (a :: as)
     induction as₁ with
     | nil => simp
-    | cons b as₁ ih => simpa using fun n bs => ih (n + 1) _ (Nat.succ_add ..) _
+    | cons b as₁ ih =>
+      intro n n' h bs
+      subst h
+      exact ih (n + 1) _ (Nat.succ_add ..) (b :: bs)
 
 -- toBool bridge lemmas
 
