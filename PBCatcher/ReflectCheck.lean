@@ -45,8 +45,9 @@ abbrev Valuation := Sat.PB.Valuation
 /-! ## Boolean checker
 
 The checker functions in this module are total and pure (structural or
-fuel recursion) to enable formal verification; only the fuel measure
-`pbcDepth` is `partial` (it is not part of the soundness proof).
+fuel recursion) to enable formal verification; only the nesting depth
+`pbcDepth` is `partial`. The checkers no longer use it (their fuel is the byte
+length of the certificate plus one); the test harnesses still do.
 -/
 
 /-- Objective function to minimize: nonnegative coefficients over literals,
@@ -1260,7 +1261,8 @@ def leqProved (proved : List (String × Constr × Option PBCatcher.ScopeKind)) :
     List (String × Constr) :=
   proved.filterMap fun p => if provLeqOk p.2.2 then some (p.1, p.2.1) else none
 
-/-- Subproof nesting depth for fuel computation: `pbc`, `red`/`dom`
+/-- Subproof nesting depth (the fuel the step loop needs; used by the test
+harnesses): `pbc`, `red`/`dom`
 (both forms), checked deletion with a subproof, `obju` and `def_order`
 consume one unit; `proofgoal` and `scope` blocks run at the level of their
 subproof. -/

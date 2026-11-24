@@ -1673,28 +1673,75 @@ def footerUnsatF (o concl : PBCatcher.ProofStep) (state : FBoolCheckState) : Boo
         | none => false
     | _ => false
 
-/-- Runtime implementation of `PBCatcher.Reflect.checkProofBool`. The footer
-is read before the step loop, so that `proofData.steps.toList` is the last use
-of the step array: the loop then holds the only reference to the steps and
-frees each one after executing it. (A `match`, not a `let`, so that the
-compiler cannot move the footer behind the loop.) -/
+/-! ### The fused check
+
+`checkProofBoolFast` and `proofClaimFast?` never hold the parsed steps. They
+read the certificate twice with the proof driver `PBCatcher.parseProofFold`:
+the first pass drops every step and gives the parser's final variable count,
+which the checker state needs before the first step; the second pass runs
+each top-level step as soon as it is parsed (`fuseStep`) and keeps of the
+steps only the last two, for the footer (`FooterTr`). `StepRefine` proves
+that this is the check of the collected steps (`parseProofFold_eq`,
+`foldl_fuseStep`, `FooterTr.footer_foldl`). The fuel of the step loop is the
+byte length of the certificate plus one, as in `checkProofBool`. -/
+
+/-- An output or conclusion step: `lastFooter` allows these only as the last
+two steps. -/
+@[inline] def footerStep (st : PBCatcher.ProofStep) : Bool :=
+  isConclusionStep st || isOutputStep st
+
+/-- The footer tracker: the last two steps pushed and whether a step before
+them is an output or conclusion step. -/
+structure FooterTr where
+  last : Option PBCatcher.ProofStep := none
+  prev : Option PBCatcher.ProofStep := none
+  bad : Bool := false
+
+/-- Push the next step onto the tracker. -/
+def FooterTr.push (t : FooterTr) (st : PBCatcher.ProofStep) : FooterTr :=
+  { last := some st, prev := t.last,
+    bad := t.bad || match t.prev with
+      | some p => footerStep p
+      | none => false }
+
+/-- `lastFooter` of the steps pushed (`StepRefine.FooterTr.footer_foldl`). -/
+def FooterTr.footer (t : FooterTr) : Option (PBCatcher.ProofStep × PBCatcher.ProofStep) :=
+  match t.last, t.prev with
+  | some c, some o =>
+    if isConclusionStep c && isOutputStep o && !t.bad then some (o, c) else none
+  | _, _ => none
+
+/-- One step of the fused check: run the step on the state (after a failed
+step the state stays `none`) and push it onto the footer tracker. -/
+def fuseStep (fuel : Nat) (acc : Option FBoolCheckState × FooterTr)
+    (st : PBCatcher.ProofStep) : Option FBoolCheckState × FooterTr :=
+  match acc with
+  | (some s, t) => (execFStepsFuel fuel s [st], t.push st)
+  | (none, t) => (none, t.push st)
+
+/-- Runtime implementation of `PBCatcher.Reflect.checkProofBool`, fused: no
+array or list of all steps exists (see above). -/
 def checkProofBoolFast (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat))
     (proofStr : String) : Bool :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
   | .error _ => false
-  | .ok proofData =>
-    match lastFooter proofData.steps with
-    | none => false
-    | some (o, concl) =>
+  | .ok init =>
+    -- first pass: every step parsed and dropped, for the variable count
+    match PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+        (fun (_ : Unit) _ => ()) () init with
+    | .error _ _ => false
+    | .ok _ s =>
       let initState := FBoolCheckState.fromConstrs constrs
-        (max numVars proofData.numVars) objective
-      let stepsList := proofData.steps.toList
-      let fuel := pbcDepth stepsList + 1
-      match execFStepsFuel fuel initState stepsList with
-      | some finalState => footerUnsatF o concl finalState
-      | none => false
+        (max numVars s.vars.numVars) objective
+      -- second pass: every step run as soon as it is parsed
+      match PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+          (fuseStep (proofStr.utf8ByteSize + 1)) (some initState, {}) init with
+      | .ok (some finalState, t) _ =>
+        match t.footer with
+        | some (o, concl) => footerUnsatF o concl finalState
+        | none => false
+      | _ => false
 
 /-! ### Conclusion claims with the hash-set solution check
 
@@ -1760,30 +1807,34 @@ def conclusionClaimF (getC : Nat → Option Constr) (F : Array Constr)
 /-- Runtime implementation of `PBCatcher.Reflect.proofClaim?`: the fast step
 loop, then `conclusionClaimF` (the claim check of `conclusionClaim` with the
 hash-set solution check) on the final state (database entries converted back
-with `fromFConstr`). As in `checkProofBoolFast`, the footer is read before the
-loop, so that the loop holds the only reference to the steps. -/
+with `fromFConstr`). Fused as `checkProofBoolFast`: no array or list of all
+steps exists. -/
 def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
   | .error _ => none
-  | .ok proofData =>
-    match lastFooter proofData.steps with
-    | none => none
-    | some (o, step) =>
+  | .ok init =>
+    -- first pass: every step parsed and dropped, for the variable count
+    match PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+        (fun (_ : Unit) _ => ()) () init with
+    | .error _ _ => none
+    | .ok _ ps =>
       let initState := FBoolCheckState.fromConstrs constrs
-        (max numVars proofData.numVars) objective offset
-      let stepsList := proofData.steps.toList
-      let fuel := pbcDepth stepsList + 1
-      match execFStepsFuel fuel initState stepsList with
-      | some s =>
-        let ctx := s.conclCtx
-        if outputClaimOk ctx o then
-          conclusionClaimF (fun id => (s.db[id]?).map fromFConstr) constrs ctx
-            step
-        else none
-      | none => none
+        (max numVars ps.vars.numVars) objective offset
+      -- second pass: every step run as soon as it is parsed
+      match PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+          (fuseStep (proofStr.utf8ByteSize + 1)) (some initState, {}) init with
+      | .ok (some s, t) _ =>
+        match t.footer with
+        | some (o, step) =>
+          let ctx := s.conclCtx
+          if outputClaimOk ctx o then
+            conclusionClaimF (fun id => (s.db[id]?).map fromFConstr) constrs ctx
+              step
+          else none
+        | none => none
+      | _ => none
 
 /-- Boolean entry point for native evaluation of claims: the fast checker
 certifies `claim`. Fast counterpart of `PBCatcher.Reflect.checkProofClaimBool`,

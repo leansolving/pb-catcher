@@ -1323,9 +1323,21 @@ partial def parseStep (ctx : StepCtx) : ParseM ProofStep := do
 
 end
 
-/-- A complete VeriPB kernel proof, from the header to
-`end pseudo-Boolean proof ;`. -/
-def parseProofAll : ParseM VeriPBProof := do
+/-! ### The proof driver
+
+A proof is the header, the top-level steps up to `end`, and the trailer.
+`foldTopSteps` reads the top-level steps one at a time with `parseTopStep?`
+and folds a function over them; it is total (recursion on `fuel`), so that
+`StepRefine` can prove that folding a function over the steps while they are
+parsed (the fused fast checker) gives what folding it over the collected
+steps gives (`StepRefine.parseProofFold_eq`). `parseStep` stays `partial`
+and is only called, never unfolded. Every top-level step consumes at least
+one token (`parseStep` starts with `next`), so fuel above the number of
+tokens, for instance the byte length plus one, is never used up. -/
+
+/-- The header `pseudo-Boolean proof version 3.0` and the formula line
+`f N ;`: `N`. -/
+def parseHeader : ParseM Nat := do
   expect "pseudo-Boolean"
   expect "proof"
   expect "version"
@@ -1338,30 +1350,65 @@ def parseProofAll : ParseM VeriPBProof := do
   let _ ← next
   let n ← parseNat
   expectSemicolon
-  let mut steps : Array ProofStep := #[.formulaSize n]
-  while (← peek) != "end" do
-    let step ← parseStep .top
-    steps := steps.push step
+  return n
+
+/-- The next top-level step, or `none` at `end`. -/
+def parseTopStep? : ParseM (Option ProofStep) := do
+  if (← peek) != "end" then
+    return some (← parseStep .top)
+  else
+    return none
+
+/-- The trailer `end pseudo-Boolean proof ;`. -/
+def parseTrailer : ParseM Unit := do
   expect "end"
   expect "pseudo-Boolean"
   expect "proof"
   expectSemicolon
-  let s ← get
-  return { steps, numVars := s.vars.numVars, names := s.vars.toList }
 
-/-- Run `parseProofAll` from `init`; an error names the number of tokens
+/-- Read the top-level steps up to `end` (not consumed) with `parseTopStep?`
+and fold `f` over them from `b`; at most `fuel - 1` steps. -/
+def foldTopSteps {β : Type} (f : β → ProofStep → β) : Nat → β → ParseM β
+  | 0, _ => fun s => .error "too many top-level steps" s
+  | k + 1, b => fun s =>
+    match parseTopStep? s with
+    | .error e s' => .error e s'
+    | .ok none s' => .ok b s'
+    | .ok (some st) s' => foldTopSteps f k (f b st) s'
+
+/-- A complete proof, from the header to `end pseudo-Boolean proof ;`, with
+`f` folded over its steps from `b`: the formula line `.formulaSize N` first,
+then the top-level steps (`foldTopSteps f fuel`). -/
+def parseProofFold {β : Type} (fuel : Nat) (f : β → ProofStep → β) (b : β) :
+    ParseM β := fun s0 =>
+  match parseHeader s0 with
+  | .error e s => .error e s
+  | .ok n s1 =>
+    match foldTopSteps f fuel (f b (.formulaSize n)) s1 with
+    | .error e s => .error e s
+    | .ok b' s2 =>
+      match parseTrailer s2 with
+      | .error e s => .error e s
+      | .ok _ s3 => .ok b' s3
+
+/-- A complete VeriPB kernel proof, from the header to
+`end pseudo-Boolean proof ;`: `parseProofFold` collecting the steps. -/
+def parseProofAll (fuel : Nat) : ParseM VeriPBProof := fun s0 =>
+  match parseProofFold fuel (fun (a : Array ProofStep) st => a.push st) #[] s0 with
+  | .ok steps s => .ok { steps, numVars := s.vars.numVars, names := s.vars.toList } s
+  | .error e s => .error e s
+
+/-- Run `parseProofAll fuel` from `init`; an error names the number of tokens
 consumed before it. -/
-def runProofParser (init : ParseState) : Except String VeriPBProof :=
-  match parseProofAll init with
+def runProofParser (fuel : Nat) (init : ParseState) : Except String VeriPBProof :=
+  match parseProofAll fuel init with
   | .ok result _ => .ok result
   | .error e s => .error s!"{e} (at token {s.pos})"
 
-/-- Parse a complete VeriPB kernel proof. `vt` holds the input formula's
-named variables and variable count (see the module doc). The input is read
-one token at a time (`tokenStart`, `tokenStop`); the parser holds the
-current token only. -/
-def parseVeriPBProofWith (vt : VarTable) (input : String) :
-    Except String VeriPBProof := do
+/-- The parser state before the header of the proof `input`: the first token
+read, the variable table `vt` with the count raised above every `x<N>` of the
+proof, and the variable bound. -/
+def parseInit (vt : VarTable) (input : String) : Except String ParseState := do
   -- Fresh names get indices above every `x<N>` of the proof, so that a name
   -- declared early never takes the index of an `x<N>` that appears later.
   -- A proof cannot introduce more variables than it has tokens, so every
@@ -1380,15 +1427,25 @@ def parseVeriPBProofWith (vt : VarTable) (input : String) :
   let n := input.utf8ByteSize
   let a := tokenStart input n 0
   let b := if a < n then tokenStop input n a else n
-  runProofParser
-    { input, bytePos := b, cur := if a < n then tokenAt input a b else "", pos := 0,
-      vars := { vt with numVars := maxX }, varBound }
+  return { input, bytePos := b, cur := if a < n then tokenAt input a b else "", pos := 0,
+           vars := { vt with numVars := maxX }, varBound }
+
+/-- Parse a complete VeriPB kernel proof. `vt` holds the input formula's
+named variables and variable count (see the module doc). The input is read
+one token at a time (`tokenStart`, `tokenStop`); the parser holds the
+current token only. -/
+def parseVeriPBProofWith (vt : VarTable) (input : String) :
+    Except String VeriPBProof :=
+  match parseInit vt input with
+  | .error e => .error e
+  | .ok init => runProofParser (input.utf8ByteSize + 1) init
 
 /-- Reference for tests only: the proof parser as it was before it read the
 input one token at a time. It builds the token array `tokenize input` first,
 computes the token count and the largest `x<N>` index from it, and reads the
-array. `applications/difftest_parse.lean` checks that it gives the same
-result as `parseVeriPBProofWith`. -/
+array (with the same proof driver `runProofParser`).
+`applications/difftest_parse.lean` checks that it gives the same result as
+`parseVeriPBProofWith`. -/
 def parseVeriPBProofWithRef (vt : VarTable) (input : String) :
     Except String VeriPBProof := do
   let tokens := tokenize input
@@ -1402,7 +1459,7 @@ def parseVeriPBProofWithRef (vt : VarTable) (input : String) :
         if i ≥ varBound then
           throw s!"variable index of '{t}' too large (the proof has {tokens.size} tokens)"
         maxX := max maxX (i + 1)
-  runProofParser
+  runProofParser (input.utf8ByteSize + 1)
     { input := "", bytePos := 0, cur := "", tokens, fromArray := true, pos := 0,
       vars := { vt with numVars := maxX }, varBound }
 

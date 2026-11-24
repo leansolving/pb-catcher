@@ -823,7 +823,10 @@ solution logging, `obji` and the red objective goal; the offset is fixed at
 written `x<N>`, with their indices (`PBCatcher.OPBInstance.names`, `[]` when
 all are `x<N>`); the proof parser needs them to resolve such names. The
 checker's variable count is `numVars` raised to the parser's count, which
-includes the fresh (extension) variables the proof introduces. -/
+includes the fresh (extension) variables the proof introduces. The fuel of
+the step loop (the nesting depth of subproofs it can enter) is the byte
+length of the certificate plus one: every nesting level starts with a
+keyword of the certificate, so the depth is below the byte length. -/
 def checkProofBool (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat))
     (proofStr : String) : Bool :=
@@ -833,7 +836,7 @@ def checkProofBool (constrs : Array Constr) (numVars : Nat)
   | .ok proofData =>
     let initState := BoolCheckState.fromConstrs constrs
       (max numVars proofData.numVars) objective
-    let fuel := pbcDepth proofData.steps.toList + 1
+    let fuel := proofStr.utf8ByteSize + 1
     match execStepsFuel fuel initState proofData.steps.toList with
     | some finalState =>
       hasUnsatConclusion proofData.steps finalState
@@ -855,7 +858,7 @@ def proofClaim? (constrs : Array Constr) (numVars : Nat)
   | .ok proofData =>
     let initState := BoolCheckState.fromConstrs constrs
       (max numVars proofData.numVars) objective offset
-    let fuel := pbcDepth proofData.steps.toList + 1
+    let fuel := proofStr.utf8ByteSize + 1
     match execStepsFuel fuel initState proofData.steps.toList with
     | some s =>
       match lastFooter proofData.steps with
@@ -5985,7 +5988,7 @@ theorem checkProof_sound (constrs : Array Constr) (numVars : Nat)
   | .error _ => simp [hparse] at h
   | .ok proofData =>
     simp only [hparse] at h
-    match hexec : execStepsFuel (pbcDepth proofData.steps.toList + 1)
+    match hexec : execStepsFuel (proofStr.utf8ByteSize + 1)
         (BoolCheckState.fromConstrs constrs (max numVars proofData.numVars)
           objective)
         proofData.steps.toList with
@@ -6236,7 +6239,7 @@ theorem proofClaim?_sound (constrs : Array Constr) (numVars : Nat)
   | .error _ => simp [hparse] at h
   | .ok proofData =>
     simp only [hparse] at h
-    match hexec : execStepsFuel (pbcDepth proofData.steps.toList + 1)
+    match hexec : execStepsFuel (proofStr.utf8ByteSize + 1)
         (BoolCheckState.fromConstrs constrs (max numVars proofData.numVars)
           objective offset)
         proofData.steps.toList with
