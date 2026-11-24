@@ -56,7 +56,9 @@ The kernel-checked equality `StepRefine.checkProofBoolFast_eq` (or
 to the verified checker, and `checkProof_sound` (or `checkProofClaim_sound`)
 concludes. Trusted: the compiler, the runtime, the core-library primitives,
 and the parser's `partial` functions, which both checkers share. No
-project-level `@[implemented_by]` remains: compiled code runs
+project-level `@[implemented_by]` remains other than the constructor-index
+functions `T.ctorIdx` that Lean generates for inductive types (verified
+against the generator by the audit), and no `@[extern]`; compiled code runs
 `PBCatcher.normalizeConstr` as `normalizeConstrFast` through the
 kernel-checked `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast`. The
 verified checker `checkProofBool`, when called directly (as in the

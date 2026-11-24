@@ -26,7 +26,9 @@ roots = ["AxiomAudit"]
 # precompilation causes build cycles through PBCatcher:shared.
 # NormalizeRefine holds the @[csimp] theorem normalizeConstr_eq_fast, which
 # makes the compiled checker code run normalizeConstrFast in place of
-# normalizeConstr. No project-level @[implemented_by] remains.
+# normalizeConstr. No project-level @[implemented_by] remains other than the
+# constructor-index functions T.ctorIdx that Lean generates for inductive types
+# (verified against the generator by the audit), and no @[extern].
 [[lean_lib]]
 name = "PBCatcherReflect"
 roots = ["PBCatcher.Reflect"]

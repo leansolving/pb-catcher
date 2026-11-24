@@ -45,7 +45,9 @@ that `Lean.Meta.nativeEqTrue` records after evaluating the fast checker
 natively. The native evaluation is about the function that is compiled and
 run, under its own name; the kernel checks the equality with the verified
 checker (`StepRefine.lean`) and the soundness theorem (`Reflect.lean`). No
-project-level `@[implemented_by]` remains on the compiled path: the fast
+project-level `@[implemented_by]` remains other than the constructor-index
+functions `T.ctorIdx` that Lean generates for inductive types (verified
+against the generator by the audit), and no `@[extern]`. The fast
 checker calls `normalizeConstr`, which compiled code runs as
 `normalizeConstrFast` through the `@[csimp]` rule
 `NormRefine.normalizeConstr_eq_fast`, a kernel-checked theorem that the

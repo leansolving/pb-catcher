@@ -45,9 +45,16 @@ of the applications use kernel evaluation (`decide`, `decide +kernel`), so
 the project has no `native_decide` axiom. `scripts/AxiomsNeg.lean` checks
 each decision function of this audit on positive and negative controls.
 
-No project constant may carry `@[implemented_by]` or `@[extern]`: compiled
-code of the project runs its own definitions, apart from the `@[csimp]` rules
-above, whose replacements are proved equal.
+No project constant may carry `@[implemented_by]` other than the
+constructor-index functions `T.ctorIdx` that Lean generates for inductive types
+(verified against the generator by the audit), and none may carry `@[extern]`.
+Lean 4.36 gives every inductive type `T` whose number of constructors is not 1 a
+safe `T.ctorIdx` (a `casesOn` returning the constructor index) implemented by an
+`unsafe` `T.ctorIdx._impl` that reads the runtime constructor tag; the audit
+accepts such a pair only if both values are exactly the generator's terms
+(`PBCatcher.AxiomAudit.ctorIdxPairDefect?`), and counts these pairs separately.
+Otherwise compiled code of the project runs its own definitions, apart from the
+`@[csimp]` rules above, whose replacements are proved equal.
 
 The normalizer check concerns speed, not soundness: the `@[csimp]` rule only
 affects definitions compiled after it, so a definition compiled without it in
@@ -128,14 +135,18 @@ run_cmd do
   let scan := scanNormalizer env
   logInfo m!"normalizer audit: {scan.fastUsers} compiled declarations call normalizeConstrFast, {scan.flagged.size} call the list normalizer or NormRefine.R"
   logInfo m!"normalizer declaration audit: {scan.modules} project modules, {scan.decls} compiled declarations scanned, {scan.exempt.size} exempt ({", ".intercalate (normalizerConsts.map toString)} and their auxiliaries), {scan.flagged.size} flagged"
-  let mut implBy : Array (Name × Name) := #[]
+  let mut genCtorIdx : Array Name := #[]
+  let mut implBy : Array (Name × Name × String) := #[]
   let mut externs : Array Name := #[]
   for c in consts do
     match nativeImplAttr? env c with
-    | some (.implementedBy t) => implBy := implBy.push (c, t)
+    | some (.implementedBy t) =>
+      match ← Elab.Command.liftTermElabM (ctorIdxPairDefect? c t) with
+      | none => genCtorIdx := genCtorIdx.push c
+      | some why => implBy := implBy.push (c, t, why)
     | some .extern => externs := externs.push c
     | none => pure ()
-  logInfo m!"implemented_by/extern audit: {mods.size} project modules, {consts.size} constants scanned, {implBy.size} @[implemented_by], {externs.size} @[extern]"
+  logInfo m!"implemented_by/extern audit: {mods.size} project modules, {consts.size} constants scanned, {genCtorIdx.size} compiler-generated ctorIdx pairs (all verified against the generator), {implBy.size} other @[implemented_by], {externs.size} @[extern]"
   unless bad.isEmpty do
     throwError m!"disallowed axioms: {bad.toList}"
   unless strictBad.isEmpty do
@@ -165,6 +176,6 @@ run_cmd do
   if scan.fastUsers == 0 then
     throwError "no compiled declaration calls normalizeConstrFast (normalizer audit sees no data)"
   unless implBy.isEmpty && externs.isEmpty do
-    throwError m!"project constants with @[implemented_by]: {implBy.toList}; with @[extern]: {externs.toList}"
+    throwError m!"project constants with @[implemented_by] other than a generated ctorIdx pair (constant, target, reason): {implBy.toList}; with @[extern]: {externs.toList}"
   if consts.isEmpty then
     throwError "no constant in the project modules (implemented_by/extern audit sees no data)"

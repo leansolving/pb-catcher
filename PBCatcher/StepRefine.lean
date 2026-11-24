@@ -43,8 +43,10 @@ uses this inside its proof term: the native axiom states `Fast.checkProofBoolFas
 `Fast.checkProofClaimBoolFast … = true`), `checkProofBoolFast_eq` (or
 `checkProofClaimBoolFast_eq`) rewrites it to the statement about the verified
 checker, and `checkProof_sound` (or `checkProofClaim_sound`) concludes; the
-kernel checks each step. No project-level `@[implemented_by]` remains on
-the compiled path: the compiled fast code runs `normalizeConstr` as
+kernel checks each step. No project-level `@[implemented_by]` remains
+other than the constructor-index functions `T.ctorIdx` that Lean generates
+for inductive types (verified against the generator by the audit), and no
+`@[extern]`; the compiled fast code runs `normalizeConstr` as
 `normalizeConstrFast` through the kernel-checked `@[csimp]` rule
 `NormRefine.normalizeConstr_eq_fast`.
 
@@ -54,9 +56,9 @@ primitives), the `implemented_by`/`extern` code of the core library and the
 native evaluation mechanism (`Lean.Meta.nativeEqTrue`, which adds one
 axiom per use) stay trusted: the theorems are about the Lean definitions,
 not about the machine code produced from them. Of the proof parser only the
-total driver (`parseVeriPBProofWith`, `parseProofFold`, `foldTopSteps`) is
-unfolded; the per-step parser `parseTopStep?` (built on the `partial`
-`parseStep`), the header, the trailer and the pre-scan `parseInit` are called
+total driver (`parseVeriPBProofWith`, `runProofParser`, `parseProofAll`,
+`parseProofFold`, `foldTopSteps`) is unfolded; the per-step parser
+`parseTopStep?` (built on the `partial` `parseStep`), the header, the trailer and the pre-scan `parseInit` are called
 on both sides and never unfolded; nothing is proved about them here.
 
 The step bodies are compared through verbatim copies `stepF`/`stepV` of the
