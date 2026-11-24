@@ -316,13 +316,8 @@ elab "vdw_reflect " nm:ident ppSpace nTerm:num
       nExpr unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasAPFreeColoring) nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasAPFreeColoring {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasAPFreeColoring {n}"
 
 -- Concrete Van der Waerden number theorems
 
@@ -544,13 +539,8 @@ elab "vdwk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
       kExpr nExpr hkProof unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasKAPFreeColoring) kExpr nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasKAPFreeColoring {k} {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasKAPFreeColoring {k} {n}"
 
 -- W(2,4) upper bound: verified via VeriPB reflection checker
 -- 35 variables, 374 constraints

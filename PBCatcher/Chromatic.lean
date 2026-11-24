@@ -313,13 +313,8 @@ elab "chromatic_reflect " n:ident ppSpace gExpr:term:max
     let finalProof := mkApp5 (mkConst ``chromaticNumber_of_bounds) gVal kVal cVal
       hedgesProof boundsProof
     let finalType := mkApp2 (mkConst ``chromaticNumber) gVal cVal
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : chromaticNumber G {c} (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"chromaticNumber G {c}"
 
 end Chromatic
 

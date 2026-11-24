@@ -441,13 +441,8 @@ elab "independent_set_reflect " n:ident ppSpace gExpr:term:max
       gVal targetVal unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasIndependentSet) gVal targetVal)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasIndependentSet (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      "¬ hasIndependentSet"
 
 /-! ### Optimization form: the independence number from one proof
 
@@ -547,13 +542,8 @@ elab "independent_set_opt_reflect " n:ident ppSpace gExpr:term:max
     let finalProof := mkApp3 (mkConst ``independenceNumber_of_bounds) gVal kVal
       boundsProof
     let finalType := mkApp2 (mkConst ``independenceNumber) gVal kVal
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : independenceNumber G {k} (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"independenceNumber G {k}"
 
 end IndependentSet
 

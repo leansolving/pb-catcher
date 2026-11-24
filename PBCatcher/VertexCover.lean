@@ -179,13 +179,8 @@ elab "vertex_cover_reflect " n:ident ppSpace gExpr:term:max
     let finalProof := mkApp4 (mkConst ``vertexCoverNumber_of_bounds) gVal kVal
       hedgesProof boundsProof
     let finalType := mkApp2 (mkConst ``vertexCoverNumber) gVal kVal
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : vertexCoverNumber G {k} (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"vertexCoverNumber G {k}"
 
 end VertexCover
 

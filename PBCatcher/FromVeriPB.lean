@@ -4072,10 +4072,10 @@ elab "opb_veripb_file " n:ident ppSpace
     let inst ← match parseOPBNamed opbStr with
       | .ok r => pure r
       | .error e => throwError "OPB parse error: {e}"
-    let (_ctx, _ctx', _proof) ←
+    let (_ctx, _ctx', proof) ←
       fromVeriPBDirect inst.constrs inst.numVars proofStr name
         (VarTable.ofList inst.names inst.numVars)
-    Lean.logInfo m!"Registered {name} (OPB: {inst.numVars} vars, \
-      {inst.constrs.size} constraints, fully verified)"
+    Lean.logInfo m!"Registered {proof} : ∀ v, allSat v {name ++ `ctx} → False \
+      (OPB: {inst.numVars} vars, {inst.constrs.size} constraints, fully verified)"
 
 end PBCatcher

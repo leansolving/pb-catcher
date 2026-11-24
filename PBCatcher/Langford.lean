@@ -534,13 +534,8 @@ elab "langford_reflect " nm:ident ppSpace nTerm:num
       nExpr hnExpr unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasLangfordPairing) nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasLangfordPairing {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasLangfordPairing {n}"
 
 -- L(2,6) impossibility verified via VeriPB reflection checker
 -- 72 variables, 463 constraints

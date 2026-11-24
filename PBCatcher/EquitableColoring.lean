@@ -768,15 +768,8 @@ elab "eq_coloring_reflect " nm:ident ppSpace
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasEquitableColoring)
         gVal kVal)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo
-      m!"Registered {name} : \
-        ¬ hasEquitableColoring (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      "¬ hasEquitableColoring"
 
 end EqColoring
 

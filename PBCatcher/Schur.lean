@@ -310,13 +310,8 @@ elab "schur_reflect " nm:ident ppSpace nTerm:num
       nExpr unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasSchurFreeColoring) nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasSchurFreeColoring {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasSchurFreeColoring {n}"
 
 -- Concrete Schur number theorems
 
@@ -513,13 +508,8 @@ elab "schurk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
       kExpr nExpr hkProof unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasKSchurFreeColoring) kExpr nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasKSchurFreeColoring {k} {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasKSchurFreeColoring {k} {n}"
 
 -- S(3) upper bound: {1,...,14} has no Schur-free 3-coloring
 -- 42 variables, 161 constraints

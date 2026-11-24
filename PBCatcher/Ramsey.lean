@@ -392,15 +392,8 @@ elab "ramsey_reflect " nm:ident ppSpace nTerm:num
       nExpr unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasRamseyFreeColoring) nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo
-      m!"Registered {name} : \
-        ¬ hasRamseyFreeColoring {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasRamseyFreeColoring {n}"
 
 -- K_6: 15 variables, 20 triangles, 40 constraints
 ramsey_reflect ramsey6_impossible 6
@@ -643,14 +636,8 @@ elab "ramsey_asym_reflect " nm:ident ppSpace nTerm:num
       nExpr sExpr tExpr hsProof htProof unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp3 (mkConst ``hasAsymRamseyFreeColoring) nExpr sExpr tExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo
-      m!"Registered {name} : ¬ hasAsymRamseyFreeColoring {n} {s} {t}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasAsymRamseyFreeColoring {n} {s} {t}"
 
 -- R(3,4) upper bound: K_9 has no 2-coloring avoiding red K_3 and blue K_4
 -- 36 edge variables, 210 constraints (84 no-red-triangle + 126 no-blue-K_4)

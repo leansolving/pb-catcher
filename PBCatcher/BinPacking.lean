@@ -394,13 +394,8 @@ elab "binpack_reflect " nm:ident ppSpace instTerm:term:max ppSpace proofFile:str
       instExpr hmProof hleProof unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasPacking) instExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasPacking"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      "¬ hasPacking"
 
 -- Concrete instance
 
@@ -773,13 +768,8 @@ elab "binpack_opt_reflect " nm:ident ppSpace instTerm:term:max ppSpace kTerm:num
     let finalProof := mkApp4 (mkConst ``minBins_of_bounds) instExpr kVal hposProof
       boundsProof
     let finalType := mkApp2 (mkConst ``minBins) instExpr kVal
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : minBins inst {k} (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"minBins inst {k}"
 
 /-- The bp12 items with 6 bins available. -/
 def inst12_m6 : Instance := { inst12_5 with numBins := 6 }
