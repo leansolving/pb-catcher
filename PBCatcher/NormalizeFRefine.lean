@@ -129,7 +129,6 @@ theorem tb_maxLit (c : FConstr) (k : Nat) :
       (fun r i => if c.lits[i]! > r then c.lits[i]! else r) 0 c.coeffs.size 0
       (fun i hi => absurd hi (Nat.not_lt_zero _))
       (fun j r _ _ hr i hi => by
-        dsimp only
         split
         · rename_i h
           by_cases hij : i = j
@@ -160,7 +159,6 @@ theorem tb_idx (c : FConstr) (L : Nat) (hL : ∀ k, k < c.coeffs.size → c.lits
     ⟨by simp, fun l hl => Or.inl ⟨by simp [hl], fun j h1 h2 => absurd h2 (by omega)⟩⟩
     (fun k idx _ hk ⟨h1, h2⟩ => by
       refine ⟨by simp [h1], fun l hl => ?_⟩
-      dsimp only
       rw [natArr_getElem!_set!]
       by_cases he : c.lits[k]! = l
       · subst he
@@ -289,7 +287,7 @@ theorem twoScan_lookSpec (c : FConstr) :
 def mcoef (c : FConstr) (look : Nat → Nat) (p : Nat) : Nat :=
   if look c.lits[p]! ≠ c.coeffs.size then c.coeffs[look c.lits[p]!]! else 0
 
-abbrev TBState := MProd (Option FConstr) (MProd Nat (MProd (Array Nat) (MProd (Array Nat) (Array Nat))))
+abbrev TBState := Option FConstr × Array Nat × Nat × Array Nat × Array Nat
 
 /-- Invariant of the main loop of `normalizeTwoBlocks` after `k` first-block
 positions, as long as no cancellation was blocked. `V` is the coefficient
@@ -303,15 +301,15 @@ def TBInv (c : FConstr) (look : Nat → Nat) (R0 : Sat.PB.Constr) (k : Nat) (st 
   (∀ p, c.split ≤ p → p < c.coeffs.size → (∀ p', p' < k → c.lits[p']! ≠ c.lits[p]! ^^^ 1) →
     V[p]! = c.coeffs[p]!) ∧
   (∀ p, c.split ≤ p → p < c.coeffs.size → (∀ p', p' < k → c.lits[p']! = c.lits[p]! → V[p']! = 0) →
-    st.2.2.2.2[p - c.split]! = V[p]!) ∧
+    st.2.1[p - c.split]! = V[p]!) ∧
   (∀ p, c.split ≤ p → p < c.coeffs.size → ∀ p', p' < k → c.lits[p']! = c.lits[p]! →
-    V[p']! ≠ 0 → st.2.2.2.2[p - c.split]! = 0) ∧
-  st.2.2.2.2.size = c.coeffs.size - c.split ∧
-  R (decA V c.lits) st.2.1 = R0 ∧
+    V[p']! ≠ 0 → st.2.1[p - c.split]! = 0) ∧
+  st.2.1.size = c.coeffs.size - c.split ∧
+  R (decA V c.lits) st.2.2.1 = R0 ∧
   (∀ p q, p < k → p < q → q < c.coeffs.size → V[p]! ≠ 0 → V[q]! ≠ 0 →
     c.lits[q]! ≠ c.lits[p]! ^^^ 1) ∧
-  st.2.2.1.size = st.2.2.2.1.size ∧
-  decA st.2.2.1 st.2.2.2.1 = ((List.range k).filter (fun p => V[p]! != 0)).map
+  st.2.2.2.1.size = st.2.2.2.2.size ∧
+  decA st.2.2.2.1 st.2.2.2.2 = ((List.range k).filter (fun p => V[p]! != 0)).map
     (fun p => (V[p]! + mcoef c look p, litOfCode c.lits[p]!))
 
 theorem out_step (V V' lits : Array Nat) (k : Nat) (g : Nat → Nat)
@@ -473,32 +471,31 @@ theorem sumOf_map_filter (L : List Nat) (f : Nat → Term) (q : Nat → Bool) (l
 
 theorem final_fold (rem lits outC outL : Array Nat) (s n : Nat) (hsn : s ≤ n)
     (ho : outC.size = outL.size) :
-    (List.foldl (fun (b : MProd (Array Nat) (Array Nat)) a =>
+    (List.foldl (fun (b : Array Nat × Array Nat) a =>
         if rem[a - s]! > 0 then ⟨b.fst.push rem[a - s]!, b.snd.push lits[a]!⟩ else ⟨b.fst, b.snd⟩)
       ⟨outC, outL⟩ (List.range' s (n - s))).fst.size =
-    (List.foldl (fun (b : MProd (Array Nat) (Array Nat)) a =>
+    (List.foldl (fun (b : Array Nat × Array Nat) a =>
         if rem[a - s]! > 0 then ⟨b.fst.push rem[a - s]!, b.snd.push lits[a]!⟩ else ⟨b.fst, b.snd⟩)
       ⟨outC, outL⟩ (List.range' s (n - s))).snd.size ∧
-    decA (List.foldl (fun (b : MProd (Array Nat) (Array Nat)) a =>
+    decA (List.foldl (fun (b : Array Nat × Array Nat) a =>
         if rem[a - s]! > 0 then ⟨b.fst.push rem[a - s]!, b.snd.push lits[a]!⟩ else ⟨b.fst, b.snd⟩)
       ⟨outC, outL⟩ (List.range' s (n - s))).fst
-      (List.foldl (fun (b : MProd (Array Nat) (Array Nat)) a =>
+      (List.foldl (fun (b : Array Nat × Array Nat) a =>
         if rem[a - s]! > 0 then ⟨b.fst.push rem[a - s]!, b.snd.push lits[a]!⟩ else ⟨b.fst, b.snd⟩)
       ⟨outC, outL⟩ (List.range' s (n - s))).snd =
     decA outC outL ++ ((List.range' s (n - s)).filter (fun j => rem[j - s]! > 0)).map
       (fun j => (rem[j - s]!, litOfCode lits[j]!)) := by
-  have H := normFoldl_range'_inv (fun k (b : MProd (Array Nat) (Array Nat)) =>
+  have H := normFoldl_range'_inv (fun k (b : Array Nat × Array Nat) =>
       b.fst.size = b.snd.size ∧ decA b.fst b.snd = decA outC outL ++
         ((List.range' s (k - s)).filter (fun j => rem[j - s]! > 0)).map
           (fun j => (rem[j - s]!, litOfCode lits[j]!)))
-    (fun (b : MProd (Array Nat) (Array Nat)) a =>
+    (fun (b : Array Nat × Array Nat) a =>
         if rem[a - s]! > 0 then ⟨b.fst.push rem[a - s]!, b.snd.push lits[a]!⟩ else ⟨b.fst, b.snd⟩)
     s (n - s) ⟨outC, outL⟩ ⟨ho, by simp⟩
     (fun k b hk1 hk2 ⟨h1, h2⟩ => by
       have hr : List.range' s (k + 1 - s) = List.range' s (k - s) ++ [k] := by
         rw [show k + 1 - s = (k - s) + 1 by omega, List.range'_concat]
         simp; omega
-      dsimp only
       rw [hr, List.filter_append]
       split
       · rename_i hpos
@@ -609,7 +606,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
         by simp [decA, Array.mkEmpty]⟩
     · intro k st hk hP
       obtain ⟨hnone, V, hVs, Pa, Pb, Pd1, Pd2, Prs, Pf, Pg, Po1, Po2⟩ := hP
-      rcases st with ⟨fst, deg, outC, outL, rem⟩
+      rcases st with ⟨fst, rem, deg, outC, outL⟩
       simp only at hnone Pd1 Pd2 Prs Pf Po1 Po2
       subst hnone
       have hkn : k < c.coeffs.size := by omega
@@ -878,7 +875,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
     have hnone' : (Id.run r).fst = none := hnone
     simp only [Id.run_bind, hnone', Id.run_pure]
     unfold Id.run
-    obtain ⟨-, f2⟩ := final_fold r.2.2.2.2 c.lits r.2.2.1 r.2.2.2.1 c.split c.coeffs.size
+    obtain ⟨-, f2⟩ := final_fold r.2.1 c.lits r.2.2.2.1 r.2.2.2.2 c.split c.coeffs.size
       (by omega) Po1
     rw [fromFConstr_dec]
     dsimp only

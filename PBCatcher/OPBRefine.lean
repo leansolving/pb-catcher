@@ -1259,7 +1259,9 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
         have hp1 : Pos s (i + bl b + 1) (r ++ rest) := by
           have := Pos.cons hpos; rwa [bl_ascii (by decide)] at this
         have ih := reads_tokens r.length rfl ⟨rest, hp1, hrest, hrlf⟩
-        refine Reads.semi ?_ (by rw [hbl]; simpa [bl_ascii, Nat.add_assoc] using ih)
+        refine Reads.semi ?_ (by
+          rw [hbl]
+          simpa [bl_ascii, Nat.add_assoc, show ';'.utf8Size = 1 by decide] using ih)
         rw [readTok_eq, hsk]
         simp only [readTokAt, hpos.lt, if_true, h10, h59, Bool.false_eq_true, if_false]
         rfl
