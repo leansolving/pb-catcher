@@ -194,11 +194,10 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
     have H1 : r1.fst = some false ∨ (r1.fst = none ∧
         ∀ i, i < coeffs.size → coeffs[i]! ≠ 0 ∧ lits[i]! ≤ r1.snd) := by
       rw [← hr1]
-      refine forIn_range'_done0 (fun k (r : MProd (Option Bool) Nat) => r.fst = none ∧
+      refine forIn_range'_done0 (fun k (r : Option Bool × Nat) => r.fst = none ∧
         ∀ i, i < k → coeffs[i]! ≠ 0 ∧ lits[i]! ≤ r.snd) (fun d => d.fst = some false) _ _ _
         ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩ ?_
       intro k r hk ⟨h1, h2⟩
-      dsimp only
       split
       · left; exact ⟨_, rfl, rfl⟩
       · rename_i hz
@@ -229,27 +228,25 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
       have hD : ∀ p q, p < q → q < coeffs.size → lits[q]! ≠ lits[p]! ∧ lits[q]! ≠ lits[p]! ^^^ 1 := by
         split at h
         · generalize hr2 : forIn (m := Id) (List.range' 0 coeffs.size)
-            (⟨none, PUnit.unit⟩ : MProd (Option Bool) PUnit) _ = r2 at h
+            (⟨none, PUnit.unit⟩ : Option Bool × PUnit) _ = r2 at h
           have H2 : r2.fst = some false ∨ (r2.fst = none ∧ ∀ p, p < coeffs.size → ∀ q, p < q →
               q < coeffs.size → lits[q]! / 2 ≠ lits[p]! / 2) := by
             rw [← hr2]
-            refine forIn_range'_done0 (fun k (r : MProd (Option Bool) PUnit) => r.fst = none ∧
+            refine forIn_range'_done0 (fun k (r : Option Bool × PUnit) => r.fst = none ∧
               ∀ p, p < k → ∀ q, p < q → q < coeffs.size → lits[q]! / 2 ≠ lits[p]! / 2)
               (fun d => d.fst = some false) _ _ _
               ⟨rfl, fun p hp => absurd hp (Nat.not_lt_zero _)⟩ ?_
             intro k r hk ⟨h1, h2⟩
-            dsimp only
             generalize hr3 : forIn (m := Id) (List.range' (k + 1) (coeffs.size - (k + 1)))
-              (⟨none, PUnit.unit⟩ : MProd (Option Bool) PUnit) _ = r3
+              (⟨none, PUnit.unit⟩ : Option Bool × PUnit) _ = r3
             have H3 : r3.fst = some false ∨ (r3.fst = none ∧ ∀ q, k + 1 ≤ q →
                 q < k + 1 + (coeffs.size - (k + 1)) → lits[q]! / 2 ≠ lits[k]! / 2) := by
               rw [← hr3]
-              refine forIn_range'_done (fun j (r : MProd (Option Bool) PUnit) => r.fst = none ∧
+              refine forIn_range'_done (fun j (r : Option Bool × PUnit) => r.fst = none ∧
                 ∀ q, k + 1 ≤ q → q < j → lits[q]! / 2 ≠ lits[k]! / 2)
                 (fun d => d.fst = some false) _ (k + 1) (coeffs.size - (k + 1)) _
                 ⟨rfl, fun q h1 h2 => absurd h2 (by omega)⟩ ?_
               intro j r hj1 hj2 ⟨g1, g2⟩
-              dsimp only
               split
               · left; exact ⟨_, rfl, rfl⟩
               · rename_i hne
@@ -270,18 +267,18 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
           rcases H2 with hd2 | ⟨hn2, hP2⟩
           · obtain ⟨f2, u2⟩ := r2
             simp only at hd2; subst hd2
-            simp at h
+            simp [Id.run] at h
           · intro p q hpq hq
             have hv := hP2 p (by omega) q hpq hq
             refine ⟨fun e => hv (by rw [e]), fun e => hv (by rw [e, xor_one_div])⟩
         · generalize hr4 : forIn (m := Id) (List.range' 0 coeffs.size)
-            (⟨none, Array.replicate (M + 2) false⟩ : MProd (Option Bool) (Array Bool)) _ = r4 at h
+            (⟨none, Array.replicate (M + 2) false⟩ : Option Bool × Array Bool) _ = r4 at h
           have H4 : r4.fst = some false ∨ (r4.fst = none ∧ r4.snd.size = M + 2 ∧
               (∀ l, r4.snd[l]! = true → ∃ p, p < coeffs.size ∧ lits[p]! = l) ∧
               (∀ p, p < coeffs.size → r4.snd[lits[p]!]! = true) ∧ ∀ p q, p < q → q < coeffs.size →
               lits[q]! ≠ lits[p]! ∧ lits[q]! ≠ lits[p]! ^^^ 1) := by
             rw [← hr4]
-            refine forIn_range'_done0 (fun k (r : MProd (Option Bool) (Array Bool)) =>
+            refine forIn_range'_done0 (fun k (r : Option Bool × Array Bool) =>
               r.fst = none ∧ r.snd.size = M + 2 ∧ (∀ l, r.snd[l]! = true → ∃ p, p < k ∧ lits[p]! = l) ∧
               (∀ p, p < k → r.snd[lits[p]!]! = true) ∧
               (∀ p q, p < q → q < k → lits[q]! ≠ lits[p]! ∧ lits[q]! ≠ lits[p]! ^^^ 1))
@@ -293,7 +290,6 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
                 · intro p q _ hq; exact absurd hq (Nat.not_lt_zero _))
               ?_
             intro k r hk ⟨g0, g1, g2, g3, g4⟩
-            dsimp only
             split
             · left; exact ⟨_, rfl, rfl⟩
             · rename_i hns
@@ -329,7 +325,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
           rcases H4 with hd4 | ⟨hn4, -, -, -, hP4⟩
           · obtain ⟨f4, u4⟩ := r4
             simp only at hd4; subst hd4
-            simp at h
+            simp [Id.run] at h
           · exact hP4
       refine ⟨fun p _ hp => (hP' p hp).1, fun p q _ hpq hq => hD p q hpq hq⟩
 
@@ -808,11 +804,11 @@ return so far, the output is a block of first-block literals, and a live
 remaining second-block term neither repeats nor complements an output
 literal. -/
 def TB2Inv (c : FConstr) (k : Nat) (st : TBState) : Prop :=
-  st.fst = none ∧ st.2.2.1.size = st.2.2.2.1.size ∧ st.2.2.2.2.size = c.coeffs.size - c.split ∧
-  IsBlkL (decA st.2.2.1 st.2.2.2.1) ∧
-  (∀ t ∈ decA st.2.2.1 st.2.2.2.1, ∃ p, p < k ∧ t.2 = litOfCode c.lits[p]!) ∧
-  (∀ q, c.split ≤ q → q < c.coeffs.size → st.2.2.2.2[q - c.split]! ≠ 0 →
-     ∀ t ∈ decA st.2.2.1 st.2.2.2.1, litOfCode c.lits[q]! ≠ t.2 ∧
+  st.fst = none ∧ st.2.2.2.1.size = st.2.2.2.2.size ∧ st.2.1.size = c.coeffs.size - c.split ∧
+  IsBlkL (decA st.2.2.2.1 st.2.2.2.2) ∧
+  (∀ t ∈ decA st.2.2.2.1 st.2.2.2.2, ∃ p, p < k ∧ t.2 = litOfCode c.lits[p]!) ∧
+  (∀ q, c.split ≤ q → q < c.coeffs.size → st.2.1[q - c.split]! ≠ 0 →
+     ∀ t ∈ decA st.2.2.2.1 st.2.2.2.2, litOfCode c.lits[q]! ≠ t.2 ∧
        litOfCode c.lits[q]! ≠ t.2.negate)
 
 theorem litOfCode_ne_of {a b : Nat} (h : a ≠ b) : litOfCode a ≠ litOfCode b :=
@@ -844,7 +840,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
         fun q _ _ _ t ht => by simp [decA, Array.mkEmpty] at ht⟩
     · intro k st hk hP
       obtain ⟨hnone, Po1, Prs, PB, Pl, Pr⟩ := hP
-      rcases st with ⟨fst, deg, outC, outL, rem⟩
+      rcases st with ⟨fst, rem, deg, outC, outL⟩
       simp only at hnone Po1 Prs PB Pl Pr
       subst hnone
       have hak : c.coeffs[k]! ≠ 0 := hb1.1 k (Nat.zero_le _) hk
@@ -892,7 +888,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
             · omega
             · rw [e] at h3; rw [h3] at h3'; exact xor_one_ne _ h3'.symm
       have stepNo : ∀ (deg' : Nat) (rem' : Array Nat), rem'.size = rem.size →
-          (∀ x : Nat, rem'[x]! ≠ 0 → rem[x]! ≠ 0) → TB2Inv c (k + 1) ⟨none, deg', outC, outL, rem'⟩ := by
+          (∀ x : Nat, rem'[x]! ≠ 0 → rem[x]! ≠ 0) → TB2Inv c (k + 1) ⟨none, rem', deg', outC, outL⟩ := by
         intro deg' rem' hs hle
         refine ⟨rfl, Po1, by simp only; omega, PB, fun t ht => ?_, fun q hq1 hq2 hq t ht =>
           Pr q hq1 hq2 (hle _ hq) t ht⟩
@@ -901,7 +897,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
           (∀ x : Nat, rem'[x]! ≠ 0 → rem[x]! ≠ 0) →
           (∀ q, c.split ≤ q → q < c.coeffs.size → rem'[q - c.split]! ≠ 0 →
             c.lits[q]! ≠ c.lits[k]! ∧ c.lits[q]! ≠ c.lits[k]! ^^^ 1) →
-          TB2Inv c (k + 1) ⟨none, deg', outC.push a', outL.push c.lits[k]!, rem'⟩ := by
+          TB2Inv c (k + 1) ⟨none, rem', deg', outC.push a', outL.push c.lits[k]!⟩ := by
         intro deg' a' rem' ha' hs hle hq'
         obtain ⟨hp1, hp2⟩ := hpush a' ha'
         refine ⟨rfl, by simp [Po1], by simp only; omega, hp1, hp2, fun q hq1 hq2 hq t ht => ?_⟩
@@ -1004,9 +1000,9 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
     have hnone' : (Id.run r).fst = none := hnone
     simp only [Id.run_bind, hnone', Id.run_pure]
     unfold Id.run
-    obtain ⟨f1, f2⟩ := final_fold r.2.2.2.2 c.lits r.2.2.1 r.2.2.2.1 c.split c.coeffs.size
+    obtain ⟨f1, f2⟩ := final_fold r.2.1 c.lits r.2.2.2.1 r.2.2.2.2 c.split c.coeffs.size
       (by omega) Po1
-    generalize List.foldl _ (⟨r.2.2.fst, r.2.2.2.fst⟩ : MProd (Array Nat) (Array Nat)) (List.range' c.split (c.coeffs.size - c.split))
+    generalize List.foldl _ (⟨r.2.2.2.1, r.2.2.2.2⟩ : Array Nat × Array Nat) (List.range' c.split (c.coeffs.size - c.split))
       = out at f1 f2 ⊢
     refine ⟨f1, Or.inr (Or.inl ⟨rfl, BlockOn_of_IsBlkL _ _ _ _ ?_⟩)⟩
     rw [f2]
@@ -1348,15 +1344,15 @@ theorem weakenFConstr_spec (c : FConstr) (hwf : FWF c) (v : Nat) :
   have hTk : ∀ k (hk : k < T.length), T[k] = (c.coeffs[k]!, litOfCode c.lits[k]!) := by
     intro k hk; subst hT; simp
   generalize hF : List.foldl _ (⟨Array.mkEmpty c.lits.size, Array.mkEmpty c.lits.size, 0, 0⟩ :
-    MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) (List.range' 0 c.lits.size) = F
-  have H : (fun k (r : MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) =>
+    Array Nat × Array Nat × Nat × Nat) (List.range' 0 c.lits.size) = F
+  have H : (fun k (r : Array Nat × Array Nat × Nat × Nat) =>
       r.fst.size = r.snd.fst.size ∧
       decA r.fst r.snd.fst = (T.take k).filter (fun t => !(t.2.var == v)) ∧
       r.snd.snd.fst = Sat.PB.coeffSumR ((T.take k).filter (fun t => t.2.var == v)) ∧
       r.snd.snd.snd = ((T.take (min k c.split)).filter (fun t => t.2.var == v)).length)
       (0 + c.lits.size) F := by
     rw [← hF]
-    refine normFoldl_range'_inv (fun k (r : MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) =>
+    refine normFoldl_range'_inv (fun k (r : Array Nat × Array Nat × Nat × Nat) =>
       r.fst.size = r.snd.fst.size ∧
       decA r.fst r.snd.fst = (T.take k).filter (fun t => !(t.2.var == v)) ∧
       r.snd.snd.fst = Sat.PB.coeffSumR ((T.take k).filter (fun t => t.2.var == v)) ∧
@@ -1452,11 +1448,11 @@ theorem stripZeroF_spec (c : FConstr) (cs : Array Nat) (d : Nat) (hcs : cs.size 
   have hTk : ∀ k (hk : k < T.length), T[k] = (cs[k]!, litOfCode c.lits[k]!) := by
     intro k hk; subst hT; simp
   generalize hF : List.foldl _ (⟨Array.mkEmpty c.lits.size, Array.mkEmpty c.lits.size⟩ :
-    MProd (Array Nat) (Array Nat)) (List.range' 0 c.lits.size) = F
-  have H : (fun k (r : MProd (Array Nat) (Array Nat)) => r.fst.size = r.snd.size ∧
+    Array Nat × Array Nat) (List.range' 0 c.lits.size) = F
+  have H : (fun k (r : Array Nat × Array Nat) => r.fst.size = r.snd.size ∧
       decA r.fst r.snd = (T.take k).filter (fun t => t.1 != 0)) (0 + c.lits.size) F := by
     rw [← hF]
-    refine normFoldl_range'_inv (fun k (r : MProd (Array Nat) (Array Nat)) =>
+    refine normFoldl_range'_inv (fun k (r : Array Nat × Array Nat) =>
       r.fst.size = r.snd.size ∧ decA r.fst r.snd = (T.take k).filter (fun t => t.1 != 0))
       _ 0 c.lits.size _ ⟨by simp [Array.mkEmpty], by simp [decA, Array.mkEmpty]⟩ ?_
     intro k r _ hk ⟨g1, g2⟩
@@ -1512,12 +1508,12 @@ theorem stripZeroF_inv (c : FConstr) (cs : Array Nat) (d : Nat) (hcs : cs.size =
 /-! ### Generic map-and-sum loops -/
 
 theorem foldl_pushsum (F G : Nat → Nat) : ∀ (n s : Nat) (A : Array Nat) (s0 : Nat),
-    List.foldl (fun (b : MProd (Array Nat) Nat) a => ⟨b.fst.push (F a), b.snd + G a⟩) ⟨A, s0⟩
+    List.foldl (fun (b : Array Nat × Nat) a => ⟨b.fst.push (F a), b.snd + G a⟩) ⟨A, s0⟩
       (List.range' s n) = ⟨A ++ ((List.range' s n).map F).toArray, s0 + ((List.range' s n).map G).sum⟩
   | 0, s, A, s0 => by simp
   | n + 1, s, A, s0 => by
     rw [List.range'_succ, List.foldl_cons, foldl_pushsum F G n (s + 1)]
-    simp only [List.map_cons, List.sum_cons, MProd.mk.injEq]
+    simp only [List.map_cons, List.sum_cons, Prod.mk.injEq]
     constructor
     · apply Array.ext'; simp
     · omega
@@ -1572,11 +1568,11 @@ theorem cgDivFConstr_eq (c : FConstr) (hwf : FWF c) (k : Nat) :
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind,
     normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one, Id.run_pure]
-  have hfun : (fun (b : MProd (Array Nat) Nat) (a : Nat) =>
+  have hfun : (fun (b : Array Nat × Nat) (a : Nat) =>
       if (c.lits[a]! % 2 == 1) = true then (⟨b.fst.push (c.coeffs[a]! / k), b.snd + c.coeffs[a]! % k⟩ :
-        MProd (Array Nat) Nat)
+        Array Nat × Nat)
       else ⟨b.fst.push (Sat.PB.ceilDiv c.coeffs[a]! k), b.snd⟩) =
-      fun (b : MProd (Array Nat) Nat) (a : Nat) => ⟨b.fst.push (if c.lits[a]! % 2 = 1 then c.coeffs[a]! / k
+      fun (b : Array Nat × Nat) (a : Nat) => ⟨b.fst.push (if c.lits[a]! % 2 = 1 then c.coeffs[a]! / k
         else Sat.PB.ceilDiv c.coeffs[a]! k), b.snd + if c.lits[a]! % 2 = 1 then c.coeffs[a]! % k else 0⟩ := by
     funext b a
     by_cases h : c.lits[a]! % 2 = 1 <;> simp [h]
@@ -1600,9 +1596,9 @@ theorem cgDivFConstr_inv (c : FConstr) (h : FInv c) (k : Nat) : FInv (cgDivFCons
     normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one, Id.run_pure]
   apply stripZeroF_inv _ _ _ _ h
-  have : ∀ (L : List Nat) (A : Array Nat) (s : Nat), (List.foldl (fun (b : MProd (Array Nat) Nat) (a : Nat) =>
+  have : ∀ (L : List Nat) (A : Array Nat) (s : Nat), (List.foldl (fun (b : Array Nat × Nat) (a : Nat) =>
       if (c.lits[a]! % 2 == 1) = true then (⟨b.fst.push (c.coeffs[a]! / k), b.snd + c.coeffs[a]! % k⟩ :
-        MProd (Array Nat) Nat)
+        Array Nat × Nat)
       else ⟨b.fst.push (Sat.PB.ceilDiv c.coeffs[a]! k), b.snd⟩) ⟨A, s⟩ L).fst.size = A.size + L.length := by
     intro L
     induction L with
@@ -1666,12 +1662,12 @@ theorem mirVarFConstr_eq (c : FConstr) (hwf : FWF c) (k : Nat) :
   generalize hoff : ((List.range' 0 c.lits.size).map (fun a =>
     if c.lits[a]! % 2 = 1 then Sat.PB.mirShift k c.coeffs[a]! else 0)).sum = off
   generalize hr : (c.degree + off) % k = r
-  have hfun2 : (fun (b : MProd (Array Nat) Nat) (a : Nat) =>
+  have hfun2 : (fun (b : Array Nat × Nat) (a : Nat) =>
       if (c.lits[a]! % 2 == 1) = true then (⟨b.fst.push (Sat.PB.ceilDiv c.coeffs[a]! k * r -
           min (Sat.PB.mirShift k c.coeffs[a]!) r), b.snd + min (Sat.PB.mirShift k c.coeffs[a]!) r⟩ :
-        MProd (Array Nat) Nat)
+        Array Nat × Nat)
       else ⟨b.fst.push (Sat.PB.mirF k r c.coeffs[a]!), b.snd⟩) =
-      fun (b : MProd (Array Nat) Nat) (a : Nat) => ⟨b.fst.push (if c.lits[a]! % 2 = 1 then
+      fun (b : Array Nat × Nat) (a : Nat) => ⟨b.fst.push (if c.lits[a]! % 2 = 1 then
         Sat.PB.ceilDiv c.coeffs[a]! k * r - min (Sat.PB.mirShift k c.coeffs[a]!) r
         else Sat.PB.mirF k r c.coeffs[a]!),
         b.snd + if c.lits[a]! % 2 = 1 then min (Sat.PB.mirShift k c.coeffs[a]!) r else 0⟩ := by
@@ -1698,12 +1694,12 @@ theorem mirVarFConstr_inv (c : FConstr) (h : FInv c) (k : Nat) : FInv (mirVarFCo
     Nat.div_one, Id.run_pure]
   apply stripZeroF_inv _ _ _ _ h
   generalize (c.degree + List.foldl _ 0 (List.range' 0 c.lits.size)) % k = r
-  have hfun2 : (fun (b : MProd (Array Nat) Nat) (a : Nat) =>
+  have hfun2 : (fun (b : Array Nat × Nat) (a : Nat) =>
       if (c.lits[a]! % 2 == 1) = true then (⟨b.fst.push (Sat.PB.ceilDiv c.coeffs[a]! k * r -
           min (Sat.PB.mirShift k c.coeffs[a]!) r), b.snd + min (Sat.PB.mirShift k c.coeffs[a]!) r⟩ :
-        MProd (Array Nat) Nat)
+        Array Nat × Nat)
       else ⟨b.fst.push (Sat.PB.mirF k r c.coeffs[a]!), b.snd⟩) =
-      fun (b : MProd (Array Nat) Nat) (a : Nat) => ⟨b.fst.push (if c.lits[a]! % 2 = 1 then
+      fun (b : Array Nat × Nat) (a : Nat) => ⟨b.fst.push (if c.lits[a]! % 2 = 1 then
         Sat.PB.ceilDiv c.coeffs[a]! k * r - min (Sat.PB.mirShift k c.coeffs[a]!) r
         else Sat.PB.mirF k r c.coeffs[a]!),
         b.snd + if c.lits[a]! % 2 = 1 then min (Sat.PB.mirShift k c.coeffs[a]!) r else 0⟩ := by
@@ -1749,15 +1745,15 @@ theorem weakenByF_spec (c : FConstr) (hwf : FWF c) (rm : Nat → Bool) :
   have hTk : ∀ k (hk : k < T.length), T[k] = (c.coeffs[k]!, litOfCode c.lits[k]!) := by
     intro k hk; subst hT; simp
   generalize hF : List.foldl _ (⟨Array.mkEmpty c.lits.size, Array.mkEmpty c.lits.size, 0, 0⟩ :
-    MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) (List.range' 0 c.lits.size) = F
-  have H : (fun k (r : MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) =>
+    Array Nat × Array Nat × Nat × Nat) (List.range' 0 c.lits.size) = F
+  have H : (fun k (r : Array Nat × Array Nat × Nat × Nat) =>
       r.fst.size = r.snd.fst.size ∧
       decA r.fst r.snd.fst = (T.take k).filter (fun t => !rm t.2.var) ∧
       r.snd.snd.fst = Sat.PB.coeffSumR ((T.take k).filter (fun t => rm t.2.var)) ∧
       r.snd.snd.snd = ((T.take (min k c.split)).filter (fun t => rm t.2.var)).length)
       (0 + c.lits.size) F := by
     rw [← hF]
-    refine normFoldl_range'_inv (fun k (r : MProd (Array Nat) (MProd (Array Nat) (MProd Nat Nat))) =>
+    refine normFoldl_range'_inv (fun k (r : Array Nat × Array Nat × Nat × Nat) =>
       r.fst.size = r.snd.fst.size ∧
       decA r.fst r.snd.fst = (T.take k).filter (fun t => !rm t.2.var) ∧
       r.snd.snd.fst = Sat.PB.coeffSumR ((T.take k).filter (fun t => rm t.2.var)) ∧
@@ -1858,6 +1854,7 @@ theorem weakSteps_blk : ∀ (vs : List Nat) (ts : List Term) (d : Nat), IsBlkL t
       ← coeffSumR_filter_or]
     congr 2
     all_goals
+      try congr 2
       funext t
       rw [List.contains_cons]
       try (cases t.2.var == v <;> cases vs.contains t.2.var <;> rfl)
@@ -2349,8 +2346,10 @@ theorem litCode_lt_eq (a b : Sat.PB.Literal) :
           match a, b with
           | .pos _, .neg _ => true
           | _, _ => false)) := by
-  cases a <;> cases b <;> simp only [litCode, Sat.PB.Literal.var] <;>
-    rename_i x y <;> (rw [Bool.eq_iff_iff]; simp; try omega)
+  cases a <;> cases b <;> rw [Bool.eq_iff_iff, decide_eq_true_iff] <;>
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] <;>
+    simp only [litCode, Sat.PB.Literal.var, Bool.false_eq_true, and_false, and_true,
+      or_false] <;> omega
 
 theorem constrKey_eq_sort (c : Constr) :
     constrKey c = (c.degree, (c.terms.mergeSort fun a b =>
