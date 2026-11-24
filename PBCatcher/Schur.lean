@@ -25,6 +25,8 @@ without monochromatic sum triples, but {1,...,5} cannot.
 * `schur4_exists` -- S(2) lower bound: {1,...,4} is Schur-free
 * `schur5_impossible` -- S(2) upper bound: {1,...,5} is not
 * `schur_number_2` -- S(2) = 4
+* `schur14_impossible`, `schur13_exists` -- S(3) upper and lower bound
+* `schur_number_3` -- S(3) = 13
 
 ## Infrastructure
 
@@ -516,5 +518,41 @@ elab "schurk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
 -- 42 variables, 161 constraints
 schurk_reflect schur14_impossible 3 14
   "applications/schur/schur14_3_kernel.pbp"
+
+/-- Check that a coloring of {1,...,n} uses colors below `k` and has no
+    monochromatic triple, by testing all elements and triples. -/
+def checkKSchurFree (k n : Nat) (f : Nat → Nat) : Bool :=
+  (List.range n).all (fun i0 => decide (f (i0 + 1) < k)) &&
+    (schurTriples n).all fun (a, b, c) => !(f a == f b && f b == f c)
+
+theorem checkKSchurFree_spec (k n : Nat) (f : Nat → Nat)
+    (hcheck : checkKSchurFree k n f = true) : isKSchurFree k n f := by
+  rw [checkKSchurFree, Bool.and_eq_true] at hcheck
+  obtain ⟨hcol, htri⟩ := hcheck
+  refine ⟨fun i hi hin => ?_, fun a b ha hab hle hmon => ?_⟩
+  · have := List.all_eq_true.mp hcol (i - 1) (List.mem_range.mpr (by omega))
+    rw [Nat.sub_add_cancel hi] at this
+    exact of_decide_eq_true this
+  · simp only [List.all_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff,
+      beq_eq_false_iff_ne] at htri
+    have hmem : (a, b, a + b) ∈ schurTriples n := by
+      simp only [schurTriples, List.mem_flatMap, List.mem_range,
+        List.mem_filterMap]
+      exact ⟨a - 1, by omega, b - 1, by omega,
+        by simp [show a - 1 + 1 = a by omega,
+                 show b - 1 + 1 = b by omega, hab, hle]⟩
+    have := htri (a, b, a + b) hmem
+    obtain ⟨h1, h2⟩ := hmon
+    simp [h1, h2] at this
+
+/-- S(3) lower bound: {1,...,13} has a Schur-free 3-coloring:
+    color 0 = {1,4,7,10,13}, color 1 = {2,3,11,12}, color 2 = {5,6,8,9}. -/
+theorem schur13_exists : hasKSchurFreeColoring 3 13 :=
+  ⟨_, checkKSchurFree_spec 3 13
+    (fun | 1 | 4 | 7 | 10 | 13 => 0 | 2 | 3 | 11 | 12 => 1 | _ => 2) (by decide)⟩
+
+/-- S(3) = 13: {1,...,13} has a Schur-free 3-coloring and {1,...,14} has none. -/
+theorem schur_number_3 : hasKSchurFreeColoring 3 13 ∧ ¬hasKSchurFreeColoring 3 14 :=
+  ⟨schur13_exists, schur14_impossible⟩
 
 end Schur

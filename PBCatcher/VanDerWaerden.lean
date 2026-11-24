@@ -26,6 +26,8 @@ monochromatic 3-AP, but {1,...,9} cannot.
 * `vdw8_exists` -- W(2,3) lower bound: {1,...,8} is AP-free
 * `vdw9_impossible` -- W(2,3) upper bound: {1,...,9} is not
 * `vdw_number_2_3` -- W(2,3) = 9
+* `vdw35_impossible`, `vdw34_exists` -- W(2,4) upper and lower bound
+* `vdw_number_2_4` -- W(2,4) = 35
 
 ## Infrastructure
 
@@ -548,5 +550,40 @@ elab "vdwk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
 -- 35 variables, 374 constraints
 vdwk_reflect vdw35_impossible 4 35
   "applications/vdw/vdw35_kernel.pbp"
+
+/-- Check that a 2-coloring of {1,...,n} has no monochromatic k-term AP, by
+    testing every start `a` and difference `d` in {1,...,n}. -/
+def checkKAPFree (k n : Nat) (f : Nat → Bool) : Bool :=
+  (List.range n).all fun d0 => (List.range n).all fun a0 =>
+    !((List.range k).all fun i => decide (a0 + 1 + i * (d0 + 1) ≤ n)) ||
+      !((List.range k).all fun i => f (a0 + 1 + i * (d0 + 1)) == f (a0 + 1))
+
+theorem checkKAPFree_spec (k n : Nat) (hk : 2 ≤ k) (f : Nat → Bool)
+    (hcheck : checkKAPFree k n f = true) : isKAPFree k n f := by
+  intro a d ha hd hb hmono
+  have h0 := hb 0 (by omega)
+  have h1 := hb 1 (by omega)
+  have := List.all_eq_true.mp
+    (List.all_eq_true.mp hcheck (d - 1) (List.mem_range.mpr (by omega)))
+    (a - 1) (List.mem_range.mpr (by omega))
+  simp only [Nat.sub_add_cancel ha, Nat.sub_add_cancel hd] at this
+  have hA : ((List.range k).all fun i => decide (a + i * d ≤ n)) = true :=
+    List.all_eq_true.mpr fun i hi => decide_eq_true (hb i (List.mem_range.mp hi))
+  have hB : ((List.range k).all fun i => f (a + i * d) == f a) = true :=
+    List.all_eq_true.mpr fun i hi => beq_iff_eq.mpr (hmono i (List.mem_range.mp hi))
+  rw [hA, hB] at this
+  exact absurd this (by decide)
+
+/-- W(2,4) lower bound: {1,...,34} has a 2-coloring without a monochromatic
+    4-term AP (found by a SAT solver; `true` on the listed elements). -/
+theorem vdw34_exists : hasKAPFreeColoring 4 34 :=
+  ⟨_, checkKAPFree_spec 4 34 (by decide)
+    (fun | 1 | 3 | 7 | 8 | 9 | 11 | 14 | 18 | 19 | 20 | 22 | 23 | 25 | 29 | 30 | 31
+         | 33 | 34 => true | _ => false) (by decide +kernel)⟩
+
+/-- W(2,4) = 35: {1,...,34} has a 2-coloring without a monochromatic 4-term AP
+    and {1,...,35} has none. -/
+theorem vdw_number_2_4 : hasKAPFreeColoring 4 34 ∧ ¬hasKAPFreeColoring 4 35 :=
+  ⟨vdw34_exists, vdw35_impossible⟩
 
 end VanDerWaerden

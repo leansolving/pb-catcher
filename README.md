@@ -74,18 +74,20 @@ theorem langford9_impossible : ¬hasLangfordPairing 9
 theorem langford10_impossible : ¬hasLangfordPairing 10
 ```
 
-**Schur number** (`Schur.lean`) — S(2) = 4: {1,...,4} has a Schur-free 2-coloring but {1,...,5} does not. Generalized to k colors: S(3) ≤ 13 ({1,...,14} has no Schur-free 3-coloring), with a direct encoding (at-least-one color per element plus no monochromatic triple).
+**Schur number** (`Schur.lean`) — S(2) = 4: {1,...,4} has a Schur-free 2-coloring but {1,...,5} does not. Generalized to k colors: S(3) = 13 ({1,...,13} has a Schur-free 3-coloring, checked by the Lean kernel, and {1,...,14} has none), with a direct encoding (at-least-one color per element plus no monochromatic triple).
 ```lean
 -- Schur namespace
 theorem schur_number_2 : schurNumber 4
 theorem schur14_impossible : ¬hasKSchurFreeColoring 3 14
+theorem schur_number_3 : hasKSchurFreeColoring 3 13 ∧ ¬hasKSchurFreeColoring 3 14
 ```
 
-**Van der Waerden number** (`VanDerWaerden.lean`) — W(2,3) = 9: {1,...,8} has an AP-free 2-coloring but {1,...,9} does not. Generalized to k-term APs: W(2,4) ≤ 35.
+**Van der Waerden number** (`VanDerWaerden.lean`) — W(2,3) = 9: {1,...,8} has an AP-free 2-coloring but {1,...,9} does not. Generalized to k-term APs: W(2,4) = 35 ({1,...,34} has a 2-coloring without a monochromatic 4-term AP, checked by the Lean kernel, and {1,...,35} has none).
 ```lean
 -- VanDerWaerden namespace
 theorem vdw_number_2_3 : vanDerWaerdenNumber 9
 theorem vdw35_impossible : ¬hasKAPFreeColoring 4 35
+theorem vdw_number_2_4 : hasKAPFreeColoring 4 34 ∧ ¬hasKAPFreeColoring 4 35
 ```
 
 **Ramsey number** (`Ramsey.lean`) — R(3,3) = 6: K₅ has a triangle-free 2-coloring but K₆ does not. Generalized to asymmetric R(s,t): R(3,4) ≤ 9 and R(3,5) ≤ 14 verified. The R(3,5) proof breaks the vertex symmetry with satsuma's dominance steps (13 `dom` steps under a lexicographic order) before the CDCL refutation; plain CDCL does not refute the unbroken K₁₄ formula within 20 minutes.
