@@ -1945,6 +1945,21 @@ theorem hasFUnsatConclusion_eq {fs : FBoolCheckState} {s : BoolCheckState} (h : 
       simp only [hf, hv]
     subst this; rw [isContra_eq]
 
+/-- `hasFUnsatConclusion` is `footerUnsatF` on the footer `lastFooter steps`
+(`checkProofBoolFast` reads the footer before the step loop). -/
+theorem hasFUnsatConclusion_footer (steps : Array PBCatcher.ProofStep) (fs : FBoolCheckState) :
+    hasFUnsatConclusion steps fs =
+      match lastFooter steps with
+      | none => false
+      | some (o, concl) => footerUnsatF o concl fs := by
+  unfold hasFUnsatConclusion
+  cases lastFooter steps with
+  | none => exact Bool.and_false _
+  | some p =>
+    rcases p with ⟨o, concl⟩
+    unfold footerUnsatF
+    cases concl <;> rfl
+
 /-- **`checkProofBoolFast` equals `checkProofBool`** on every input. -/
 theorem checkProofBoolFast_eq (constrs : Array Constr) (numVars : Nat) (objective : Objective)
     (names : List (String × Nat)) (proofStr : String) :
@@ -1963,7 +1978,11 @@ theorem checkProofBoolFast_eq (constrs : Array Constr) (numVars : Nat) (objectiv
       cases execStepsFuel (pbcDepth pd.steps.toList + 1)
         (BoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective 0) pd.steps.toList <;>
       intro hr <;> simp only [OptRel] at hr
-    all_goals first | rfl | exact hasFUnsatConclusion_eq hr _
+    · cases lastFooter pd.steps <;> rfl
+    · rename_i fs s
+      refine Eq.trans ?_ (hasFUnsatConclusion_eq hr pd.steps)
+      rw [hasFUnsatConclusion_footer]
+      cases lastFooter pd.steps <;> rfl
 
 /-- The hash-set solution check of the conclusion equals `checkSolution`. -/
 theorem checkSolutionF_eq (F : Array Constr) (obj : Objective)
@@ -2025,7 +2044,7 @@ theorem proofClaimFast?_eq (constrs : Array Constr) (numVars : Nat) (objective :
         (BoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective offset)
         pd.steps.toList <;>
       intro hr <;> simp only [OptRel] at hr
-    · rfl
+    · cases lastFooter pd.steps <;> rfl
     · simp only
       rw [conclCtx_eq hr, lookup_eq hr]
       rcases lastFooter pd.steps with _ | ⟨o, st⟩

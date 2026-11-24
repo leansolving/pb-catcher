@@ -1663,7 +1663,21 @@ def hasFUnsatConclusion (steps : Array PBCatcher.ProofStep)
         | none => false
     | _ => false
 
-/-- Runtime implementation of `PBCatcher.Reflect.checkProofBool`. -/
+/-- `hasFUnsatConclusion` with the footer `(o, concl)` (the value of
+`lastFooter`) given (`StepRefine.hasFUnsatConclusion_footer`). -/
+def footerUnsatF (o concl : PBCatcher.ProofStep) (state : FBoolCheckState) : Bool :=
+  state.best.isNone && match concl with
+    | .conclusion id =>
+      outputClaimOk state.conclCtx o && match state.db[id]? with
+        | some c => c.isContra
+        | none => false
+    | _ => false
+
+/-- Runtime implementation of `PBCatcher.Reflect.checkProofBool`. The footer
+is read before the step loop, so that `proofData.steps.toList` is the last use
+of the step array: the loop then holds the only reference to the steps and
+frees each one after executing it. (A `match`, not a `let`, so that the
+compiler cannot move the footer behind the loop.) -/
 def checkProofBoolFast (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat))
     (proofStr : String) : Bool :=
@@ -1671,14 +1685,16 @@ def checkProofBoolFast (constrs : Array Constr) (numVars : Nat)
       proofStr with
   | .error _ => false
   | .ok proofData =>
-    let initState := FBoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective
-    let stepsList := proofData.steps.toList
-    let fuel := pbcDepth stepsList + 1
-    match execFStepsFuel fuel initState stepsList with
-    | some finalState =>
-      hasFUnsatConclusion proofData.steps finalState
+    match lastFooter proofData.steps with
     | none => false
+    | some (o, concl) =>
+      let initState := FBoolCheckState.fromConstrs constrs
+        (max numVars proofData.numVars) objective
+      let stepsList := proofData.steps.toList
+      let fuel := pbcDepth stepsList + 1
+      match execFStepsFuel fuel initState stepsList with
+      | some finalState => footerUnsatF o concl finalState
+      | none => false
 
 /-! ### Conclusion claims with the hash-set solution check
 
@@ -1744,7 +1760,8 @@ def conclusionClaimF (getC : Nat → Option Constr) (F : Array Constr)
 /-- Runtime implementation of `PBCatcher.Reflect.proofClaim?`: the fast step
 loop, then `conclusionClaimF` (the claim check of `conclusionClaim` with the
 hash-set solution check) on the final state (database entries converted back
-with `fromFConstr`). -/
+with `fromFConstr`). As in `checkProofBoolFast`, the footer is read before the
+loop, so that the loop holds the only reference to the steps. -/
 def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
@@ -1752,21 +1769,21 @@ def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
       proofStr with
   | .error _ => none
   | .ok proofData =>
-    let initState := FBoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective offset
-    let stepsList := proofData.steps.toList
-    let fuel := pbcDepth stepsList + 1
-    match execFStepsFuel fuel initState stepsList with
-    | some s =>
-      let ctx := s.conclCtx
-      match lastFooter proofData.steps with
-      | some (o, step) =>
+    match lastFooter proofData.steps with
+    | none => none
+    | some (o, step) =>
+      let initState := FBoolCheckState.fromConstrs constrs
+        (max numVars proofData.numVars) objective offset
+      let stepsList := proofData.steps.toList
+      let fuel := pbcDepth stepsList + 1
+      match execFStepsFuel fuel initState stepsList with
+      | some s =>
+        let ctx := s.conclCtx
         if outputClaimOk ctx o then
           conclusionClaimF (fun id => (s.db[id]?).map fromFConstr) constrs ctx
             step
         else none
       | none => none
-    | none => none
 
 /-- Boolean entry point for native evaluation of claims: the fast checker
 certifies `claim`. Fast counterpart of `PBCatcher.Reflect.checkProofClaimBool`,
