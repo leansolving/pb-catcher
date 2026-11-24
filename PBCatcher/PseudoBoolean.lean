@@ -684,14 +684,14 @@ private theorem negate_ge (v : Valuation) (ts : List Term) (d : Nat)
     (hlt : evalSum v ts < d) (hle : d ≤ coeffSumR ts) :
     coeffSumR ts - d + 1 ≤ evalSum v (ts.map fun (a, l) => (a, l.negate)) := by
   have heq := evalSum_negate_eq v ts
-  have hle2 := evalSum_le_coeffSumR v ts
+  have _ := evalSum_le_coeffSumR v ts
   omega
 
 private theorem negate_contradiction (v : Valuation) (ts : List Term) (d : Nat)
     (h : coeffSumR ts - d + 1 ≤ evalSum v (ts.map fun (a, l) => (a, l.negate)))
     (hsat : d ≤ evalSum v ts) : False := by
   have heq := evalSum_negate_eq v ts
-  have hle := evalSum_le_coeffSumR v ts
+  have _ := evalSum_le_coeffSumR v ts
   omega
 
 /-- Negate a constraint: flip all literals, set degree to `coeffSum - degree + 1`. -/
@@ -1156,8 +1156,6 @@ theorem applySubstConstr_sound (subst : List (Nat × SubstVal))
   simp only [Constr.sat] at h ⊢
   simp only [applySubstConstr]
   have heq := evalSum_subst subst v c.terms
-  have hmin : min c.degree (substConstSum subst c.terms) ≤
-    substConstSum subst c.terms := Nat.min_le_right _ _
   omega
 
 /-- If a variable is not in the substitution domain, applyValuation preserves it. -/
@@ -1236,8 +1234,6 @@ theorem applySubstConstr_sat_rev (subst : List (Nat × SubstVal))
   rw [heq]
   have hmin : min c.degree (substConstSum subst c.terms) ≤
     substConstSum subst c.terms := Nat.min_le_right _ _
-  have hmin2 : min c.degree (substConstSum subst c.terms) ≤ c.degree :=
-    Nat.min_le_left _ _
   omega
 
 end Substitution

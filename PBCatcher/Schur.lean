@@ -474,7 +474,7 @@ theorem no_k_schur_free_of_unsat (k n : Nat) (hk : 0 < k)
     have ⟨ha, hab, hle, hc⟩ : 1 ≤ a ∧ a ≤ b ∧ a + b ≤ n ∧ c = a + b := by
       simp only [schurTriples, List.mem_flatMap, List.mem_range,
         List.mem_filterMap] at htri
-      obtain ⟨a0, ha0, b0, hb0, hcond⟩ := htri
+      obtain ⟨a0, _, b0, _, hcond⟩ := htri
       split at hcond
       · next hle =>
         simp only [Option.some.injEq, Prod.mk.injEq] at hcond

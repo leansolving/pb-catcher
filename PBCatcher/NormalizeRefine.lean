@@ -934,8 +934,8 @@ theorem filter_set_set (T : List Term) (i j : Nat) (hij : i < j) (hj : j < T.len
     (hli : lv (T[i]'(by omega)) = true) (hlj : lv T[j] = true) (x y : Term) :
     ((T.set i x).set j y).filter lv =
       (((T.filter lv).set (rank T i) x).set (rank T j) y).filter lv := by
-  obtain ⟨hri, hUi⟩ := rank_getElem T i (by omega) hli
-  obtain ⟨hrj, hUj⟩ := rank_getElem T j hj hlj
+  obtain ⟨hri, -⟩ := rank_getElem T i (by omega) hli
+  obtain ⟨hrj, -⟩ := rank_getElem T j hj hlj
   have hrij : rank T i < rank T j := rank_lt T i j (by omega) hij hli
   have hU := filter_live_all T
   have hTj : lv ((T.set i x)[j]'(by simpa using hj)) = true := by
@@ -1595,9 +1595,9 @@ theorem walk_spec (ls cs nextSame : Array Nat) (n i comp : Nat)
 
 theorem xor_one_le (c : Nat) : c ^^^ 1 ≤ c + 1 := by
   have h1 : (c ^^^ 1) / 2 = c / 2 := by rw [Nat.xor_div_two]; simp
-  have h2 : (c ^^^ 1) % 2 < 2 := Nat.mod_lt _ (by omega)
-  have h3 := Nat.div_add_mod (c ^^^ 1) 2
-  have h4 := Nat.div_add_mod c 2
+  have _ : (c ^^^ 1) % 2 < 2 := Nat.mod_lt _ (by omega)
+  have _ := Nat.div_add_mod (c ^^^ 1) 2
+  have _ := Nat.div_add_mod c 2
   omega
 
 theorem xor_one_ne (c : Nat) : c ^^^ 1 ≠ c := by
@@ -2423,7 +2423,7 @@ theorem decA_encode (c : Sat.PB.Constr) :
 theorem normalizeConstrFast_eq (c : Sat.PB.Constr) :
     normalizeConstrFast c = normalizeConstr c := by
   rw [normalizeConstr_eq_R]
-  obtain ⟨e1, e2, e3⟩ := normalizeArraysCore_eq (c.terms.toArray.map (·.1))
+  obtain ⟨_, e2, e3⟩ := normalizeArraysCore_eq (c.terms.toArray.map (·.1))
     (c.terms.toArray.map (litCode ·.2)) c.degree (by simp)
   rw [decA_encode] at e2 e3
   unfold normalizeConstrFast normalizeArrays

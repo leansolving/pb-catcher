@@ -336,7 +336,7 @@ private theorem coveringPlacements_mem (n p : Nat) (k j : Nat)
   · split at hmem' <;> simp_all (config := { decide := false })
     next hcond =>
       obtain ⟨rfl, rfl⟩ := hmem'
-      obtain ⟨hge, hge1, hle⟩ := hcond
+      obtain ⟨hge, _, hle⟩ := hcond
       omega
 
 /-- Every PosAMO constraint in the encoding is satisfied.

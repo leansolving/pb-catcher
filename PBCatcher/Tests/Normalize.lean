@@ -56,9 +56,9 @@ def normalizeConstrRef (c : Sat.PB.Constr) : Sat.PB.Constr :=
         | some (i, j) =>
           if hi : i < terms.length then
             if hj : j < terms.length then
-              if hij : i < j then
-                if hlit : terms[j].2 == terms[i].2.negate then
-                  if hle : min terms[i].1 terms[j].1 ≤ degree then
+              if _hij : i < j then
+                if _hlit : terms[j].2 == terms[i].2.negate then
+                  if _hle : min terms[i].1 terms[j].1 ≤ degree then
                     let pre := terms.take i
                     let mid := (terms.drop (i + 1)).take (j - i - 1)
                     let post := terms.drop (j + 1)
@@ -77,8 +77,8 @@ def normalizeConstrRef (c : Sat.PB.Constr) : Sat.PB.Constr :=
           | some (i, j) =>
             if hi : i < terms.length then
               if hj : j < terms.length then
-                if hij : i < j then
-                  if hlit : terms[j].2 == terms[i].2 then
+                if _hij : i < j then
+                  if _hlit : terms[j].2 == terms[i].2 then
                     let pre := terms.take i
                     let mid := (terms.drop (i + 1)).take (j - i - 1)
                     let post := terms.drop (j + 1)

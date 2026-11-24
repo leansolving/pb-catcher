@@ -944,7 +944,7 @@ theorem DBSat_erase_fold (db : Std.HashMap Nat Constr) (ids : List Nat)
     DBSat (ids.foldl (fun db id => db.erase id) db) := by
   induction ids generalizing db with
   | nil => exact hsat
-  | cons id rest ih => exact ih (db.erase id) (DBSat_erase db id hsat)
+  | cons id _ ih => exact ih (db.erase id) (DBSat_erase db id hsat)
 
 -- HashMap helper lemmas
 

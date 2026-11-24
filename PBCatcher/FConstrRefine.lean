@@ -197,7 +197,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
       refine forIn_range'_done0 (fun k (r : Option Bool × Nat) => r.fst = none ∧
         ∀ i, i < k → coeffs[i]! ≠ 0 ∧ lits[i]! ≤ r.snd) (fun d => d.fst = some false) _ _ _
         ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩ ?_
-      intro k r hk ⟨h1, h2⟩
+      intro k r hk ⟨_, h2⟩
       split
       · left; exact ⟨_, rfl, rfl⟩
       · rename_i hz
@@ -236,7 +236,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
               ∀ p, p < k → ∀ q, p < q → q < coeffs.size → lits[q]! / 2 ≠ lits[p]! / 2)
               (fun d => d.fst = some false) _ _ _
               ⟨rfl, fun p hp => absurd hp (Nat.not_lt_zero _)⟩ ?_
-            intro k r hk ⟨h1, h2⟩
+            intro k r hk ⟨_, h2⟩
             generalize hr3 : forIn (m := Id) (List.range' (k + 1) (coeffs.size - (k + 1)))
               (⟨none, PUnit.unit⟩ : Option Bool × PUnit) _ = r3
             have H3 : r3.fst = some false ∨ (r3.fst = none ∧ ∀ q, k + 1 ≤ q →
@@ -246,7 +246,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
                 ∀ q, k + 1 ≤ q → q < j → lits[q]! / 2 ≠ lits[k]! / 2)
                 (fun d => d.fst = some false) _ (k + 1) (coeffs.size - (k + 1)) _
                 ⟨rfl, fun q h1 h2 => absurd h2 (by omega)⟩ ?_
-              intro j r hj1 hj2 ⟨g1, g2⟩
+              intro j r hj1 hj2 ⟨_, g2⟩
               split
               · left; exact ⟨_, rfl, rfl⟩
               · rename_i hne
@@ -264,7 +264,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
               by_cases hpk : p = k
               · subst hpk; exact hP3 q hpq (by omega)
               · exact h2 p (by omega) q hpq hq
-          rcases H2 with hd2 | ⟨hn2, hP2⟩
+          rcases H2 with hd2 | ⟨_, hP2⟩
           · obtain ⟨f2, u2⟩ := r2
             simp only at hd2; subst hd2
             simp [Id.run] at h
@@ -289,7 +289,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
                 · intro p hp; exact absurd hp (Nat.not_lt_zero _)
                 · intro p q _ hq; exact absurd hq (Nat.not_lt_zero _))
               ?_
-            intro k r hk ⟨g0, g1, g2, g3, g4⟩
+            intro k r hk ⟨_, g1, g2, g3, g4⟩
             split
             · left; exact ⟨_, rfl, rfl⟩
             · rename_i hns
@@ -322,7 +322,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
                     rw [show lits[p]! = lits[q]! ^^^ 1 by rw [e, xor_xor_one], hs2] at this
                     cases this
                 · exact g4 p q hpq (by omega)
-          rcases H4 with hd4 | ⟨hn4, -, -, -, hP4⟩
+          rcases H4 with hd4 | ⟨-, -, -, -, hP4⟩
           · obtain ⟨f4, u4⟩ := r4
             simp only at hd4; subst hd4
             simp [Id.run] at h
@@ -1293,7 +1293,7 @@ theorem SplitL_filter (T : List Term) (s : Nat) (P : Term → Bool) (h : SplitL 
       rw [hT, List.take_left']; rfl
     have hdr : (T.filter P).drop ((T.take s).filter P).length = (T.drop s).filter P := by
       rw [hT, List.drop_left']; rfl
-    rcases h with h | ⟨h1, h2⟩ | ⟨h1, h2, h3, h4⟩
+    rcases h with h | ⟨h1, h2⟩ | ⟨_, _, h3, h4⟩
     · exact absurd h hs0
     · subst h1
       rw [List.take_of_length_le (Nat.le_refl _)]
@@ -2433,13 +2433,13 @@ theorem DBRel_foldl_erase {fdb : Std.HashMap Nat FConstr} {db : Std.HashMap Nat 
     DBRel (ids.foldl (fun db id => db.erase id) fdb) (ids.foldl (fun db id => db.erase id) db) := by
   induction ids generalizing fdb db with
   | nil => exact h
-  | cons x xs ih => exact ih (DBRel_erase h x)
+  | cons x _ ih => exact ih (DBRel_erase h x)
 
 theorem DBInv_foldl_erase {fdb : Std.HashMap Nat FConstr} (h : DBInv fdb) (ids : List Nat) :
     DBInv (ids.foldl (fun db id => db.erase id) fdb) := by
   induction ids generalizing fdb with
   | nil => exact h
-  | cons x xs ih => exact ih (DBInv_erase h x)
+  | cons x _ ih => exact ih (DBInv_erase h x)
 
 /-- `mkFDBRec` mirrors `mkDBRec`. -/
 theorem mkFDBRec_rel : ∀ (L : List Constr) (i : Nat), DBRel (mkFDBRec L i) (mkDBRec L i) ∧

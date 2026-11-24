@@ -1642,8 +1642,6 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
       generalize hk : (if (byteAt s a2 == 126) = true then a2 + 1 else a2) = k at hwv
       rw [hng] at *
       subst hcI
-      have hsums : ((neg && cN != 0) = true) = ((if neg then -(cN : Int) else (cN : Int)) < 0) := by
-        cases neg <;> by_cases h0 : cN = 0 <;> simp [h0] <;> omega
       obtain ⟨hxv1, hxv2⟩ := hwv.xvar hvar
       have hvne : vc ≠ [] := by intro h0; subst h0; simp [OPBSpec.isVar] at hvar
       cases hxi : xIndex? x with

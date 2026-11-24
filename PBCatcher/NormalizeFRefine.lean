@@ -67,7 +67,7 @@ theorem DBInv.wf {fdb : Std.HashMap Nat FConstr} (h : DBInv fdb) : DBWF fdb :=
 theorem normalizeGeneralF_eq (c : FConstr) (hwf : FWF c) :
     fromFConstr (normalizeGeneralF c) = normalizeConstr (fromFConstr c) := by
   rw [fromFConstr_dec c, normalizeConstr_eq_R]
-  obtain ⟨e1, e2, e3⟩ := normalizeArraysCore_eq c.coeffs c.lits c.degree hwf
+  obtain ⟨_, e2, e3⟩ := normalizeArraysCore_eq c.coeffs c.lits c.degree hwf
   unfold normalizeGeneralF
   rw [fromFConstr_dec]
   dsimp only
@@ -492,7 +492,7 @@ theorem final_fold (rem lits outC outL : Array Nat) (s n : Nat) (hsn : s ≤ n)
     (fun (b : Array Nat × Array Nat) a =>
         if rem[a - s]! > 0 then ⟨b.fst.push rem[a - s]!, b.snd.push lits[a]!⟩ else ⟨b.fst, b.snd⟩)
     s (n - s) ⟨outC, outL⟩ ⟨ho, by simp⟩
-    (fun k b hk1 hk2 ⟨h1, h2⟩ => by
+    (fun k b hk1 _ ⟨h1, h2⟩ => by
       have hr : List.range' s (k + 1 - s) = List.range' s (k - s) ++ [k] := by
         rw [show k + 1 - s = (k - s) + 1 by omega, List.range'_concat]
         simp; omega

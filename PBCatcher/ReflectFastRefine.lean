@@ -335,8 +335,7 @@ theorem pass1_spec (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asg
     rw [p1Step_eq c h]
     simp only [termAt]
     by_cases hf : litValP a (decLit c.lits[i]!) = some false
-    · have hn : ¬ litValP a (decLit c.lits[i]!) = none := by rw [hf]; simp
-      simp only [hf, ite_true, reduceCtorEq, and_false, ite_false]
+    · simp only [hf, ite_true, reduceCtorEq, and_false, ite_false]
       have := ih act0 m0
       exact ⟨by rw [this.1]; omega, this.2⟩
     · simp only [hf, ite_false]
@@ -361,10 +360,10 @@ theorem pass1_spec (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asg
           by_cases hs : s < c.coeffs[i]!
           · simp only [hs]
             constructor
-            · intro h'; rcases h' with h' | h'
+            · intro h'; rcases h' with h' | _
               · exact Or.inl h'
               · exact Or.inr (by simp)
-            · intro h'; rcases h' with h' | h'
+            · intro h'; rcases h' with h' | _
               · exact Or.inl h'
               · exact Or.inl (by omega)
           · simp only [hs, ite_false, false_and]
