@@ -489,18 +489,18 @@ def parseDimacs (input : String) : Except String DimacsFormula := do
   let numClauses ← match numClausesStr.toNat? with
     | some n => pure n
     | none => throw s!"invalid numClauses: {numClausesStr}"
-  -- Parse clauses: sequences of integers terminated by 0
+  -- Parse clauses: sequences of integers terminated by 0; any other token is an error
   let rec parseClauses (pos : Nat) (clauses : Array DimacsClause) (current : DimacsClause) :
-      Array DimacsClause × DimacsClause :=
+      Except String (Array DimacsClause × DimacsClause) :=
     if pos < tokens.size then
       let tok := tokens[pos]!
       match tok.toInt? with
       | some 0 => parseClauses (pos + 1) (clauses.push current.reverse) []
       | some n => parseClauses (pos + 1) clauses (n :: current)
-      | none => parseClauses (pos + 1) clauses current
-    else (clauses, current)
+      | none => .error s!"DIMACS: invalid literal '{tok}' (expected an integer)"
+    else .ok (clauses, current)
   termination_by tokens.size - pos
-  let (clauses, remaining) := parseClauses (pos + 4) #[] []
+  let (clauses, remaining) ← parseClauses (pos + 4) #[] []
   if !remaining.isEmpty then
     throw "DIMACS: unterminated clause (missing trailing 0)"
   -- Validate clause count
@@ -1065,13 +1065,14 @@ partial def parseDefOrder (name : String) : ParseM (OrderDef ProofStep) := do
       pure (some items)
     else pure none
   expect "def"
-  let mut defConstrs : List OPBConstr := []
+  let mut defRev : List OPBConstr := []  -- in reverse order
   while (← peek) != "end" do
     -- VeriPB `single_constraint`: the `≥` part, or the `≤` part for `<=`;
     -- `=` is rejected (VeriPB `order_def_constraint`, CakePB `parse_def_aux`)
     match ← parseRelConstr with
-    | [c] => defConstrs := defConstrs ++ [c]
+    | [c] => defRev := c :: defRev
     | _ => throw "def_order: '=' is not allowed in a def block"
+  let defConstrs := defRev.reverse
   expect "end"
   let _ ← accept "def"
   expectSemicolon
@@ -1197,13 +1198,13 @@ partial def parseStep (ctx : StepCtx) : ParseM ProofStep := do
         if t == "min" || t == "max" then expect ":"
         objective := some (← parseObjective)
         expectSemicolon
-      let mut constrs : List OPBConstr := []
+      let mut constrs : Array OPBConstr := #[]
       while (← peek) != "end" do
-        constrs := constrs ++ (← parseRelConstr)
+        constrs := constrs.appendList (← parseRelConstr)
       expect "end"
       let _ ← accept "opb"
       expectSemicolon
-      return .outputClaim guarantee (.constraints objective isMax constrs)
+      return .outputClaim guarantee (.constraints objective isMax constrs.toList)
     | t => throw s!"unknown output type: {t}"
   | "conclusion" =>
     let kind ← next
