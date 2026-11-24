@@ -996,7 +996,7 @@ theorem evalSum_singleton (v : Valuation) (t : Nat × Sat.PB.Literal) :
     Sat.PB.evalSum v [t] = t.1 * Sat.PB.evalLit v t.2 := by
   simp [Sat.PB.evalSum]
 
-theorem list_take_drop_get (l : List α) (i : Nat) (hi : i < l.length) :
+theorem list_take_drop_get {α : Type _} (l : List α) (i : Nat) (hi : i < l.length) :
     l = l.take i ++ [l[i]] ++ l.drop (i + 1) := by
   induction l generalizing i with
   | nil => simp only [List.length_nil] at hi; omega
@@ -1047,7 +1047,7 @@ theorem evalSum_remove_zero (v : Valuation) (l : List (Nat × Sat.PB.Literal))
 
 -- findIdx helper lemmas
 
-theorem findIdx_go_lt (l : List α) (p : α → Bool) (n i : Nat) :
+theorem findIdx_go_lt {α : Type _} (l : List α) (p : α → Bool) (n i : Nat) :
     List.findIdx?.go p l n = some i → i < n + l.length := by
   induction l generalizing n i with
   | nil => intro h; simp only [List.findIdx?.go] at h; cases h
@@ -1063,7 +1063,7 @@ theorem findZeroIdx_lt (terms : List Sat.PB.Term) (idx : Nat)
   simp only [PBCatcher.findZeroIdx] at h
   have := findIdx_go_lt terms _ 0 idx h; omega
 
-theorem findIdx_go_ge (l : List α) (p : α → Bool) (n i : Nat) :
+theorem findIdx_go_ge {α : Type _} (l : List α) (p : α → Bool) (n i : Nat) :
     List.findIdx?.go p l n = some i → n ≤ i := by
   induction l generalizing n i with
   | nil => intro h; simp only [List.findIdx?.go] at h; cases h
@@ -1073,7 +1073,7 @@ theorem findIdx_go_ge (l : List α) (p : α → Bool) (n i : Nat) :
     · simp [hp] at h; omega
     · simp [hp] at h; have := ih (n + 1) i h; omega
 
-theorem findIdx_go_getElem? (l : List α) (p : α → Bool) (n i : Nat)
+theorem findIdx_go_getElem? {α : Type _} (l : List α) (p : α → Bool) (n i : Nat)
     (h : List.findIdx?.go p l n = some i) :
     ∃ x, l[i - n]? = some x ∧ p x = true := by
   induction l generalizing n with

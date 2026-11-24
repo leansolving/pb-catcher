@@ -455,7 +455,7 @@ set_option genCtorIdx false in
 inductive NegE where
   | a | b
 set_option genCtorIdx false in
-inductive KLev (α : Type u) (β : Type v) where
+inductive KLev.{u, v} (α : Type u) (β : Type v) where
   | a : α → KLev α β
   | b : β → KLev α β
 set_option genCtorIdx false in
@@ -491,7 +491,7 @@ run_meta do
 
 -- G3-G7: generated pairs of other shapes: universe-polymorphic with parameters and an index,
 -- mutual, nested, zero constructors.
-inductive KPoly (α : Type u) (β : Type v) : Nat → Type (max u v) where
+inductive KPoly.{u, v} (α : Type u) (β : Type v) : Nat → Type (max u v) where
   | a : α → KPoly α β 0
   | b : β → KPoly α β 1
   | c : (n : Nat) → KPoly α β n

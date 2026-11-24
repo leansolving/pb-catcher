@@ -475,7 +475,7 @@ private theorem cliqueEdgeVars_complete (n : Nat) (vs : List Nat)
   simp only [cliqueEdgeVars, List.mem_flatMap, List.mem_filterMap]
   exact ⟨i, hi, j, hj, by simp [hij]⟩
 
-private theorem not_all_has_false (l : List Nat) (f : Nat → Bool)
+private theorem not_all_has_false {n : Nat} (l : List Nat) (f : Nat → Bool)
     (h : ¬(∀ i j, i ∈ l → j ∈ l → i < j → f (edgeVar n i j) = true)) :
     ∃ v ∈ cliqueEdgeVars n l, f v = false := by
   have hdiff : ∃ i j, i ∈ l ∧ j ∈ l ∧ i < j ∧ f (edgeVar n i j) ≠ true :=
@@ -490,7 +490,7 @@ private theorem not_all_has_false (l : List Nat) (f : Nat → Bool)
     · exact absurd hc hne
   exact ⟨edgeVar n i j, cliqueEdgeVars_complete n l i j hi hj hij, hf⟩
 
-private theorem not_all_has_true (l : List Nat) (f : Nat → Bool)
+private theorem not_all_has_true {n : Nat} (l : List Nat) (f : Nat → Bool)
     (h : ¬(∀ i j, i ∈ l → j ∈ l → i < j → f (edgeVar n i j) = false)) :
     ∃ v ∈ cliqueEdgeVars n l, f v = true := by
   have hdiff : ∃ i j, i ∈ l ∧ j ∈ l ∧ i < j ∧ f (edgeVar n i j) ≠ false :=

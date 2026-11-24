@@ -2,6 +2,9 @@ name = "PBCatcher"
 version = "0.8.0"
 defaultTargets = ["PBCatcher", "PBCatcherAudit"]
 
+[leanOptions]
+autoImplicit = false
+
 [[lean_lib]]
 name = "PBCatcherKernel"
 
