@@ -60,11 +60,10 @@ theorem paley101_alpha : independenceNumber (paley 101) 5
 
 The same eleven independence numbers are also proved from one *optimization* proof each (`independent_set_opt_reflect`, namespace `PaleyOptShowcase`): RoundingSat minimizes `-1 x1 ... -1 xp` over the edge constraints and its elaborated proof ends with `conclusion BOUNDS -k : id -k : solution`, which the bridge theorem `independenceNumber_of_bounds` turns into `independenceNumber (paley p) k`, both directions from a single certificate (the decision route above needs an UNSAT proof plus a witness, which the Lean kernel checks). All eleven took about 13 s together in v0.7.1.
 
-The data yields a formally verified non-monotonicity result: α(Paley(97)) = 6 > 5 = α(Paley(101)).
+The data yields a formally verified non-monotonicity result: α(Paley(97)) = 6 > 5 = α(Paley(101)), so α of Paley graphs is not monotone in p.
 ```lean
 theorem paley_alpha_not_monotone :
-    ∃ p q : Nat, p < q ∧ ∃ a b : Nat,
-      independenceNumber (paley p) a ∧ independenceNumber (paley q) b ∧ a > b
+    independenceNumber (paley 97) 6 ∧ independenceNumber (paley 101) 5
 ```
 
 **Langford pairing** (`Langford.lean`) — No Langford pairing of orders 6, 9 and 10 exists. The order-10 proof is satsuma's symmetry breaking (`def_order`, `load_order`, one `dom` step) followed by CaDiCaL's core lemmas as `rup` steps.

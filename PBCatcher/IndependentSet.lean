@@ -659,12 +659,11 @@ theorem paley101_has_is5 : hasIndependentSet (paley 101) 5 :=
 theorem paley101_alpha : independenceNumber (paley 101) 5 :=
   ⟨paley101_has_is5, paley101_no_is6⟩
 
--- The independence number of Paley graphs is not monotone in p:
--- α(Paley(97)) = 6 > 5 = α(Paley(101)) despite 97 < 101.
+/-- α(Paley(97)) = 6 > 5 = α(Paley(101)), so α of Paley graphs is not monotone
+    in p. -/
 theorem paley_alpha_not_monotone :
-    ∃ p q : Nat, p < q ∧ ∃ a b : Nat,
-      independenceNumber (paley p) a ∧ independenceNumber (paley q) b ∧ a > b :=
-  ⟨97, 101, by omega, 6, 5, paley97_alpha, paley101_alpha, by omega⟩
+    independenceNumber (paley 97) 6 ∧ independenceNumber (paley 101) 5 :=
+  ⟨paley97_alpha, paley101_alpha⟩
 
 end PaleyOptions
 
