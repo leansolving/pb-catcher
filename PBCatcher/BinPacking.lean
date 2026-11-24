@@ -214,7 +214,7 @@ theorem evalSum_neg_eq_sumIf (sizes : List Nat) (m : Nat) (assign : Nat → Nat)
   | zero => simp [evalSum, sumIf]
   | succ n ih =>
     simp only [List.range_succ, List.map_append, List.map_cons, List.map_nil,
-      evalSum_append]
+      evalSum_append (packingVal m assign)]
     rw [ih]
     simp only [evalSum, Nat.add_zero]
     rw [Nat.add_comm]

@@ -50,7 +50,7 @@ def Literal.negate : Literal → Literal
   | .neg i => .pos i
 
 /-- A Boolean valuation: maps variable indices to `true`/`false`. -/
-abbrev Valuation := Nat → Bool
+def Valuation := Nat → Bool
 
 /-- Evaluate a literal under a valuation: 1 if satisfied, 0 otherwise. -/
 def evalLit (v : Valuation) : Literal → Nat

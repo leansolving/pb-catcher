@@ -131,12 +131,12 @@ theorem evalSum_posLits (f : Valuation) (n : Nat) :
     evalSum f ((List.range n).map fun i => (1, Literal.pos i)) =
     countTrue f n := by
   induction n with
-  | zero => simp [evalSum, countTrue]
+  | zero => simp [evalSum, countTrue]; rfl
   | succ n ih =>
     simp only [List.range_succ, List.map_append, List.map]
     rw [evalSum_append, ih]
     simp only [evalSum, evalLit]
-    rw [countTrue_succ]
+    rw [countTrue_succ (f := f)]
     cases f n <;> simp
 
 theorem cardConstr_sat_implies_bound (n target : Nat) (f : Valuation)
@@ -197,7 +197,7 @@ theorem no_large_indset_of_unsat (g : Graph) (target : Nat)
   · -- c is the cardinality constraint
     apply hnsat
     simp only [mkCardConstr, Constr.sat]
-    rw [evalSum_posLits]
+    rw [evalSum_posLits (f := f)]
     exact hcount
 
 -- Bridge theorem for connecting PB refutation to mathematical statement
@@ -471,10 +471,10 @@ theorem evalSum_negLits (f : Valuation) (n : Nat) :
     evalSum f ((List.range n).map fun i => (1, Literal.neg i)) + countTrue f n
       = n := by
   induction n with
-  | zero => simp [evalSum, countTrue]
+  | zero => simp [evalSum, countTrue]; rfl
   | succ n ih =>
     simp only [List.range_succ, List.map_append, List.map]
-    rw [evalSum_append, countTrue_succ]
+    rw [evalSum_append, countTrue_succ (f := f)]
     simp only [evalSum, evalLit]
     cases f n <;> simp <;> omega
 
@@ -518,7 +518,7 @@ theorem independenceNumber_of_bounds (g : Graph) (k : Nat)
     have hv := hlb f (indset_sat_encodeOpt g f hindep)
     have hv' : -(k : Int) ≤ PBCatcher.Reflect.opbVal (misObjective g) (misOffset g) f :=
       hv
-    rw [misObjective_opbVal] at hv'
+    rw [misObjective_opbVal (f := f)] at hv'
     omega
 
 /-- `independent_set_opt_reflect name g k "proof.pbp"`: the independence

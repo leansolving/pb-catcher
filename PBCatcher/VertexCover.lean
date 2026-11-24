@@ -138,7 +138,7 @@ theorem vertexCoverNumber_of_bounds (g : Graph) (k : Nat)
   · intro f hcover
     have hv := hlb f (cover_sat_encodeVC g f hcover)
     have hv' : (k : Int) ≤ PBCatcher.Reflect.opbVal (vcObjective g) 0 f := hv
-    rw [vcObjective_opbVal] at hv'
+    rw [vcObjective_opbVal (f := f)] at hv'
     omega
 
 -- Elaboration command
