@@ -6215,13 +6215,13 @@ theorem conclusionClaim_sound (s : BoolCheckState) (hinv : StateInv s)
         upperBoundOk s.origConstrs s.objective s.offset s.bestWit
           (boundOpt ub) lits) = true
     · simp only [conclusionClaim, BoolCheckState.conclCtx] at h
-      rw [if_pos hok, Option.some.injEq] at h
+      simp only [hok, ↓reduceIte, Option.some.injEq] at h
       subst h
       simp only [Bool.and_eq_true] at hok
       exact ⟨lowerBoundOk_sound hinv _ hint hok.1,
         upperBoundOk_sound _ _ s.offset _ _ lits hinv.2.1 hok.2⟩
     · simp only [conclusionClaim, BoolCheckState.conclCtx] at h
-      rw [if_neg hok] at h
+      simp only [hok, Bool.false_eq_true, ↓reduceIte] at h
       cases h
   | _ => simp [conclusionClaim] at h
 

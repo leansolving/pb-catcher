@@ -203,7 +203,7 @@ theorem idxOf_injOn : ∀ (l : List String) (x y : String), x ∈ l → y ∈ l 
       rw [show (a == x) = false by simpa using ha] at h
       simp at h
     · rw [show (a == x) = false by simpa using ha, show (a == y) = false by simpa using hb] at h
-      simp only [cond_false, Nat.add_right_cancel_iff] at h
+      simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_right_cancel_iff] at h
       have hx' : x ∈ l := by
         rcases List.mem_cons.mp hx with h' | h'
         · exact absurd h'.symm ha
@@ -267,7 +267,6 @@ theorem dval_inj : ∀ l l' : List Char, l.length = l'.length → l.all Char.isD
     have hpos : 0 < 10 ^ l.length := Nat.pow_pos (by omega)
     have hq : d.toNat - '0'.toNat = d'.toNat - '0'.toNat := by
       have := congrArg (· / 10 ^ l.length) hv
-      simp only at this
       rwa [Nat.add_comm, Nat.add_mul_div_right _ _ hpos,
         Nat.add_comm (_ * _), Nat.add_mul_div_right _ _ hpos,
         Nat.div_eq_of_lt e1, Nat.div_eq_of_lt e2, Nat.zero_add, Nat.zero_add] at this

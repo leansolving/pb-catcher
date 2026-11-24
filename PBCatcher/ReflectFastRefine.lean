@@ -303,7 +303,7 @@ theorem rel_set {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a) (l : Nat) :
 /-! ### Unit propagation -/
 
 /-- Step of pass 1 of `rupConflictF` (as elaborated). -/
-abbrev p1Step (c : FConstr) (asgn : ByteArray) : MProd Nat Nat → Nat → MProd Nat Nat :=
+abbrev p1Step (c : FConstr) (asgn : ByteArray) : Nat × Nat → Nat → Nat × Nat :=
   fun r_1 i =>
     if (asgnGet asgn (c.lits[i]! / 2) != 2 - (c.lits[i]! % 2).toUInt8) = true then
       if (asgnGet asgn (c.lits[i]! / 2) == 0 && decide (c.coeffs[i]! > r_1.snd)) = true then
@@ -312,7 +312,7 @@ abbrev p1Step (c : FConstr) (asgn : ByteArray) : MProd Nat Nat → Nat → MProd
     else ⟨r_1.fst, r_1.snd⟩
 
 theorem p1Step_eq (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a)
-    (r : MProd Nat Nat) (i : Nat) :
+    (r : Nat × Nat) (i : Nat) :
     p1Step c asgn r i =
       if litValP a (decLit c.lits[i]!) = some false then ⟨r.fst, r.snd⟩
       else if litValP a (decLit c.lits[i]!) = none ∧ c.coeffs[i]! > r.snd then
@@ -373,7 +373,7 @@ theorem pass1_spec (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asg
         exact ⟨by rw [this.1]; omega, this.2⟩
 
 /-- Loop state of pass 2 of `rupConflictF`. -/
-abbrev P2State := MProd (Option Bool) (MProd ByteArray (List Nat))
+abbrev P2State := Option Bool × ByteArray × List Nat
 
 /-- Body of pass 2 of `rupConflictF` (as elaborated). -/
 abbrev p2Body (c : FConstr) (slack : Nat) : Nat → P2State → Id (ForInStep P2State) :=
