@@ -103,7 +103,7 @@ structure FBoolCheckState where
   ord : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal) := none
   /-- Lazily built indices over `db` for the database goals of `red`, checked
   `delc` and `dom` (`extendIdx`): the ids of the constraints containing a
-  variable, the ids of the constraints with a normalized key (`constrKey`),
+  variable, the ids of the constraints by the key of their normal form (`hashKey`),
   the bound below which every id present in `db` is indexed (`0`: nothing
   is), and the number of ids indexed since the last rebuild. An id is never
   reused and the constraint at an id never changes, so an entry stays valid
@@ -877,6 +877,27 @@ codes, and it compares the term lists after that sort. -/
 def constrKey (c : Constr) : Nat × List (Nat × Nat) :=
   (c.degree, (c.terms.map fun t => (t.1, encLit t.2)).mergeSort fun a b => a.2 < b.2)
 
+/-- Hash of one term (coefficient, literal code) for `hashKey`. -/
+@[inline] def termHash (a code : Nat) : UInt64 :=
+  let x := (code.toUInt64 * 0x9E3779B97F4A7C15) ^^^ (a.toUInt64 * 0xC2B2AE3D27D4EB4F)
+  x ^^^ (x >>> 29)
+
+/-- Index key of a constraint, computed in one pass without sorting: the
+degree and the wrapping sum of the term hashes (independent of the term
+order). Constraints that `constrMatchNorm` accepts have equal keys
+(`IndexRefine.hashKey_eq_of_match`); the converse may fail, so every hit of
+the key index is confirmed with `constrMatchNorm` (`inDbIdx`). -/
+def hashKey (c : Constr) : Nat × List (Nat × Nat) :=
+  (c.degree, [((c.terms.foldl (fun h t => h + termHash t.1 (encLit t.2)) 0).toNat, 0)])
+
+/-- `hashKey (fromFConstr c)` on the parallel arrays, without building the
+term list (`IndexRefine.hashKeyF_eq`). -/
+def hashKeyF (c : FConstr) : Nat × List (Nat × Nat) := Id.run do
+  let mut h : UInt64 := 0
+  for i in [:c.coeffs.size] do
+    h := h + termHash c.coeffs[i]! c.lits[i]!
+  return (c.degree, [(h.toNat, 0)])
+
 /-- Adds constraint `id` to the two indices. -/
 def indexConstr (occ : Std.HashMap Nat (Array Nat))
     (nidx : Std.HashMap (Nat × List (Nat × Nat)) (Array Nat)) (id : Nat) (c : FConstr) :
@@ -887,7 +908,7 @@ def indexConstr (occ : Std.HashMap Nat (Array Nat))
       occ := occ.alter (l / 2) fun o => match o with
         | none => some #[id]
         | some a => if a.size > 0 && a[a.size - 1]! == id then some a else some (a.push id)
-    let key := constrKey (fromFConstr (normalizeFConstr c))
+    let key := hashKeyF (normalizeFConstr c)
     let nidx := nidx.alter key fun o => some ((o.getD #[]).push id)
     return (occ, nidx)
 
@@ -926,13 +947,16 @@ def FBoolCheckState.extendIdx (st : FBoolCheckState) : FBoolCheckState := Id.run
   return { st with occIdx := occ, normIdx := nidx, idxUpTo := st.nextId, idxCount := count }
 
 /-- Mirrors `constrInDB nG lookupDb` for a normalized `nG` through the key
-index (`nidx` covers `lookupDb`): some constraint with the goal's key is
-present in `lookupDb`. -/
+index (`nidx` covers `lookupDb`): some constraint filed under the goal's key
+is present in `lookupDb` and matches the goal under `constrMatchNorm`, the
+test of `constrInDB` (a key collision is therefore harmless). -/
 def inDbIdx (nidx : Std.HashMap (Nat × List (Nat × Nat)) (Array Nat))
     (lookupDb : Std.HashMap Nat FConstr) (nG : Constr) : Bool :=
-  match nidx[constrKey nG]? with
+  match nidx[hashKey nG]? with
   | none => false
-  | some ids => ids.any fun id => lookupDb.contains id
+  | some ids => ids.any fun id => match lookupDb[id]? with
+    | some c => constrMatchNorm nG (PBCatcher.normalizeConstr (fromFConstr c))
+    | none => false
 
 /-- Mirrors the database-goal part of `checkRedundance`
 (`goalDb.toList.all (dbGoalCovered ... lookupDb ...)`), the goal database

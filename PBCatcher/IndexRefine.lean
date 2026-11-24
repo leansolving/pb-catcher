@@ -45,7 +45,7 @@ open PBCatcher PBCatcher.Reflect
 
 /-- Key under which `indexConstr` files a fast constraint. -/
 def keyF (c : FConstr) : Nat × List (Nat × Nat) :=
-  constrKey (fromFConstr (normalizeFConstr c))
+  hashKeyF (normalizeFConstr c)
 
 /-- Type of the occurrence index. -/
 abbrev OccIdx := Std.HashMap Nat (Array Nat)
@@ -268,6 +268,27 @@ theorem constrMatchNorm_eq_key (a b : Constr) :
   unfold constrMatchNorm
   exact key_match_aux _ cmp_code a b
 
+/-- The hash part of `hashKey`, as a function of the sorted key `constrKey`. -/
+def keyHash (k : Nat × List (Nat × Nat)) : Nat × List (Nat × Nat) :=
+  (k.1, [((k.2.foldl (fun h p => h + termHash p.1 p.2) 0).toNat, 0)])
+
+/-- `hashKey` factors through `constrKey`: the wrapping sum of the term hashes
+does not depend on the term order, and `constrKey` sorts a permutation of the
+terms. -/
+theorem hashKey_eq_keyHash (c : Constr) : hashKey c = keyHash (constrKey c) := by
+  unfold hashKey keyHash constrKey
+  simp only [Prod.mk.injEq, List.cons.injEq, and_true, true_and]
+  have hperm := List.mergeSort_perm (c.terms.map fun t => (t.1, encLit t.2))
+    (fun a b => decide (a.2 < b.2))
+  rw [hperm.foldl_eq' (fun x _ y _ z => by
+    rw [UInt64.add_assoc, UInt64.add_assoc, UInt64.add_comm (termHash x.1 x.2)]), List.foldl_map]
+
+/-- Constraints that `constrMatchNorm` accepts have equal hash keys. -/
+theorem hashKey_eq_of_match {a b : Constr} (h : constrMatchNorm a b = true) :
+    hashKey a = hashKey b := by
+  rw [constrMatchNorm_eq_key, decide_eq_true_eq] at h
+  rw [hashKey_eq_keyHash, hashKey_eq_keyHash, h]
+
 /-! ### Decoding lemmas -/
 
 theorem terms_snd (c : FConstr) (hwf : FWF c) :
@@ -294,9 +315,24 @@ theorem touchedSatisfied_fromF (subst : List (Nat × Sat.PB.SubstVal)) (c : FCon
   unfold touchedSatisfied
   exact all_terms_snd c hwf (litSetTrue subst)
 
+theorem encLit_decLit (l : Nat) : encLit (decLit l) = l := by
+  show litCode (litOfCode l) = l
+  unfold litOfCode
+  split <;> simp only [litCode] <;> rename_i h <;> simp at h <;> omega
+
+/-- The array form of the key is the key of the decoded constraint. -/
+theorem hashKeyF_eq (c : FConstr) : hashKeyF c = hashKey (fromFConstr c) := by
+  unfold hashKeyF hashKey
+  rw [fromFConstr_terms, fromFConstr_degree, List.foldl_map]
+  simp only [Id.run_bind, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
+    Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
+  rw [forIn_Id_yield _ _ _ (fun i h => h + termHash c.coeffs[i]! c.lits[i]!) (fun _ _ => rfl)]
+  simp only [Id.run_pure, termAt, encLit_decLit]
+
 theorem keyF_eq (c : FConstr) (hwf : FWF c) (hs : SplitInv c) :
-    keyF c = constrKey (normalizeConstr (fromFConstr c)) := by
+    keyF c = hashKey (normalizeConstr (fromFConstr c)) := by
   unfold keyF
+  rw [hashKeyF_eq]
   rw [normalizeFConstr_eq c hwf hs]
 
 theorem DBRel_some {fdb : Std.HashMap Nat FConstr} {db : Std.HashMap Nat Constr}
@@ -322,44 +358,45 @@ theorem mem_toList_db {db : Std.HashMap Nat Constr} {p : Nat × Constr} :
 
 theorem inDbIdx_eq_getD (nidx : KeyIdx) (lookupDb : Std.HashMap Nat FConstr) (nG : Constr) :
     inDbIdx nidx lookupDb nG =
-      (nidx.getD (constrKey nG) #[]).toList.any (fun id => lookupDb.contains id) := by
+      (nidx.getD (hashKey nG) #[]).toList.any (fun id => match lookupDb[id]? with
+        | some c => constrMatchNorm nG (normalizeConstr (fromFConstr c))
+        | none => false) := by
   unfold inDbIdx
   rw [Std.HashMap.getD_eq_getD_getElem?, Array.any_toList]
-  cases nidx[constrKey nG]? with
+  cases nidx[hashKey nG]? with
   | none => simp
   | some _ => rfl
 
 /-- The key lookup answers the "already in the database" test of the verified
-checker, given coverage and authenticity of the key index for the queried
-database. -/
+checker, given coverage of the key index for the queried database (every hit
+is confirmed with `constrMatchNorm`, so authenticity of the index is not
+needed). -/
 theorem inDbIdx_eq (nidx : KeyIdx) (fdb : Std.HashMap Nat FConstr)
     (db : Std.HashMap Nat Constr) (G : Constr)
     (hrel : DBRel fdb db) (hinv : DBInv fdb)
     (hcov : ∀ (id : Nat) c, fdb[id]? = some c → id ∈ nidx.getD (keyF c) #[])
-    (hauth : ∀ k (id : Nat), id ∈ nidx.getD k #[] → ∀ c, fdb[id]? = some c → keyF c = k) :
+    (_hauth : ∀ k (id : Nat), id ∈ nidx.getD k #[] → ∀ c, fdb[id]? = some c → keyF c = k) :
     inDbIdx nidx fdb (normalizeConstr G) = constrInDB G db := by
   rw [inDbIdx_eq_getD]
   unfold constrInDB
   rw [Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
   constructor
-  · rintro ⟨id, hid, hc⟩
-    rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at hc
-    obtain ⟨c, hc⟩ := hc
-    refine ⟨(id, fromFConstr c), mem_toList_db.2 (DBRel_some' hrel hc), ?_⟩
-    have hk := hauth _ id (Array.mem_def.2 hid) c hc
-    obtain ⟨hw, hs⟩ := hinv id c hc
-    rw [keyF_eq c hw hs] at hk
-    simp only [constrMatchNorm_eq_key, hk, decide_true]
+  · rintro ⟨id, _, hc⟩
+    cases hcid : fdb[id]? with
+    | none => rw [hcid] at hc; exact absurd hc Bool.false_ne_true
+    | some c =>
+      rw [hcid] at hc
+      exact ⟨(id, fromFConstr c), mem_toList_db.2 (DBRel_some' hrel hcid), hc⟩
   · rintro ⟨⟨id, D⟩, hmem, hm⟩
     obtain ⟨c, hc, rfl⟩ := DBRel_some hrel (mem_toList_db.1 hmem)
     obtain ⟨hw, hs⟩ := hinv id c hc
-    simp only [constrMatchNorm_eq_key, decide_eq_true_eq] at hm
-    have hk : keyF c = constrKey (normalizeConstr G) := by rw [keyF_eq c hw hs, hm]
+    have hk : keyF c = hashKey (normalizeConstr G) := by
+      rw [keyF_eq c hw hs]; exact (hashKey_eq_of_match hm).symm
     refine ⟨id, ?_, ?_⟩
     · have := hcov id c hc
       rw [hk] at this
       exact Array.mem_def.1 this
-    · rw [Std.HashMap.contains_eq_isSome_getElem?, hc]; rfl
+    · rw [hc]; exact hm
 
 /-! ### Aux freshness: `domFreshF` = `domFresh` -/
 
