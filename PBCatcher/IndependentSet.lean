@@ -556,9 +556,6 @@ end IndependentSet
 namespace PaleyShowcase
 
 section PaleyOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet
 
 -- Paley(13): α = 3
@@ -680,9 +677,6 @@ end PaleyShowcase
 namespace PaleyOptShowcase
 
 section PaleyOptOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet
 
 independent_set_opt_reflect paley13_alpha (paley 13) 3

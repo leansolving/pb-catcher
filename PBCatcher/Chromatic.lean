@@ -326,9 +326,6 @@ end Chromatic
 namespace ChromaticShowcase
 
 section ChromaticOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet VertexCover Chromatic
 
 -- Petersen graph, 4 colours available: χ = 3

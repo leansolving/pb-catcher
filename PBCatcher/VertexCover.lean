@@ -192,9 +192,6 @@ end VertexCover
 namespace VertexCoverShowcase
 
 section VertexCoverOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet VertexCover
 
 vertex_cover_reflect petersen_tau petersen 6
@@ -203,6 +200,9 @@ vertex_cover_reflect paley13_tau (paley 13) 10
   "applications/vcover/Paley_13_vc_kernel.pbp"
 vertex_cover_reflect paley17_tau (paley 17) 14
   "applications/vcover/Paley_17_vc_kernel.pbp"
+-- vertex_cover_reflect paley29_tau: the type check of the proof term in registerReflectThm
+-- exceeds the default maxRecDepth
+set_option maxRecDepth 200000 in
 vertex_cover_reflect paley29_tau (paley 29) 25
   "applications/vcover/Paley_29_vc_kernel.pbp"
 
