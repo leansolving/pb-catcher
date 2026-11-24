@@ -439,7 +439,7 @@ theorem IsBlkL_append (U V : List Term) (hU : IsBlkL U) (hV : IsBlkL V)
     exact hUV u hu v hv
 
 theorem IsBlkL_single (t : Term) (h : t.1 ≠ 0) : IsBlkL [t] :=
-  ⟨fun u hu => by simp at hu; subst hu; exact h, by simp⟩
+  ⟨fun u hu => by rw [List.mem_singleton] at hu; subst hu; exact h, by simp⟩
 
 theorem le_sumOf (U : List Term) (t : Term) (ht : t ∈ U) : t.1 ≤ sumOf t.2 U := by
   induction U with

@@ -340,7 +340,7 @@ theorem merge_two_aux : ∀ (n : Nat) (A B : List Term), B.length = n → (A.map
   induction n with
   | zero =>
     intro A B h _ _
-    simp at h; subst h
+    rw [List.length_eq_zero_iff] at h; subst h
     simp [sumOf_nil]
   | succ n ihn =>
     intro A W hW hA hW'

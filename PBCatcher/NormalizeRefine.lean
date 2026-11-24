@@ -458,7 +458,7 @@ theorem natArr_getElem!_erase (a : Array Nat) (i k : Nat) :
 
 theorem natArr_getElem!_toList (a : Array Nat) (k : Nat) (h : k < a.toList.length) :
     a.toList[k] = a[k]! := by
-  simp at h; simp [h]
+  rw [Array.length_toList] at h; simp [h]
 
 theorem natArr_size_erase (a : Array Nat) (k : Nat) (hk : k < a.size) :
     (a.eraseIdxIfInBounds k).size = a.size - 1 := by
@@ -1278,7 +1278,7 @@ theorem foldl_mstep_nodup : ∀ (U acc : List Term), (∀ t ∈ U, ∀ a ∈ acc
       rw [List.mem_append] at ha
       rcases ha with ha | ha
       · exact hd t' (List.mem_cons_of_mem _ ht') a ha
-      · simp at ha; subst ha
+      · rw [List.mem_singleton] at ha; subst ha
         intro e; exact hn.1 (e ▸ List.mem_map_of_mem ht')
 
 /-- No complementary pair among the literals. -/

@@ -475,7 +475,7 @@ def parseDimacs (input : String) : Except String DimacsFormula := do
   let rec findP (pos : Nat) : Nat :=
     if h : pos < tokens.size && tokens[pos]! != "p" then findP (pos + 1) else pos
   termination_by tokens.size - pos
-  decreasing_by simp_all; omega
+  decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
   let pos := findP 0
   if pos + 3 >= tokens.size then
     throw "missing 'p cnf' header"

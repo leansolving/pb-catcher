@@ -1096,10 +1096,8 @@ theorem findZeroIdx_zero (terms : List Sat.PB.Term) (idx : Nat)
   simp only [PBCatcher.findZeroIdx] at h
   obtain ⟨x, hget, hpred⟩ :=
     findIdx_go_getElem? terms (fun (c, _) => c == 0) 0 idx h
-  simp at hget
-  have heq : terms[idx] = x := by
-    rw [List.getElem?_eq_some_iff] at hget; exact hget.2
-  rw [heq]; simp at hpred; exact hpred
+  rw [Nat.sub_zero, List.getElem?_eq_some_iff] at hget
+  rw [hget.2]; simpa using hpred
 
 -- Literal BEq-to-Eq bridge
 
@@ -1739,7 +1737,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .constr c2 :: .constr c1 :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have h1 := StackSound_head_constr _ _ c1 rest
         (StackSound_tail _ _ _ _ hstack)
       have h2 := StackSound_head_constr _ _ c2 _ hstack
@@ -1752,7 +1750,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .nat k :: .constr c :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have hc := StackSound_head_constr _ _ c rest
         (StackSound_tail _ _ _ _ hstack)
       exact StackSound_cons_constr _ _ _ rest
@@ -1781,7 +1779,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .constr c :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have hc := StackSound_head_constr _ _ c rest hstack
       exact StackSound_cons_constr _ _ _ rest
         (StackSound_tail _ _ _ _ hstack)
@@ -1814,7 +1812,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .nat k :: .constr c :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have hc := StackSound_head_constr _ _ c rest
         (StackSound_tail _ _ _ _ hstack)
       exact StackSound_cons_constr _ _ _ rest
