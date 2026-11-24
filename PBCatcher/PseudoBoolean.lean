@@ -39,6 +39,17 @@ inductive Literal where
   | neg : Nat → Literal
   deriving Repr, BEq, Hashable, Inhabited, DecidableEq
 
+/-- The derived `==` on literals is equality. -/
+instance : LawfulBEq Literal where
+  eq_of_beq {a b} h := by
+    cases a <;> cases b <;>
+      simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] at h <;>
+      (try exact absurd h Bool.false_ne_true)
+    all_goals exact congrArg _ (of_decide_eq_true h)
+  rfl {a} := by
+    cases a <;> simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] <;>
+      exact decide_eq_true trivial
+
 /-- Extract the variable index from a literal. -/
 def Literal.var : Literal → Nat
   | .pos i => i

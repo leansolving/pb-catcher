@@ -1099,13 +1099,6 @@ theorem findZeroIdx_zero (terms : List Sat.PB.Term) (idx : Nat)
   rw [Nat.sub_zero, List.getElem?_eq_some_iff] at hget
   rw [hget.2]; simpa using hpred
 
--- Literal BEq-to-Eq bridge
-
-private theorem Literal_beq_eq (l1 l2 : Sat.PB.Literal) :
-    (l1 == l2) = true → l1 = l2 := by
-  intro h; cases l1 <;> cases l2 <;>
-    simp [BEq.beq, Sat.PB.instBEqLiteral.beq] at h <;> simp [h]
-
 -- Two-point list decomposition
 
 private theorem list_two_point_decomp {α : Type} (l : List α)
@@ -1164,7 +1157,7 @@ theorem go_sat (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split
                 · next hi hj hij hlit hle =>
                   apply ih
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2.negate) :=
                     Prod.ext rfl hlit_eq
@@ -1194,7 +1187,7 @@ theorem go_sat (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split
                 · next hi hj hij hlit =>
                   apply ih
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2) :=
                     Prod.ext rfl hlit_eq
@@ -1217,16 +1210,6 @@ theorem normalize_sat (c : Constr) (v : Valuation) (h : c.sat v) :
     (PBCatcher.normalizeConstr c).sat v := by
   simp only [PBCatcher.normalizeConstr, Constr.sat] at *
   exact go_sat _ _ _ v h
-
-instance : LawfulBEq Sat.PB.Literal where
-  eq_of_beq {a b} h := by
-    cases a <;> cases b <;>
-      simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] at h <;>
-      (try exact absurd h Bool.false_ne_true)
-    all_goals exact congrArg _ (of_decide_eq_true h)
-  rfl {a} := by
-    cases a <;> simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] <;>
-      exact decide_eq_true trivial
 
 /-! ### Normalized constraints have pairwise distinct literals -/
 
@@ -1517,7 +1500,7 @@ theorem go_sat_rev (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split at h
                 · next hi hj hij hlit hle =>
                   have hih := ih _ _ h
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2.negate) :=
                     Prod.ext rfl hlit_eq
@@ -1546,7 +1529,7 @@ theorem go_sat_rev (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split at h
                 · next hi hj hij hlit =>
                   have hih := ih _ _ h
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2) :=
                     Prod.ext rfl hlit_eq

@@ -25,17 +25,6 @@ namespace PBCatcher.Reflect.Fast
 open PBCatcher PBCatcher.NormRefine
 open Sat.PB (Term)
 
--- duplicate of the instance in Reflect.lean (local here; Reflect.lean is not imported)
-local instance : LawfulBEq Sat.PB.Literal where
-  eq_of_beq {a b} h := by
-    cases a <;> cases b <;>
-      simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] at h <;>
-      (try exact absurd h Bool.false_ne_true)
-    all_goals exact congrArg _ (of_decide_eq_true h)
-  rfl {a} := by
-    cases a <;> simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] <;>
-      exact decide_eq_true trivial
-
 theorem fromFConstr_dec (c : FConstr) : fromFConstr c = ⟨decA c.coeffs c.lits, c.degree⟩ := by
   rw [fromFConstr_eq]
   congr 1
