@@ -414,7 +414,8 @@ elab "independent_set_decide " n:ident ppSpace gExpr:term:max
     }
     Lean.logInfo m!"Registered {name} : ¬ hasIndependentSet G {target} (fully verified)"
 
--- Reflection-based verification (scalable, uses native_decide)
+-- Reflection-based verification: native evaluation of the fast checker
+-- (`Lean.Meta.nativeEqTrue`, one axiom `_native.independent_set_reflect.ax_*` per use)
 -- Proves ¬hasIndependentSet g target from a pre-computed kernel proof file.
 elab "independent_set_reflect " n:ident ppSpace gExpr:term:max
     ppSpace targetTerm:num ppSpace proofFile:str : command => do
@@ -426,7 +427,8 @@ elab "independent_set_reflect " n:ident ppSpace gExpr:term:max
     let target := targetTerm.getNat
     let targetVal := mkRawNatLit target
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
-    -- Build Exprs symbolically (native_decide evaluates at compile time)
+    -- Build Exprs symbolically (computed by the native evaluation of the fast checker,
+    -- `Lean.Meta.nativeEqTrue`)
     let constrsExpr := mkApp2 (mkConst ``encode) gVal targetVal
     let numVarsExpr := mkApp (mkConst ``Graph.numVerts) gVal
     -- native evaluation of the fast checker, rewritten to the verified one
@@ -520,7 +522,7 @@ theorem independenceNumber_of_bounds (g : Graph) (k : Nat)
 number `k` of `g` from one VeriPB optimization proof of
 `min: -1 x_1 ... -1 x_n` over the edge constraints (`conclusion BOUNDS
 −k : id −k : solution`), by native evaluation of the fast claim checker
-(`mkClaimProof`). This records a per-use axiom `Fast.checkProofClaimBoolFast ... = true` (`_native.independent_set_opt_reflect.ax_*`, the same mechanism as `native_decide`; see `mkFormulaUnsatProof`). -/
+(`mkClaimProof`). This records a per-use axiom `Fast.checkProofClaimBoolFast ... = true` (`_native.independent_set_opt_reflect.ax_*`, the same mechanism as `native_decide`; see `mkFormulaUnsatProof`). The natively evaluated term also contains the encoder applied to the instance (`encodeOpt g`), which the compiler evaluates too. -/
 elab "independent_set_opt_reflect " n:ident ppSpace gExpr:term:max
     ppSpace kTerm:num ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId

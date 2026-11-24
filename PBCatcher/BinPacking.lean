@@ -740,7 +740,9 @@ of bins, from one VeriPB optimization proof of `min: Σ_j y_j` over the
 solution`), by native evaluation of the fast claim checker (`mkClaimProof`);
 `sizesPositive inst` is checked by `decide`. This records a per-use axiom
 `Fast.checkProofClaimBoolFast ... = true` (`_native.binpack_opt_reflect.ax_*`, the
-same mechanism as `native_decide`; see `mkFormulaUnsatProof`). -/
+same mechanism as `native_decide`; see `mkFormulaUnsatProof`). The natively
+evaluated term also contains the encoder applied to the instance
+(`encodeOpt inst`), which the compiler evaluates too. -/
 elab "binpack_opt_reflect " nm:ident ppSpace instTerm:term:max ppSpace kTerm:num
     ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ nm.getId

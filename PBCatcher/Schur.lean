@@ -288,7 +288,8 @@ elab "schur_decide " nm:ident ppSpace nTerm:num : command => do
     }
     Lean.logInfo m!"Registered {name} : ¬ hasSchurFreeColoring {n}"
 
--- Reflection-based verification (uses native_decide)
+-- Reflection-based verification: native evaluation of the fast checker
+-- (`Lean.Meta.nativeEqTrue`, one axiom `_native.schur_reflect.ax_*` per use)
 elab "schur_reflect " nm:ident ppSpace nTerm:num
     ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ nm.getId

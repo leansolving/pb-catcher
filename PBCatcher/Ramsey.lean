@@ -367,7 +367,8 @@ elab "ramsey_decide " nm:ident ppSpace nTerm:num
     Lean.logInfo
       m!"Registered {name} : ¬ hasRamseyFreeColoring {n}"
 
--- Reflection-based verification (uses native_decide)
+-- Reflection-based verification: native evaluation of the fast checker
+-- (`Lean.Meta.nativeEqTrue`, one axiom `_native.ramsey_reflect.ax_*` per use)
 elab "ramsey_reflect " nm:ident ppSpace nTerm:num
     ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ nm.getId

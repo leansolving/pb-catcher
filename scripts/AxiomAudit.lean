@@ -27,8 +27,11 @@ accepted only if its type is syntactically `@Eq Bool e true` and
 * `e` is a `Decidable.decide` term (the `native_decide` form) whose
   constants do not reach a checker entry point or step loop (`checkerConsts`)
   through definition bodies: the transitive closure follows the values of
-  definitions and opaque constants and `@[implemented_by]` targets, and stops
-  at theorems, axioms, inductive types, constructors and recursors.
+  definitions and opaque constants, `@[implemented_by]` targets and the
+  `f._unsafe_rec` implementation of a `partial` function `f` (which the
+  compiler finds by name, `Compiler.mkUnsafeRecName`, not through
+  `@[implemented_by]`), and stops at theorems, axioms, inductive types,
+  constructors and recursors.
 
 The audit rejects native axioms of the second kind as well (`tallyNative`,
 `NativeTally.failures`): the project has none, and the classifier recognizes
@@ -167,8 +170,10 @@ def eqBoolTrue? (ty : Expr) : Option Expr :=
   else none
 
 /-- The constants whose code `c` can run: the value of a definition or opaque
-constant and its `@[implemented_by]` target (which covers the `_unsafe_rec`
-implementation of a `partial` function).
+constant, its `@[implemented_by]` target, and `c._unsafe_rec` when the
+environment contains it (the implementation of a `partial` function `c`, which
+the compiler finds by name, `Compiler.mkUnsafeRecName`; on Lean 4.36 a
+`partial` function carries no `@[implemented_by]` attribute).
 
 `@[csimp]` replacements (such as `NormRefine.normalizeConstr_eq_fast`, which
 makes compiled code run `normalizeConstrFast` for `normalizeConstr`) are not
@@ -180,9 +185,11 @@ def codeDeps (env : Environment) (c : Name) : Array Name :=
     | some (.defnInfo i) => i.value.getUsedConstants
     | some (.opaqueInfo i) => i.value.getUsedConstants
     | _ => #[]
-  match Compiler.getImplementedBy? env c with
-  | some impl => fromValue.push impl
-  | none => fromValue
+  let deps := match Compiler.getImplementedBy? env c with
+    | some impl => fromValue.push impl
+    | none => fromValue
+  let unsafeRec := Compiler.mkUnsafeRecName c
+  if env.contains unsafeRec then deps.push unsafeRec else deps
 
 /-- A chain `[r, …, t]` from one of `roots` to a constant `t ∈ checkerConsts`
 through `codeDeps`, if one exists. -/

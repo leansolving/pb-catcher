@@ -151,7 +151,8 @@ the edge constraints (`conclusion BOUNDS k : id k : solution`), by native
 evaluation of the fast claim checker (`mkClaimProof`); `edgesInRange g` is checked by `decide`.
 This records a per-use axiom `Fast.checkProofClaimBoolFast ... = true`
 (`_native.vertex_cover_reflect.ax_*`, the same mechanism as `native_decide`;
-see `mkFormulaUnsatProof`). -/
+see `mkFormulaUnsatProof`). The natively evaluated term also contains the
+encoder applied to the instance (`encodeVC g`), which the compiler evaluates too. -/
 elab "vertex_cover_reflect " n:ident ppSpace gExpr:term:max
     ppSpace kTerm:num ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId

@@ -43,7 +43,7 @@ In `veripb_reflect`, `rup C : hints` is checked by verified PB unit propagation 
 
 Each module provides a trusted PB encoding and soundness theorems for a combinatorial problem. The `applications/` directory contains the corresponding OPB encodings and VeriPB kernel proofs, loaded at elaboration time. Naming convention: `Paley_97.opb` (encoding) and `Paley_97_kernel.pbp` (kernel proof).
 
-**Independent set** (`IndependentSet.lean`) — Independence number of Paley graphs for all primes p ≡ 1 (mod 4) from 13 to 101. (Paley(5) is omitted as α(K₅) = 1 is trivial.)
+**Independent set** (`IndependentSet.lean`) — Independence number of Paley graphs for all primes p ≡ 1 (mod 4) from 13 to 101. (Paley(5) is the 5-cycle, with α = 2; it is omitted as trivial.)
 ```lean
 theorem paley13_alpha  : independenceNumber (paley 13)  3
 theorem paley17_alpha  : independenceNumber (paley 17)  3
@@ -75,14 +75,14 @@ theorem langford9_impossible : ¬hasLangfordPairing 9
 theorem langford10_impossible : ¬hasLangfordPairing 10
 ```
 
-**Schur number** (`Schur.lean`) — S(2) = 4: {1,...,4} has a Schur-free 2-coloring but {1,...,5} does not. Generalized to k-coloring: S(3) = 13 verified via one-hot encoding.
+**Schur number** (`Schur.lean`) — S(2) = 4: {1,...,4} has a Schur-free 2-coloring but {1,...,5} does not. Generalized to k colors: S(3) ≤ 13 ({1,...,14} has no Schur-free 3-coloring), with a direct encoding (at-least-one color per element plus no monochromatic triple).
 ```lean
 -- Schur namespace
 theorem schur_number_2 : schurNumber 4
 theorem schur14_impossible : ¬hasKSchurFreeColoring 3 14
 ```
 
-**Van der Waerden number** (`VanDerWaerden.lean`) — W(2,3) = 9: {1,...,8} has an AP-free 2-coloring but {1,...,9} does not. Generalized to k-term APs: W(2,4) = 35 verified.
+**Van der Waerden number** (`VanDerWaerden.lean`) — W(2,3) = 9: {1,...,8} has an AP-free 2-coloring but {1,...,9} does not. Generalized to k-term APs: W(2,4) ≤ 35.
 ```lean
 -- VanDerWaerden namespace
 theorem vdw_number_2_3 : vanDerWaerdenNumber 8
@@ -105,7 +105,7 @@ theorem k331_eq_chromatic : equitableChromaticNumber k331 5
 
 **Pigeonhole principle** (`Tests/Reflect.lean`, `applications/php/`) — PHP(3,2) is unsatisfiable. Exercises the `red` rule for symmetry breaking via a cyclic substitution witness.
 ```lean
-theorem php32_red_reflect : formulaUnsat
+theorem php32_red_reflect : OPBUnsat s  -- s: the text of applications/php/php32.opb
 ```
 
 **Bin packing** (`BinPacking.lean`) — 12 items of sizes [10,9,8,8,6,5,4,4,4,4,4,4] do not fit into 5 bins of capacity 14. The total size equals 5×14 = 70 (not refutable by weight alone); unsatisfiability follows from a rounding argument on the capacity constraints. The optimization form (`binpack_opt_reflect`, bin-use variables `y_j`, objective `min: Σ y_j`) proves that 6 bins are the minimum from one proof with 6 or with 7 bins available.
@@ -132,7 +132,7 @@ theorem petersen_chi  : chromaticNumber petersen 3
 theorem groetzsch_chi : chromaticNumber groetzsch 4
 ```
 
-**Predicate convention:** Each predicate `fooNumber n` asserts that `n` is the largest value for which the feasibility condition holds. For example, `ramseyNumber 5` means K₅ admits a Ramsey-free 2-coloring but K₆ does not, hence R(3,3) = 6.
+**Predicate convention:** `schurNumber n`, `vanDerWaerdenNumber n`, `ramseyNumber n` and `independenceNumber G n` assert that `n` is the largest value for which the feasibility condition holds (it holds for `n` and fails for `n + 1`). For example, `ramseyNumber 5` means K₅ admits a Ramsey-free 2-coloring but K₆ does not, hence R(3,3) = 6. `vertexCoverNumber G n`, `chromaticNumber G n`, `equitableChromaticNumber G n` and `minBins inst n` assert that `n` is the least value for which the condition holds.
 
 ## Trust base
 

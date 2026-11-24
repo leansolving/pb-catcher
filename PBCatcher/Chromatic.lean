@@ -283,7 +283,8 @@ open Lean Lean.Meta Lean.Elab Lean.Elab.Command
 the fast claim checker (`mkClaimProof`); `edgesInRange g` is checked by `decide`. This records
 a per-use axiom `Fast.checkProofClaimBoolFast ... = true`
 (`_native.chromatic_reflect.ax_*`, the same mechanism as `native_decide`; see
-`mkFormulaUnsatProof`). -/
+`mkFormulaUnsatProof`). The natively evaluated term also contains the encoder
+applied to the instance (`encodeChrom g k`), which the compiler evaluates too. -/
 elab "chromatic_reflect " n:ident ppSpace gExpr:term:max
     ppSpace kTerm:num ppSpace cTerm:num ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId

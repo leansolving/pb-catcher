@@ -52,9 +52,10 @@ def dynlib_args():
         lib = os.path.join(libdir, f"libPBCatcher_PBCatcherReflect.{ext}")
         if os.path.exists(lib):
             return [f"--load-dynlib={lib}"]
-    sys.stderr.write("warning: precompiled checker library missing; "
-                     "run `lake build` first (timings will be interpreter speed)\n")
-    return []
+    sys.stderr.write("error: precompiled checker library missing in "
+                     f"{libdir}; run `lake build` first (without it the "
+                     "checker runs in the IR interpreter)\n")
+    sys.exit(1)
 
 
 def run_lean(code, timeout=600):

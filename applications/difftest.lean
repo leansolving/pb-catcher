@@ -9,9 +9,11 @@ import PBCatcher.Tests.Differential
 Release-time differential test of the fast reflection checker against the
 verified step function on every application proof (see
 `PBCatcher/Tests/Differential.lean` for the harness). Run from the
-project root after `lake build`:
+project root after `lake build`, with the precompiled library loaded
+(`.so` in place of `.dylib` on Linux):
 
-    lake env lean applications/difftest.lean
+    lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib \
+      applications/difftest.lean
 
 The verified List-based pipeline is slow; the whole run takes a few minutes.
 -/

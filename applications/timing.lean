@@ -39,8 +39,11 @@ def timeOne (p : Nat) : IO Unit := do
   let n ← forceN (match PBCatcher.parseVeriPBProof proofStr with
     | .ok d => d.steps.size | .error _ => 0)
   let t2 ← IO.monoMsNow
+  -- "parse alone" runs the collecting parser `parseVeriPBProof` once; the fast
+  -- checker parses the certificate twice (a first pass for the variable count,
+  -- then the fold that parses and checks), so it is not the parse share of t1 - t0
   IO.println s!"Paley({p}): {n} steps, checkProofBoolFast = {ok} in {t1 - t0} ms \
-    (parse alone {t2 - t1} ms)"
+    (collecting parser alone, one pass: {t2 - t1} ms)"
 
 @[noinline] def forceC (c : Option PBCatcher.Reflect.Claim) :
     IO (Option PBCatcher.Reflect.Claim) := pure c
