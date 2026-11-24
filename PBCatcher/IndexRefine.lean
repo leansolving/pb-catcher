@@ -181,7 +181,7 @@ theorem objuGoalCoveredF_eq (gid : String) (G : Constr) (proved : List (String �
 body either continues (`P a`) or stops with `some false` (`¬ P a`) computes
 `L.all P`; `Inv` is an invariant of the running state. -/
 theorem forIn_early {α σ : Type} (P : α → Bool) (Inv : σ → Prop)
-    (f : α → MProd (Option Bool) σ → Id (ForInStep (MProd (Option Bool) σ)))
+    (f : α → Option Bool × σ → Id (ForInStep (Option Bool × σ)))
     (hf : ∀ a s, Inv s →
       (P a = true ∧ ∃ s', Inv s' ∧ f a ⟨none, s⟩ = pure (.yield ⟨none, s'⟩)) ∨
       (P a = false ∧ ∃ s', f a ⟨none, s⟩ = pure (.done ⟨some false, s'⟩))) :
@@ -224,10 +224,10 @@ theorem cmp_code (a b : Nat × Sat.PB.Literal) :
       decide ((a.1, encLit a.2).2 < (b.1, encLit b.2).2) := by
   obtain ⟨x, la⟩ := a
   obtain ⟨y, lb⟩ := b
-  cases la <;> cases lb <;>
-    simp only [Sat.PB.Literal.var, encLit, PBCatcher.litCode, Bool.and_false, Bool.or_false,
-      Bool.and_true] <;>
-    (rw [Bool.eq_iff_iff]; simp only [Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq]; omega)
+  cases la <;> cases lb <;> rw [Bool.eq_iff_iff] <;>
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] <;>
+    simp only [Sat.PB.Literal.var, encLit, PBCatcher.litCode, Bool.false_eq_true, and_false,
+      and_true, or_false] <;> omega
 
 theorem key_match_aux (r : Sat.PB.Term → Sat.PB.Term → Bool)
     (hr : ∀ x y, r x y = decide ((x.1, encLit x.2).2 < (y.1, encLit y.2).2)) (a b : Constr) :
@@ -416,11 +416,11 @@ theorem domFreshF_eq (A : List Nat) (occ : OccIdx) (fdb : Std.HashMap Nat FConst
 /-- `forIn_early` in equational form: the loop is named by an equation, so
 that the body can be inferred from it. -/
 theorem forIn_early' {α σ : Type} (P : α → Bool) (Inv : σ → Prop)
-    (f : α → MProd (Option Bool) σ → Id (ForInStep (MProd (Option Bool) σ)))
+    (f : α → Option Bool × σ → Id (ForInStep (Option Bool × σ)))
     (hf : ∀ a s, Inv s →
       (P a = true ∧ ∃ s', Inv s' ∧ f a ⟨none, s⟩ = pure (.yield ⟨none, s'⟩)) ∨
       (P a = false ∧ ∃ s', f a ⟨none, s⟩ = pure (.done ⟨some false, s'⟩)))
-    (L : List α) (s : σ) (X : Id (MProd (Option Bool) σ)) (hX : forIn L ⟨none, s⟩ f = X)
+    (L : List α) (s : σ) (X : Id (Option Bool × σ)) (hX : forIn L ⟨none, s⟩ f = X)
     (hs : Inv s) :
     X.run.fst = (if L.all P then none else some false) ∧ (L.all P = true → Inv X.run.snd) := by
   subst hX
@@ -523,7 +523,7 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
         (candOkF subst nC goalDb lookupDb goalOk nidx proved)) := by
   unfold dbGoalsCoveredF
   simp only [Id.run_bind]
-  generalize hR : (forIn subst (⟨none, ∅⟩ : MProd (Option Bool) (Std.HashSet Nat)) _ : Id _) = R
+  generalize hR : (forIn subst (⟨none, ∅⟩ : Option Bool × Std.HashSet Nat) _ : Id _) = R
   have key := forIn_early' (fun a => (occ.getD a.1 #[]).toList.all
       (candOkF subst nC goalDb lookupDb goalOk nidx proved))
     (fun seen : Std.HashSet Nat => ∀ x, seen.contains x = true →
@@ -534,7 +534,7 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
       (candOkF subst nC goalDb lookupDb goalOk nidx proved)) <;> rfl
   · intro a s hs
     simp only []
-    generalize hX : (forIn (occ.getD a.fst #[]) (⟨none, s⟩ : MProd (Option Bool) (Std.HashSet Nat))
+    generalize hX : (forIn (occ.getD a.fst #[]) (⟨none, s⟩ : Option Bool × Std.HashSet Nat)
       _ : Id _) = X
     rw [← Array.forIn_toList] at hX
     have key2 := forIn_early' (candOkF subst nC goalDb lookupDb goalOk nidx proved)
@@ -546,7 +546,6 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
         refine ⟨hall, X.run.snd, key2.2 hall, ?_⟩
         simp only [hall, if_true] at key2
         rw [id_bind, key2.1]
-        rfl
       · right
         simp only [Bool.not_eq_true] at hall
         refine ⟨hall, X.run.snd, ?_⟩
@@ -613,7 +612,6 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
                   unfold dbGoalOkF at hok
                   simp only [hok, Bool.not_false, if_true]
             · intro l
-              simp only []
               rw [foldl_first _ (fun _ _ => rfl) subst ∅ (l / 2)]
               simp only [Std.HashMap.getElem?_empty, Option.none_or]
               unfold litSetTrue
@@ -661,7 +659,7 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
         (candOkDomF subst nC goalDb lookupDb goalOk nidx proved)) := by
   unfold dbGoalsCoveredDomF
   simp only [Id.run_bind]
-  generalize hR : (forIn subst (⟨none, ∅⟩ : MProd (Option Bool) (Std.HashSet Nat)) _ : Id _) = R
+  generalize hR : (forIn subst (⟨none, ∅⟩ : Option Bool × Std.HashSet Nat) _ : Id _) = R
   have key := forIn_early' (fun a => (occ.getD a.1 #[]).toList.all
       (candOkDomF subst nC goalDb lookupDb goalOk nidx proved))
     (fun seen : Std.HashSet Nat => ∀ x, seen.contains x = true →
@@ -672,7 +670,7 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
       (candOkDomF subst nC goalDb lookupDb goalOk nidx proved)) <;> rfl
   · intro a s hs
     simp only []
-    generalize hX : (forIn (occ.getD a.fst #[]) (⟨none, s⟩ : MProd (Option Bool) (Std.HashSet Nat))
+    generalize hX : (forIn (occ.getD a.fst #[]) (⟨none, s⟩ : Option Bool × Std.HashSet Nat)
       _ : Id _) = X
     rw [← Array.forIn_toList] at hX
     have key2 := forIn_early' (candOkDomF subst nC goalDb lookupDb goalOk nidx proved)
@@ -684,7 +682,6 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
         refine ⟨hall, X.run.snd, key2.2 hall, ?_⟩
         simp only [hall, if_true] at key2
         rw [id_bind, key2.1]
-        rfl
       · right
         simp only [Bool.not_eq_true] at hall
         refine ⟨hall, X.run.snd, ?_⟩
@@ -749,7 +746,6 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
                   left
                   exact ⟨hP, s.insert id, fun x hx => hins x hx hP, rfl⟩
             · intro l
-              simp only []
               rw [foldl_first _ (fun _ _ => rfl) subst ∅ (l / 2)]
               simp only [Std.HashMap.getElem?_empty, Option.none_or]
               unfold litSetTrue
@@ -1096,15 +1092,15 @@ theorem mem_indexConstr_key (occ : OccIdx) (nidx : KeyIdx) (id : Nat) (c : FCons
 
 /-- Loop state step of `extendIdx` for an item selected by `sel`. -/
 def idxG {α : Type} (sel : α → Option (Nat × FConstr)) (a : α)
-    (r : MProd Nat (MProd KeyIdx OccIdx)) : MProd Nat (MProd KeyIdx OccIdx) :=
+    (r : OccIdx × KeyIdx × Nat) : OccIdx × KeyIdx × Nat :=
   match sel a with
-  | some p => ⟨r.1 + 1, (indexConstr r.2.2 r.2.1 p.1 p.2).2, (indexConstr r.2.2 r.2.1 p.1 p.2).1⟩
+  | some p => ⟨(indexConstr r.1 r.2.1 p.1 p.2).1, (indexConstr r.1 r.2.1 p.1 p.2).2, r.2.2 + 1⟩
   | none => r
 
 theorem idxG_fold {α : Type} (sel : α → Option (Nat × FConstr)) :
-    ∀ (L : List α) (r0 : MProd Nat (MProd KeyIdx OccIdx)),
-      (∀ v x, x ∈ (L.foldl (fun b a => idxG sel a b) r0).2.2.getD v #[] ↔
-        x ∈ r0.2.2.getD v #[] ∨ ∃ a ∈ L, ∃ c, sel a = some (x, c) ∧ ∃ l ∈ c.lits, l / 2 = v) ∧
+    ∀ (L : List α) (r0 : OccIdx × KeyIdx × Nat),
+      (∀ v x, x ∈ (L.foldl (fun b a => idxG sel a b) r0).1.getD v #[] ↔
+        x ∈ r0.1.getD v #[] ∨ ∃ a ∈ L, ∃ c, sel a = some (x, c) ∧ ∃ l ∈ c.lits, l / 2 = v) ∧
       (∀ k x, x ∈ (L.foldl (fun b a => idxG sel a b) r0).2.1.getD k #[] ↔
         x ∈ r0.2.1.getD k #[] ∨ ∃ a ∈ L, ∃ c, sel a = some (x, c) ∧ k = keyF c) := by
   intro L
@@ -1189,12 +1185,12 @@ theorem inv_extend_incr (db : Std.HashMap Nat FConstr) (n : Nat) (occ : OccIdx) 
     (u cnt : Nat) (h : IdxInvC db n occ nidx u) :
     IdxInvC db n
       ((List.range' u (n - u)).foldl
-        (fun b a => idxG (fun id => (db[id]?).map (fun c => (id, c))) a b) ⟨cnt, nidx, occ⟩).2.2
+        (fun b a => idxG (fun id => (db[id]?).map (fun c => (id, c))) a b) ⟨occ, nidx, cnt⟩).1
       ((List.range' u (n - u)).foldl
-        (fun b a => idxG (fun id => (db[id]?).map (fun c => (id, c))) a b) ⟨cnt, nidx, occ⟩).2.1
+        (fun b a => idxG (fun id => (db[id]?).map (fun c => (id, c))) a b) ⟨occ, nidx, cnt⟩).2.1
       n := by
   obtain ⟨hO, hK⟩ := idxG_fold (fun id => (db[id]?).map (fun c => (id, c)))
-    (List.range' u (n - u)) ⟨cnt, nidx, occ⟩
+    (List.range' u (n - u)) ⟨occ, nidx, cnt⟩
   have hsel : ∀ (a x : Nat) c, (db[a]?).map (fun c => (a, c)) = some (x, c) → x = a ∧ db[x]? = some c := by
     intro a x c hs
     cases ha : db[a]? with
@@ -1247,10 +1243,10 @@ the id counter covered. -/
 theorem inv_rebuild (db : Std.HashMap Nat FConstr) (n cnt : Nat)
     (hlt : ∀ (id : Nat) c, db[id]? = some c → id < n) :
     IdxInvC db n
-      (db.toList.foldl (fun b a => idxG (fun p => some p) a b) ⟨cnt, ∅, ∅⟩).2.2
-      (db.toList.foldl (fun b a => idxG (fun p => some p) a b) ⟨cnt, ∅, ∅⟩).2.1
+      (db.toList.foldl (fun b a => idxG (fun p => some p) a b) ⟨∅, ∅, cnt⟩).1
+      (db.toList.foldl (fun b a => idxG (fun p => some p) a b) ⟨∅, ∅, cnt⟩).2.1
       n := by
-  obtain ⟨hO, hK⟩ := idxG_fold (fun p : Nat × FConstr => some p) db.toList ⟨cnt, ∅, ∅⟩
+  obtain ⟨hO, hK⟩ := idxG_fold (fun p : Nat × FConstr => some p) db.toList ⟨∅, ∅, cnt⟩
   have hsel : ∀ (a : Nat × FConstr) x c, a ∈ db.toList → some a = some (x, c) → db[x]? = some c := by
     intro a x c ha hs
     simp only [Option.some.injEq] at hs
