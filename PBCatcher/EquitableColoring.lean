@@ -497,7 +497,6 @@ theorem checkEquitableColoring_spec (g : Graph)
     exact this hne
   · intro c hc
     have := hbalance c (List.mem_range.mpr hc)
-    simp only [] at this
     exact this
 
 /-- Provide a witness for equitable coloring
