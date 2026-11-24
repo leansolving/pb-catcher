@@ -304,7 +304,7 @@ private theorem countP_lt_of_witness {α : Type} {p q : α → Bool} : ∀ {l : 
       · simp [hpq a List.mem_cons_self hp]
     rcases List.mem_cons.mp hx with rfl | hx'
     · simp only [hqx, hpx]
-      simp only [Bool.false_eq_true, if_false, if_true]
+      simp only [Bool.false_eq_true, ite_false, ite_true]
       omega
     · have ih := countP_lt_of_witness hpq' ⟨x, hx', hqx, hpx⟩
       omega
@@ -682,7 +682,7 @@ theorem refl_of_goals {O : OrderData}
   obtain ⟨hηL, hηR⟩ := map_split hηLR (by simp [hp])
   have hag : (O.left ++ O.right ++ O.aux).map (applyValuation (sigmaRefl O) η) =
       (O.left ++ O.right ++ O.aux).map η := by
-    simp only [mapV_append, List.map_append]
+    simp only [mapV_append]
     have h1 : O.left.map (applyValuation (sigmaRefl O) η) = O.left.map η :=
       List.map_congr_left (fun x hx => applyValuation_zip_not_mem (hLd x hx))
     have h2 : O.right.map (applyValuation (sigmaRefl O) η) = O.right.map η := by
@@ -753,7 +753,7 @@ theorem trans_of_goals {O : OrderData} {w b c : List Nat}
   obtain ⟨hρL, hρR⟩ := map_split hρ2 (by simp [hp])
   -- agreements
   have ag1 : (O.left ++ O.right ++ O.aux).map ρ = (O.left ++ O.right ++ O.aux).map η₁ := by
-    simp only [mapV_append, List.map_append, hρL, hρR, hρA, h1L, h1R]
+    simp only [mapV_append, hρL, hρR, hρA, h1L, h1R]
   have ag2 : (O.left ++ O.right ++ O.aux).map (applyValuation (sigmaVWB O w b) ρ) =
       (O.left ++ O.right ++ O.aux).map η₂ := by
     unfold sigmaVWB
@@ -769,7 +769,7 @@ theorem trans_of_goals {O : OrderData} {w b c : List Nat}
   obtain ⟨hσ2R, hσ2A⟩ := map_split hσ2RA (by simp [mapV_length, hw, hwf.1])
   have ag3 : (O.left ++ O.right ++ O.aux).map (applyValuation (sigmaUWC O w c) ρ) =
       (O.left ++ O.right ++ O.aux).map η₃ := by
-    simp only [mapV_append, List.map_append] at hσ2A ⊢
+    simp only [mapV_append] at hσ2A ⊢
     rw [hσ2L, hσ2R, hσ2A, hρL, hρw, hρc, h3L, h3R]
   -- the five premise blocks
   have hS1 : ∀ g ∈ O.spec, g.sat ρ :=

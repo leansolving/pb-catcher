@@ -97,7 +97,7 @@ def resolveF (nf : FConstr) (fdb : Std.HashMap Nat FConstr) :
 theorem rupFHintConstrs_eq (nf : FConstr) (hints : List PBCatcher.RupHint)
     (fdb : Std.HashMap Nat FConstr) :
     rupFHintConstrs nf hints fdb = (resolveF nf fdb hints).map (fun l => l.toArray) := by
-  simp only [rupFHintConstrs, pure_bind]
+  simp only [rupFHintConstrs]
   rw [show (fun l : List FConstr => l.toArray) =
     fun l => (Array.mkEmpty hints.length : Array FConstr) ++ l.toArray by
       funext l; simp [Array.mkEmpty]]
@@ -288,16 +288,16 @@ theorem rel_set {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a) (l : Nat) :
       simp only [ByteArray.set!, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
       have hv' : l / 2 < asgn.data.size := hv
       by_cases hw : l / 2 = w
-      · simp only [hw, if_true]
+      · simp only [hw, ite_true]
         subst hw
-        simp only [hv', if_true, Option.getD_some, h.1 ▸ hv, and_self]
+        simp only [hv', ite_true, Option.getD_some, h.1 ▸ hv, and_self]
         simp only [decLit, PBCatcher.litOfCode, mod2_toUInt8]
         rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;> simp [hl, litPol, enc]
-      · simp only [hw, if_false, false_and]
+      · simp only [hw, ite_false, false_and]
         rw [← asgnGet_eq, h.2]
     · rename_i hv
       have : ¬ (l / 2 = w ∧ l / 2 < a.size) := by rw [← h.1]; omega
-      simp only [this, if_false]
+      simp only [this, ite_false]
       exact h.2 w
 
 /-! ### Unit propagation -/
@@ -336,25 +336,25 @@ theorem pass1_spec (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asg
     simp only [termAt]
     by_cases hf : litValP a (decLit c.lits[i]!) = some false
     · have hn : ¬ litValP a (decLit c.lits[i]!) = none := by rw [hf]; simp
-      simp only [hf, if_true, reduceCtorEq, and_false, if_false]
+      simp only [hf, ite_true, reduceCtorEq, and_false, ite_false]
       have := ih act0 m0
       exact ⟨by rw [this.1]; omega, this.2⟩
-    · simp only [hf, if_false]
+    · simp only [hf, ite_false]
       by_cases hn : litValP a (decLit c.lits[i]!) = none
       · by_cases hm : c.coeffs[i]! > m0
-        · simp only [hn, hm, and_self, if_true, and_true]
+        · simp only [hn, hm, and_self, ite_true, and_true]
           have := ih (act0 + c.coeffs[i]!) c.coeffs[i]!
           refine ⟨by rw [this.1]; omega, fun s => ?_⟩
           rw [this.2 s]
           by_cases hs : s < c.coeffs[i]!
           · simp [hs]
-          · simp only [hs, false_or, if_false]
+          · simp only [hs, false_or, ite_false]
             constructor
             · intro h'; exact Or.inr h'
             · intro h'; rcases h' with h' | h'
               · omega
               · exact h'
-        · simp only [hn, hm, and_false, if_false]
+        · simp only [hn, hm, and_false, ite_false]
           have := ih (act0 + c.coeffs[i]!) m0
           refine ⟨by rw [this.1]; omega, fun s => ?_⟩
           rw [this.2 s]
@@ -367,8 +367,8 @@ theorem pass1_spec (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asg
             · intro h'; rcases h' with h' | h'
               · exact Or.inl h'
               · exact Or.inl (by omega)
-          · simp only [hs, if_false, false_and]
-      · simp only [hn, false_and, if_false, and_false]
+          · simp only [hs, ite_false, false_and]
+      · simp only [hn, false_and, ite_false, and_false]
         have := ih (act0 + c.coeffs[i]!) m0
         exact ⟨by rw [this.1]; omega, this.2⟩
 
@@ -411,13 +411,13 @@ theorem p2Inv_set {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat}
   · intro w hw
     rw [setLit_get, decLit_var]
     have : l / 2 ≠ w := by intro he; subst he; exact hw h0
-    simp only [this, false_and, if_false]
+    simp only [this, false_and, ite_false]
     exact hI.2.1 w hw
   · intro w hw
     rw [setLit_get, decLit_var] at hw
     by_cases he : l / 2 = w
     · subst he; simp [h0]
-    · simp only [he, false_and, if_false] at hw
+    · simp only [he, false_and, ite_false] at hw
       simp only [List.mem_cons, Ne.symm he, false_or]
       exact hI.2.2 w hw
 
@@ -437,14 +437,14 @@ theorem p2Body_eq {c : FConstr} {slack : Nat} {a0 a : PAsgn} {asgn : ByteArray}
   simp only [p2Body]
   rw [rel_zero hI.1, rel_false hI.1]
   by_cases hs : slack < c.coeffs[i]!
-  · simp only [gt_iff_lt, hs, if_true]
+  · simp only [gt_iff_lt, hs, ite_true]
     by_cases hn : litValP a (decLit c.lits[i]!) = none
-    · simp only [hn, decide_true, if_true]
+    · simp only [hn, decide_true, ite_true]
       split <;> rfl
-    · simp only [hn, decide_false, Bool.false_eq_true, if_false]
+    · simp only [hn, decide_false, Bool.false_eq_true, ite_false]
       by_cases hm : c.lits[i]! / 2 ∈ sv <;>
       by_cases hf : litValP a (decLit c.lits[i]!) = some false <;> simp [hm, hf]
-  · simp only [gt_iff_lt, hs, if_false]
+  · simp only [gt_iff_lt, hs, ite_false]
 
 theorem pass2_spec (c : FConstr) (slack : Nat) (a0 : PAsgn) :
     ∀ (L : List Nat) (a : PAsgn) (asgn : ByteArray) (sv : List Nat), P2Inv a0 a asgn sv →
@@ -470,13 +470,13 @@ theorem pass2_spec (c : FConstr) (slack : Nat) (a0 : PAsgn) :
           intro h'
           exact h' (hI.2.1 _ h' ▸ hn)
         have h0' : litValP a0 (decLit c.lits[i]!) = none := (litValP_none_iff _ _).2 h0
-        simp only [hs, hn, h0', and_self, if_true, assignLits, Id.run_pure]
+        simp only [hs, hn, h0', and_self, ite_true, assignLits, Id.run_pure]
         exact ih _ _ _ (p2Inv_set hI _ h0)
       · have hget : a.get (c.lits[i]! / 2) ≠ none := by rwa [litValP_none_iff] at hn
         by_cases h0 : litValP a0 (decLit c.lits[i]!) = none
         · have hmem : c.lits[i]! / 2 ∈ sv :=
             (hI.2.2 _ hget).2 ((litValP_none_iff _ _).1 h0)
-          simp only [hs, h0, hn, hmem, and_self, and_true, if_true, if_false, assignLits]
+          simp only [hs, h0, hn, hmem, and_self, and_true, ite_true, ite_false, assignLits]
           cases hv : litValP a (decLit c.lits[i]!) with
           | none => exact absurd hv hn
           | some b =>
@@ -487,9 +487,9 @@ theorem pass2_spec (c : FConstr) (slack : Nat) (a0 : PAsgn) :
         · have hmem : c.lits[i]! / 2 ∉ sv := by
             intro hm
             exact h0 ((litValP_none_iff _ _).2 ((hI.2.2 _ hget).1 hm))
-          simp only [hs, h0, hn, hmem, and_false, if_true, if_false, Id.run_pure]
+          simp only [hs, h0, hn, hmem, and_false, ite_true, ite_false, Id.run_pure]
           exact ih a asgn sv hI
-    · simp only [hs, false_and, if_false, Id.run_pure]
+    · simp only [hs, false_and, ite_false, Id.run_pure]
       exact ih a asgn sv hI
 
 theorem zeroBytes_data (n : Nat) : (zeroBytes n).data = Array.replicate n 0 := by
@@ -556,7 +556,7 @@ theorem rupConflictF_eq (hs : Array FConstr) (n : Nat) (hwf : ∀ c ∈ hs.toLis
     rw [hpf]
     by_cases hlt : activeSum a0 T < c.degree
     · simp [hlt]
-    · simp only [hlt, if_false]
+    · simp only [hlt, ite_false]
       generalize activeSum a0 T - c.degree = s at h1 ⊢
       by_cases hgt : p.snd > s
       · have hne : forcedLits a0 s T ≠ [] := by
@@ -568,7 +568,7 @@ theorem rupConflictF_eq (hs : Array FConstr) (n : Nat) (hwf : ∀ c ∈ hs.toLis
         rw [hT] at h2
         generalize forIn (List.range' 0 c.lits.size) (⟨none, asgn0, []⟩ : P2State)
           (p2Body c s) = q at h2 ⊢
-        simp only [hgt, if_true]
+        simp only [hgt, ite_true]
         cases hfl : forcedLits a0 s T with
         | nil => exact absurd hfl hne
         | cons l ls =>
@@ -586,7 +586,7 @@ theorem rupConflictF_eq (hs : Array FConstr) (n : Nat) (hwf : ∀ c ∈ hs.toLis
           apply Classical.byContradiction
           intro h
           exact hgt ((h1.2 s).2 (Or.inr h))
-        simp only [hgt, if_false, hfl, Id.run_pure]
+        simp only [hgt, ite_false, hfl, Id.run_pure]
         exact ih _ _ hR hcs
 
 /-! ### Main theorem -/

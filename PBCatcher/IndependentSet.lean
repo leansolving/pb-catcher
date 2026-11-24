@@ -784,8 +784,8 @@ theorem countTrue_lt_const (a n : Nat) :
   | succ n ih =>
     rw [countTrue_succ, ih]
     rcases Nat.lt_or_ge n a with h | h
-    · rw [if_pos (by simpa using h)]; omega
-    · rw [if_neg (by simpa using h)]; omega
+    · rw [ite_eq_left (by simpa using h)]; omega
+    · rw [ite_eq_right (by simpa using h)]; omega
 
 /-- The objective `Σ_{i<n} x_{b+i}` counts the true variables in the block. -/
 theorem evalSum_posLits_shift (f : Valuation) (b n : Nat) :

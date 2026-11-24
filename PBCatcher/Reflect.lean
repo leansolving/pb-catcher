@@ -1314,7 +1314,7 @@ private theorem findValidCompPairIdx_go_some (terms : List Sat.PB.Term) (degree 
       have htq : terms[i + 1 + off] = rest[off] := by
         simp only [hrest, List.getElem_drop]
       have hbang : terms[i + 1 + off]! = terms[i + 1 + off] := getElem!_pos terms _ hq
-      simp only [List.get!Internal_eq_getElem!, hbang] at h
+      simp only [hbang] at h
       split at h
       · next hle =>
         simp only [Option.some.injEq, Prod.mk.injEq] at h
@@ -1360,7 +1360,7 @@ private theorem go_nodup : ∀ (fuel : Nat) (terms : List Sat.PB.Term) (degree :
     cases hzero : PBCatcher.findZeroIdx terms with
     | some idx =>
       rw [hzero] at h
-      simp only [reduceCtorEq, if_false, Nat.add_zero] at h
+      simp only [reduceCtorEq, ite_false, Nat.add_zero] at h
       have hidx : idx < terms.length := by
         unfold PBCatcher.findZeroIdx at hzero
         exact (List.findIdx?_eq_some_iff_getElem.mp hzero).1
@@ -1370,12 +1370,12 @@ private theorem go_nodup : ∀ (fuel : Nat) (terms : List Sat.PB.Term) (degree :
       rw [hlen]; split <;> omega
     | none =>
       rw [hzero] at h
-      simp only [if_true] at h
+      simp only [ite_true] at h
       cases hpair : PBCatcher.findValidCompPairIdx terms degree with
       | some pair =>
         obtain ⟨i, j⟩ := pair
         obtain ⟨hi, hj, hij, hlit, hle⟩ := findValidCompPairIdx_some terms degree i j hpair
-        simp only [dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit, dif_pos hle]
+        simp only [dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit, dite_eq_left hle]
         apply go_nodup n
         have hdecomp := list_two_point_decomp terms i j hi hj hij
         have hlen := congrArg List.length hdecomp
@@ -1391,7 +1391,7 @@ private theorem go_nodup : ∀ (fuel : Nat) (terms : List Sat.PB.Term) (degree :
             (terms[j].1 - min terms[i].1 terms[j].1, terms[i].2.negate) (by simp)
           simp only at h1 h2
           omega
-        rw [if_neg hz]
+        rw [ite_eq_right hz]
         simp only [List.length_append, List.length_cons] at hlen ⊢
         omega
       | none =>
@@ -1399,7 +1399,7 @@ private theorem go_nodup : ∀ (fuel : Nat) (terms : List Sat.PB.Term) (degree :
         | some pair =>
           obtain ⟨i, j⟩ := pair
           obtain ⟨hi, hj, hij, hlit⟩ := findLikeTermIdx_some terms i j hlike
-          simp only [dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit]
+          simp only [dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit]
           apply go_nodup n
           have hdecomp := list_two_point_decomp terms i j hi hj hij
           have hlen := congrArg List.length hdecomp
@@ -1977,7 +1977,7 @@ theorem propagateConstr_sound {a : PAsgn} {v : Valuation} {c : Constr}
   have hle := evalSum_le_activeSum he c.terms
   simp only [Constr.sat] at hc
   have hnc : ¬ activeSum a c.terms < c.degree := by omega
-  simp only [propagateConstr, hnc, if_false]
+  simp only [propagateConstr, hnc, ite_false]
   constructor
   · split <;> simp
   · intro ls hls l hl
@@ -2094,9 +2094,9 @@ private theorem resolveHints_implied (negConstr : Constr)
 theorem rupNegate_sat_of_not_sat (c : Constr) (v : Valuation)
     (h : ¬ c.sat v) : (rupNegate c).sat v := by
   by_cases hle : (PBCatcher.normalizeConstr c).degree ≤ (PBCatcher.normalizeConstr c).coeffSum
-  · simp only [rupNegate, hle, if_true]
+  · simp only [rupNegate, hle, ite_true]
     exact negate_sat_of_not_sat _ v hle fun hs => h (normalize_sat_rev c v hs)
-  · simp only [rupNegate, hle, if_false]
+  · simp only [rupNegate, hle, ite_false]
     exact Nat.zero_le _
 
 /-- Soundness of `rup`: if the propagation pass over the hint constraints
@@ -2194,7 +2194,7 @@ private theorem tsum_indicator_zero (l0 : Sat.PB.Literal) (c : Nat) :
     intro hn
     simp only [List.map_cons, List.mem_cons, not_or] at hn
     simp only [tsum]
-    rw [if_neg (fun h => hn.1 h.symm), tsum_indicator_zero l0 c rest hn.2]
+    rw [ite_eq_right (fun h => hn.1 h.symm), tsum_indicator_zero l0 c rest hn.2]
 
 private theorem tsum_indicator_le (l0 : Sat.PB.Literal) (c : Nat) :
     ∀ ts : List Sat.PB.Term, (ts.map Prod.snd).Nodup →
@@ -2206,9 +2206,9 @@ private theorem tsum_indicator_le (l0 : Sat.PB.Literal) (c : Nat) :
     simp only [tsum]
     by_cases hl : l = l0
     · subst hl
-      rw [if_pos rfl, tsum_indicator_zero l c rest hnd.1]
+      rw [ite_eq_left rfl, tsum_indicator_zero l c rest hnd.1]
       omega
-    · rw [if_neg hl]
+    · rw [ite_eq_right hl]
       have := tsum_indicator_le l0 c rest hnd.2
       omega
 
@@ -2253,7 +2253,7 @@ private theorem coeffOf_le_evalSum (v : Valuation) (l : Sat.PB.Literal) :
     simp only [Sat.PB.evalSum]
     by_cases heq : l' = l
     · subst heq
-      rw [if_pos (beq_self_eq_true l'), Option.some.injEq] at h
+      rw [ite_eq_left (beq_self_eq_true l'), Option.some.injEq] at h
       subst h
       rw [hl]; omega
     · have : (l' == l) = false := by simpa using heq
@@ -2281,8 +2281,8 @@ private theorem evalSum_le_cost (v : Valuation) (T : List Sat.PB.Term) (B : Nat)
           have htB := hT l t hc h1
           simp only [Option.getD_some, Nat.mul_one]
           by_cases hts : t < s
-          · rw [if_pos ⟨hts, htB⟩]; omega
-          · rw [if_neg (fun h => hts h.1)]; omega
+          · rw [ite_eq_left ⟨hts, htB⟩]; omega
+          · rw [ite_eq_right (fun h => hts h.1)]; omega
     omega
 
 /-- Soundness of the syntactic implication check, for a source with pairwise
@@ -2310,9 +2310,9 @@ theorem impliesSyntactic_sound (S T : Constr) (v : Valuation)
 theorem negTriv_sat_of_not_sat (c : Constr) (v : Valuation) (h : ¬ c.sat v) :
     (negTriv c).sat v := by
   by_cases hle : c.degree ≤ c.coeffSum
-  · simp only [negTriv, hle, if_true]
+  · simp only [negTriv, hle, ite_true]
     exact negate_sat_of_not_sat _ v hle h
-  · simp only [negTriv, hle, if_false]
+  · simp only [negTriv, hle, ite_false]
     exact Nat.zero_le _
 
 private theorem mem_evalSum_le (v : Valuation) (a : Nat) (l : Sat.PB.Literal) :
@@ -2488,8 +2488,8 @@ theorem processRedItems_sound
     · -- proofgoal with a closing id
       rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       cases hG : goalOf gid with
       | none => rw [hG] at h; cases h
@@ -2507,7 +2507,7 @@ theorem processRedItems_sound
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               have hGv : G.sat v := by
                 apply Classical.byContradiction
                 intro hn
@@ -2522,7 +2522,7 @@ theorem processRedItems_sound
                 rcases hpm with rfl | hpm
                 · exact hGv
                 · exact hp p hpm)
-            · rw [if_neg hcon] at h; cases h
+            · rw [ite_eq_right hcon] at h; cases h
     · -- every other item: an lstep runs at the top level of the subproof
       split at h
       · rename_i hl
@@ -2615,7 +2615,7 @@ theorem checkRedundance_sound
               (constrMatchNorm_sat _ _ w hpc.2 (hproved p hpm))
           · exact objGoalConstr_sound subst _ w
               (impliesSyntactic_sound _ _ w himp hnC (rupNegate_nodup C))
-      · rw [if_neg hok] at h; cases h
+      · rw [ite_eq_right hok] at h; cases h
 
 /-- A redundance check closed by `qed : cid` is an implication proof: the
 subproof derives a contradiction from the database plus `¬C`, so every
@@ -2681,8 +2681,8 @@ theorem processRedItems_nextId_le
     split at h
     · rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       cases hG : goalOf gid with
       | none => rw [hG] at h; cases h
@@ -2701,11 +2701,11 @@ theorem processRedItems_nextId_le
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               have h2 := ih _ _ fin proved' h
               simp only [] at h1 h2
               omega
-            · rw [if_neg hcon] at h; cases h
+            · rw [ite_eq_right hcon] at h; cases h
     · split at h
       · rename_i hl
         cases hx : execFn st [item] with
@@ -3126,7 +3126,7 @@ theorem checkSpecChain_sound
           rw [hs] at h
           dsimp only at h
           by_cases hsupp : (subst.all fun p => decide (p.1 ∈ aux)) = true
-          · rw [if_neg (by simp [hsupp])] at h
+          · rw [ite_eq_right (by simp [hsupp])] at h
             cases hchk : checkRedundance execFn st st.db st.db subst C items qedHint with
             | none => rw [hchk] at h; cases h
             | some fid =>
@@ -3171,7 +3171,7 @@ theorem checkSpecChain_sound
                         h _ (List.mem_append_right _ (List.mem_singleton.mpr rfl))⟩
                   · exact IdsBelowDb_insert hib (Nat.lt_succ_self _)
                       (by show st.nextId ≤ fid + 1; omega)
-          · rw [if_pos (by simpa using hsupp)] at h; cases h
+          · rw [ite_eq_left (by simpa using hsupp)] at h; cases h
 
 /-- Covered order-proof goals hold for every valuation satisfying the proved
 goals. -/
@@ -3213,7 +3213,7 @@ theorem checkOrderProof_sound
       (DBSatBy_mkDBRec hρ) (by simp)).2
     by_cases hcov : hashGoalsAllCovered proved 1 goals = true
     · exact hashGoalsAllCovered_sound proved ρ hpr 1 goals hcov
-    · rw [if_neg hcov] at h; cases h
+    · rw [ite_eq_right hcov] at h; cases h
 
 /-- Normalized substituted constraints hold where the substituted ones do. -/
 theorem substGoal_map_sat {σ : List (Nat × Sat.PB.SubstVal)} {cs : List Constr}
@@ -3311,12 +3311,12 @@ theorem findOrder_mem {name : String} {O : Sat.PB.Dominance.OrderData} :
   | (n, O') :: rest, h => by
     simp only [findOrder] at h
     by_cases hn : (n == name) = true
-    · rw [if_pos hn] at h
+    · rw [ite_eq_left hn] at h
       simp only [Option.some.injEq] at h
       subst h
       rw [beq_iff_eq] at hn; subst hn
       exact List.mem_cons_self
-    · rw [if_neg hn] at h
+    · rw [ite_eq_right hn] at h
       exact List.mem_cons_of_mem _ (findOrder_mem h)
 
 /-- A `load_order` loads a stored order with accepted literals, moves every
@@ -3339,13 +3339,13 @@ theorem loadOrderStep_spec (state : BoolCheckState) (name : String)
       rw [hz] at h
       dsimp only at h
       by_cases hok : loadOrderOk O z = true
-      · rw [if_pos hok] at h
+      · rw [ite_eq_left hok] at h
         simp only [Option.some.injEq] at h
         subst h
         simp only [loadOrderOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
           decide_eq_true_eq] at hok
         exact ⟨O, z, findOrder_mem hf, hok.1, hok.2, rfl⟩
-      · rw [if_neg hok] at h; cases h
+      · rw [ite_eq_right hok] at h; cases h
 
 /-- Subproof lemma: a sequence of `lstep`s keeps every valuation of the
 database (they derive implied constraints or delete). Used for `pbc`
@@ -3422,7 +3422,7 @@ theorem execStepsFuel_implied : ∀ (fuel : Nat)
               simp only [hparse] at hsteps
               by_cases himp : impliesSyntactic (PBCatcher.normalizeConstr S)
                   (PBCatcher.normalizeConstr T0) = true
-              · rw [if_pos himp] at hsteps
+              · rw [ite_eq_left himp] at hsteps
                 intro v hv
                 apply ih_rest _ hsteps v
                 apply DBSatBy_insert _ _ _ v hv
@@ -3430,7 +3430,7 @@ theorem execStepsFuel_implied : ∀ (fuel : Nat)
                   (normalize_sat S v (hv pid S
                     (by rwa [Std.HashMap.get?_eq_getElem?])))
                   (normalizeConstr_nodup S)
-              · rw [if_neg himp] at hsteps; simp at hsteps
+              · rw [ite_eq_right himp] at hsteps; simp at hsteps
       | pbc constr innerSteps resultId =>
         by_cases hany : innerSteps.any innerStepForbidden = true
         · simp [hany] at hsteps
@@ -3546,11 +3546,11 @@ theorem execStepsFuel_nextId_le : ∀ (fuel : Nat)
               simp only [hparse] at hsteps
               by_cases himp : impliesSyntactic (PBCatcher.normalizeConstr S)
                   (PBCatcher.normalizeConstr T0) = true
-              · rw [if_pos himp] at hsteps
+              · rw [ite_eq_left himp] at hsteps
                 have h1 := ih_rest _ hsteps
                 dsimp only at h1
                 omega
-              · rw [if_neg himp] at hsteps; simp at hsteps
+              · rw [ite_eq_right himp] at hsteps; simp at hsteps
       | pbc constr innerSteps resultId =>
         by_cases hany : innerSteps.any innerStepForbidden = true
         · simp [hany] at hsteps
@@ -3750,7 +3750,7 @@ theorem coreValidDB_erase_derived {O : Sat.PB.Dominance.OrderData}
     intro id c hid hget
     have hnot : id ∉ ids := fun hm => by rw [hnc id hm] at hid; cases hid
     exact hρ id c (HashSet_contains_erase_fold _ _ _ hid hnot)
-      (by rw [HashMap_get?_erase_fold, if_neg hnot]; exact hget))
+      (by rw [HashMap_get?_erase_fold, ite_eq_right hnot]; exact hget))
   exact ⟨ρ', DBSatBy_erase_fold db ids ρ' h1, h2, h3⟩
 
 /-- `load_order`: with every constraint in the core, reflexivity gives
@@ -4005,11 +4005,11 @@ theorem processGoalItems_sound
     split at h
     · rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       by_cases hs : strictId gid = true
-      · rw [if_pos hs] at h
+      · rw [ite_eq_left hs] at h
         cases hx : execFn { st with db := insertAll st.db st.nextId strictPrem, nextId := st.nextId + strictPrem.length } steps.toList with
         | none => rw [hx] at h; cases h
         | some fin' =>
@@ -4021,7 +4021,7 @@ theorem processGoalItems_sound
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               refine ih _ _ _ fin proved' contras' h v hv ⟨hp.1, ?_⟩
               intro pv hpv
               rcases List.mem_cons.mp hpv with rfl | hpv
@@ -4032,8 +4032,8 @@ theorem processGoalItems_sound
                 exact contra_unsat c v (by simpa [Constr.isContra] using hcon)
                   (hfin hid c (by rwa [Std.HashMap.get?_eq_getElem?]))
               · exact hp.2 pv hpv
-            · rw [if_neg hcon] at h; cases h
-      · rw [if_neg hs] at h
+            · rw [ite_eq_right hcon] at h; cases h
+      · rw [ite_eq_right hs] at h
         cases hG : goalOf gid with
         | none => rw [hG] at h; cases h
         | some G =>
@@ -4050,7 +4050,7 @@ theorem processGoalItems_sound
               rw [hc] at h
               simp only [] at h
               by_cases hcon : c.isContra = true
-              · rw [if_pos hcon] at h
+              · rw [ite_eq_left hcon] at h
                 refine ih _ _ _ fin proved' contras' h v hv ⟨?_, hp.2⟩
                 intro p hpm
                 rcases List.mem_cons.mp hpm with rfl | hpm
@@ -4063,7 +4063,7 @@ theorem processGoalItems_sound
                   exact contra_unsat c v (by simpa [Constr.isContra] using hcon)
                     (hfin hid c (by rwa [Std.HashMap.get?_eq_getElem?]))
                 · exact hp.1 p hpm
-              · rw [if_neg hcon] at h; cases h
+              · rw [ite_eq_right hcon] at h; cases h
     · split at h
       · rename_i hl
         cases hx : execFn st [item] with
@@ -4158,11 +4158,11 @@ theorem processGoalItems_nextId_le
     split at h
     · rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       by_cases hs : strictId gid = true
-      · rw [if_pos hs] at h
+      · rw [ite_eq_left hs] at h
         cases hx : execFn { st with db := insertAll st.db st.nextId strictPrem, nextId := st.nextId + strictPrem.length } steps.toList with
         | none => rw [hx] at h; cases h
         | some fin' =>
@@ -4175,12 +4175,12 @@ theorem processGoalItems_nextId_le
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               have h2 := ih _ _ _ fin proved' contras' h
               simp only [] at h1 h2
               omega
-            · rw [if_neg hcon] at h; cases h
-      · rw [if_neg hs] at h
+            · rw [ite_eq_right hcon] at h; cases h
+      · rw [ite_eq_right hs] at h
         cases hG : goalOf gid with
         | none => rw [hG] at h; cases h
         | some G =>
@@ -4198,11 +4198,11 @@ theorem processGoalItems_nextId_le
               rw [hc] at h
               simp only [] at h
               by_cases hcon : c.isContra = true
-              · rw [if_pos hcon] at h
+              · rw [ite_eq_left hcon] at h
                 have h2 := ih _ _ _ fin proved' contras' h
                 simp only [] at h1 h2
                 omega
-              · rw [if_neg hcon] at h; cases h
+              · rw [ite_eq_right hcon] at h; cases h
     · split at h
       · rename_i hl
         cases hx : execFn st [item] with
@@ -4731,10 +4731,10 @@ theorem leqProved_sat {proved : List (String × Constr × Option PBCatcher.Scope
   unfold leqProved at hp
   obtain ⟨q, hq, hqe⟩ := List.mem_filterMap.mp hp
   by_cases hk : provLeqOk q.2.2 = true
-  · rw [if_pos hk] at hqe
+  · rw [ite_eq_left hk] at hqe
     cases hqe
     exact h q hq hk
-  · rw [if_neg hk] at hqe; cases hqe
+  · rw [ite_eq_right hk] at hqe; cases hqe
 
 theorem mem_dbList_of_get? {db : Std.HashMap Nat Constr} {id : Nat} {c : Constr}
     (h : db.get? id = some c) : c ∈ dbList db := by
@@ -5532,14 +5532,14 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
             simp only [hparse] at hsteps
             by_cases himp : impliesSyntactic (PBCatcher.normalizeConstr S)
                 (PBCatcher.normalizeConstr T0) = true
-            · rw [if_pos himp] at hsteps
+            · rw [ite_eq_left himp] at hsteps
               refine himplied _ ?_ hsteps
               intro v hdb
               exact impliesSyntactic_sound _ _ v himp
                 (normalize_sat S v (hdb pid S
                   (by rwa [Std.HashMap.get?_eq_getElem?])))
                 (normalizeConstr_nodup S)
-            · rw [if_neg himp] at hsteps; simp at hsteps
+            · rw [ite_eq_right himp] at hsteps; simp at hsteps
     | pbc constr innerSteps resultId =>
       by_cases hany : innerSteps.any innerStepForbidden = true
       · simp [hany] at hsteps
@@ -5694,10 +5694,10 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
           have h1 := List.any_eq_true.mpr ⟨id, hm, hid⟩
           rw [hany] at h1; cases h1
         exact hρ id c (HashSet_contains_erase_fold _ _ _ hid hnot)
-          (by rw [HashMap_get?_erase_fold, if_neg hnot]; exact hget)
+          (by rw [HashMap_get?_erase_fold, ite_eq_right hnot]; exact hget)
     | delc ids =>
       by_cases hc : ((state.ord.isSome || state.s2c) && !allCore state) = true
-      · simp only [hc, if_true] at hsteps; simp at hsteps
+      · simp only [hc, ite_true] at hsteps; simp at hsteps
       · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hsteps
         apply ih_rest _ _ hsteps
         have hall : (state.ord.isSome || state.s2c) = true → allCore state = true := by
@@ -5732,7 +5732,7 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
           Sat.PB.Dominance.leq_refl hgo.refl hz ρ, Int.le_refl _⟩
     | core ids =>
       by_cases hc : ids.all state.db.contains = true
-      · simp only [hc, if_true] at hsteps
+      · simp only [hc, ite_true] at hsteps
         apply ih_rest _ _ hsteps
         exact ⟨hinv.1, hinv.2.1, fun hs ρ hρ => hci hs ρ (CoreSatBy_mono
           (fun id hid => HashSet_contains_insert_fold _ _ _ (Or.inl hid)) hρ),
@@ -6186,14 +6186,14 @@ theorem conclusionClaim_sound (s : BoolCheckState) (hinv : StateInv s)
       · cases hb : s.best with
         | none =>
           simp only [conclusionClaim, BoolCheckState.conclCtx, hc, hcon, hb,
-            if_true, Option.some.injEq] at h
+            ite_true, Option.some.injEq] at h
           subst h
           exact formulaUnsat_of_forall (StateInv_unsat hinv hb hc hcon)
         | some b => simp [conclusionClaim, BoolCheckState.conclCtx, hc, hcon, hb] at h
       · simp [conclusionClaim, hc, hcon] at h
   | conclusionSat lits =>
     by_cases hs : satOk s.origConstrs s.objective s.bestWit lits = true
-    · simp only [conclusionClaim, BoolCheckState.conclCtx, hs, if_true,
+    · simp only [conclusionClaim, BoolCheckState.conclCtx, hs, ite_true,
         Option.some.injEq] at h
       subst h
       simp only [Claim.holds, formulaSatisfiable]
@@ -6254,11 +6254,11 @@ theorem proofClaim?_sound (constrs : Array Constr) (numVars : Nat)
       | some (o, step) =>
         simp only [hlast] at h
         by_cases ho : outputClaimOk s.conclCtx o = true
-        · rw [if_pos ho] at h
+        · rw [ite_eq_left ho] at h
           rw [← hF'] at h
           rw [← hF', ← hO', ← hOff']
           exact conclusionClaim_sound s hinv step claim h
-        · rw [if_neg ho] at h
+        · rw [ite_eq_right ho] at h
           cases h
       | none => simp [hlast] at h
     | none => simp [hexec] at h

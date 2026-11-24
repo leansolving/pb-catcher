@@ -163,9 +163,9 @@ theorem tb_idx (c : FConstr) (L : Nat) (hL : ∀ k, k < c.coeffs.size → c.lits
       by_cases he : c.lits[k]! = l
       · subst he
         right
-        rw [if_pos ⟨rfl, by rw [h1]; exact hL k (by omega)⟩]
+        rw [ite_eq_left ⟨rfl, by rw [h1]; exact hL k (by omega)⟩]
         refine ⟨by omega, by omega, rfl⟩
-      · rw [if_neg (fun h => he h.1)]
+      · rw [ite_eq_right (fun h => he h.1)]
         rcases h2 l hl with ⟨e1, e2⟩ | ⟨e1, e2, e3⟩
         · left
           refine ⟨e1, fun j hj1 hj2 => ?_⟩
@@ -191,8 +191,8 @@ theorem tb_rem0 (c : FConstr) :
       refine ⟨by simp [h1]; omega, fun j hj1 hj2 => ?_⟩
       rw [natArr_getElem!_push]
       by_cases hjk : j = k
-      · subst hjk; rw [if_neg (by omega), if_pos (by omega)]
-      · rw [if_pos (by omega)]; exact h2 j hj1 (by omega))
+      · subst hjk; rw [ite_eq_right (by omega), ite_eq_left (by omega)]
+      · rw [ite_eq_left (by omega)]; exact h2 j hj1 (by omega))
   by_cases hs : c.split ≤ c.coeffs.size
   · rw [show c.split + (c.coeffs.size - c.split) = c.coeffs.size by omega] at H
     exact H
@@ -258,7 +258,7 @@ theorem twoScanPos_ok (c : FConstr) (l : Nat) :
     intro hs _
     right
     simp only
-    rw [twoScanPos, dif_pos hj, if_pos he]
+    rw [twoScanPos, dite_eq_left hj, ite_eq_left he]
     exact ⟨hs, hj, by simpa using he⟩
   | case2 j hj he ih =>
     intro hs hpre
@@ -269,13 +269,13 @@ theorem twoScanPos_ok (c : FConstr) (l : Nat) :
       · exact hpre q h1 (by omega))
     unfold LookOk at this ⊢
     simp only at this ⊢
-    rw [twoScanPos, dif_pos hj, if_neg he]
+    rw [twoScanPos, dite_eq_left hj, ite_eq_right he]
     exact this
   | case3 j hj =>
     intro _ hpre
     left
     simp only
-    rw [twoScanPos, dif_neg hj]
+    rw [twoScanPos, dite_eq_right hj]
     exact ⟨rfl, fun q h1 h2 => hpre q h1 (by omega)⟩
 
 theorem twoScan_lookSpec (c : FConstr) :
@@ -403,7 +403,7 @@ theorem merge_two_aux : ∀ (n : Nat) (A B : List Term), B.length = n → (A.map
             have := nodup_getElem_inj hA (i := k) (j := s0) (by simpa using hk2)
               (by simpa using hs0) (by simpa using e.trans hs0t.symm)
             omega
-          rw [sumOf_append, sumOf_cons, sumOf_nil, if_neg (Ne.symm hne)]
+          rw [sumOf_append, sumOf_cons, sumOf_nil, ite_eq_right (Ne.symm hne)]
           simp
     · have hf : (A.map (fun t => (t.1 + sumOf t.2 B, t.2)) ++
           B.filter (fun t => !((A.map (·.2)).contains t.2))).findIdx? (fun u => u.2 == t.2) =
@@ -427,7 +427,7 @@ theorem merge_two_aux : ∀ (n : Nat) (A B : List Term), B.length = n → (A.map
       · apply List.map_congr_left
         intro u hu
         have : u.2 ≠ t.2 := fun e => htA (e ▸ List.mem_map_of_mem hu)
-        rw [sumOf_append, sumOf_cons, sumOf_nil, if_neg (Ne.symm this)]
+        rw [sumOf_append, sumOf_cons, sumOf_nil, ite_eq_right (Ne.symm this)]
         simp
       · simp [htA]
 
@@ -447,10 +447,10 @@ theorem filter_eq_single (L : List Nat) (hL : L.Nodup) (P : Nat → Bool) (x0 : 
     by_cases hx : P x = true
     · have := huniq x (List.mem_cons_self ..) hx
       subst this
-      rw [List.filter_cons, if_pos hx, List.filter_eq_nil_iff.mpr]
+      rw [List.filter_cons, ite_eq_left hx, List.filter_eq_nil_iff.mpr]
       intro y hy hPy
       exact hL.1 (huniq y (List.mem_cons_of_mem _ hy) hPy ▸ hy)
-    · rw [List.filter_cons, if_neg hx]
+    · rw [List.filter_cons, ite_eq_right hx]
       have hx0' : x0 ∈ L := by
         rcases List.mem_cons.mp hx0 with h | h
         · subst h; exact absurd hP0 hx
@@ -645,7 +645,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
           rw [Pd1 j hj1 hj2 (fun p' hp' e => absurd (e.trans hj3) (hprev p' hp').2), hVj]
         have hbj : c.coeffs[j]! ≠ 0 := hb2.1 j hj1 hj2
         have hkj : k < j := by omega
-        simp only [hremj, hidxl, bne_self_eq_false, Bool.false_eq_true, if_false]
+        simp only [hremj, hidxl, bne_self_eq_false, Bool.false_eq_true, ite_false]
         split
         · left; exact ⟨_, rfl, rfl⟩
         · rename_i hnb
@@ -680,12 +680,12 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
             rw [natArr_getElem!_set!]
             by_cases hpj : p = j
             · subst hpj; simp [Prs]; omega
-            · rw [if_neg (by omega), if_neg hpj]
+            · rw [ite_eq_right (by omega), ite_eq_right hpj]
           have Pa' : ∀ p, k + 1 ≤ p → p < c.split →
               ((V.set! k (c.coeffs[k]! - min c.coeffs[k]! c.coeffs[j]!)).set! j
                 (c.coeffs[j]! - min c.coeffs[k]! c.coeffs[j]!))[p]! = c.coeffs[p]! := by
             intro p hp1 hp2
-            rw [hV', if_neg (by omega), if_neg (by omega)]
+            rw [hV', ite_eq_right (by omega), ite_eq_right (by omega)]
             exact Pa p (by omega) hp2
           have Pb' : ∀ p, c.split ≤ p → p < c.coeffs.size →
               (∀ p', p' < k + 1 → c.lits[p']! ≠ c.lits[p]! ^^^ 1) →
@@ -695,13 +695,13 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
             by_cases hpj : p = j
             · subst hpj
               exact absurd (by rw [hj3, xor_xor_one]) (hpre k (by omega))
-            · rw [hV', if_neg hpj, if_neg (by omega)]
+            · rw [hV', ite_eq_right hpj, ite_eq_right (by omega)]
               exact Pb p hp1 hp2 (fun p' hp' => hpre p' (by omega))
           have hVlt : ∀ p', p' < k →
               ((V.set! k (c.coeffs[k]! - min c.coeffs[k]! c.coeffs[j]!)).set! j
                 (c.coeffs[j]! - min c.coeffs[k]! c.coeffs[j]!))[p']! = V[p']! := by
             intro p' hp'
-            rw [hV', if_neg (by omega), if_neg (by omega)]
+            rw [hV', ite_eq_right (by omega), ite_eq_right (by omega)]
           have Pd1' : ∀ p, c.split ≤ p → p < c.coeffs.size →
               (∀ p', p' < k + 1 → c.lits[p']! = c.lits[p]! →
                 ((V.set! k (c.coeffs[k]! - min c.coeffs[k]! c.coeffs[j]!)).set! j
@@ -712,8 +712,8 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
             intro p hp1 hp2 hpre
             rw [hrem' p hp1 hp2, hV']
             by_cases hpj : p = j
-            · rw [if_pos hpj, if_pos hpj]
-            · rw [if_neg hpj, if_neg hpj, if_neg (by omega)]
+            · rw [ite_eq_left hpj, ite_eq_left hpj]
+            · rw [ite_eq_right hpj, ite_eq_right hpj, ite_eq_right (by omega)]
               exact Pd1 p hp1 hp2 (fun p' hp' e => by
                 rw [← hVlt p' hp']; exact hpre p' (by omega) e)
           have Pd2' : ∀ p, c.split ≤ p → p < c.coeffs.size → ∀ p', p' < k + 1 →
@@ -728,7 +728,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
             · have hpj : p ≠ j := by
                 intro hpj; subst hpj
                 exact (hprev p' (by omega)).2 (e.trans hj3)
-              rw [hrem' p hp1 hp2, if_neg hpj]
+              rw [hrem' p hp1 hp2, ite_eq_right hpj]
               exact Pd2 p hp1 hp2 p' (by omega) e (by rw [← hVlt p' (by omega)]; exact hv)
           have Prs' : (rem.set! (j - c.split)
               (c.coeffs[j]! - min c.coeffs[k]! c.coeffs[j]!)).size = c.coeffs.size - c.split := by
@@ -746,12 +746,12 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
             by_cases hpk : p = k
             · subst hpk
               intro e
-              rw [hV', if_neg (by omega), if_pos rfl] at hvp
+              rw [hV', ite_eq_right (by omega), ite_eq_left rfl] at hvp
               by_cases hqs : q < c.split
               · exact hlater q (by omega) hqs e
               · have := hjuniq q (by omega) hq e
                 subst this
-                rw [hV', if_pos rfl] at hvq
+                rw [hV', ite_eq_left rfl] at hvq
                 omega
             · exact Pg p q (by omega) hpq hq (fun h => hvp (by have := hle' p; omega))
                 (fun h => hvq (by have := hle' q; omega))
@@ -759,19 +759,19 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
           have hV'k : ((V.set! k (c.coeffs[k]! - min c.coeffs[k]! c.coeffs[j]!)).set! j
               (c.coeffs[j]! - min c.coeffs[k]! c.coeffs[j]!))[k]! =
               c.coeffs[k]! - min c.coeffs[k]! c.coeffs[j]! := by
-            rw [hV', if_neg (by omega), if_pos rfl]
+            rw [hV', ite_eq_right (by omega), ite_eq_left rfl]
           split
           · rename_i hpos
             obtain ⟨e1, e2⟩ := decA_push2 outC outL
               (c.coeffs[k]! - min c.coeffs[k]! c.coeffs[j]!) c.lits[k]! Po1
             refine ⟨rfl, _, by simp [hVs], Pa', Pb', Pd1', Pd2', Prs',
               hR.trans Pf, Pg', e1, ?_⟩
-            rw [e2, Po2, out_step V _ c.lits k (mcoef c look) hVlt, hV'k, if_pos (by omega), hmk]
+            rw [e2, Po2, out_step V _ c.lits k (mcoef c look) hVlt, hV'k, ite_eq_left (by omega), hmk]
             simp
           · rename_i hpos
             refine ⟨rfl, _, by simp [hVs], Pa', Pb', Pd1', Pd2', Prs',
               hR.trans Pf, Pg', Po1, ?_⟩
-            rw [Po2, out_step V _ c.lits k (mcoef c look) hVlt, hV'k, if_neg (by omega)]
+            rw [Po2, out_step V _ c.lits k (mcoef c look) hVlt, hV'k, ite_eq_right (by omega)]
 
             simp
       · -- no complement of literal k in the second block
@@ -809,7 +809,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
             have hjuniq : ∀ q, c.split ≤ q → q < c.coeffs.size → c.lits[q]! = c.lits[k]! →
                 q = look (c.lits[k]!) := fun q h1 h2 h3 => (look_unique (hI k hk).1 hb2 h1 h2 h3).symm
             have hmk : mcoef c look k = c.coeffs[look (c.lits[k]!)]! := by
-              unfold mcoef; rw [if_pos hMg']
+              unfold mcoef; rw [ite_eq_left hMg']
             generalize hJ : look (c.lits[k]!) = j at hj1 hj2 hj3 hjuniq hmk ⊢
             have hVj : V[j]! = c.coeffs[j]! :=
               Pb j hj1 hj2 (fun p' hp' => by rw [hj3]; exact (hprev p' hp').2)
@@ -825,25 +825,25 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
               rw [natArr_getElem!_set!]
               by_cases hpj : p = j
               · subst hpj; simp [Prs]; omega
-              · rw [if_neg (by omega), if_neg hpj]
+              · rw [ite_eq_right (by omega), ite_eq_right hpj]
             refine ⟨rfl, V, hVs, Pa', Pb', ?_, ?_, by rw [natArr_size_set!, Prs], Pf, Pg', e1, ?_⟩
             · intro p hp1 hp2 hpre
               rw [hrem' p hp1 hp2]
               by_cases hpj : p = j
               · subst hpj
                 exact absurd (hpre k (by omega) hj3.symm) (by rw [hVk]; exact hak)
-              · rw [if_neg hpj]
+              · rw [ite_eq_right hpj]
                 exact Pd1 p hp1 hp2 (fun p' hp' e => hpre p' (by omega) e)
             · intro p hp1 hp2 p' hp' e hv
               rw [hrem' p hp1 hp2]
               by_cases hpj : p = j
-              · rw [if_pos hpj]
-              · rw [if_neg hpj]
+              · rw [ite_eq_left hpj]
+              · rw [ite_eq_right hpj]
                 by_cases hpk : p' = k
                 · subst hpk; exact absurd (hjuniq p hp1 hp2 e.symm) hpj
                 · exact Pd2 p hp1 hp2 p' (by omega) e hv
             · rw [e2, Po2, out_step V V c.lits k (mcoef c look) (fun _ _ => rfl), hVk,
-                if_pos hak, hmk, hremj]
+                ite_eq_left hak, hmk, hremj]
           · -- no second-block term with the same literal
             rename_i hMg
             have hMg' : look (c.lits[k]!) = c.coeffs.size := by simpa using hMg
@@ -862,7 +862,7 @@ theorem twoBlocksLook_eq (look : Nat → Nat) (c : FConstr) (hwf : FWF c) (_h0 :
               · subst hpk; exact absurd e.symm (hnolk p hp1 hp2)
               · exact Pd2 p hp1 hp2 p' (by omega) e hv
             · rw [e2, Po2, out_step V V c.lits k (mcoef c look) (fun _ _ => rfl), hVk,
-                if_pos hak, hmk]
+                ite_eq_left hak, hmk]
               simp
         · rename_i hneg
           exact absurd (Nat.pos_of_ne_zero hak) hneg

@@ -211,7 +211,7 @@ theorem forIn_allTrue {α : Type} (g : α → Bool) (f : α → Bool → Id (For
     simp only [List.forIn_cons, hf, List.all_cons]
     cases g a
     · rfl
-    · simp only [if_true, pure_bind, Bool.true_and]; exact ih
+    · simp only [ite_true, pure_bind, Bool.true_and]; exact ih
 
 /-! ### Keys and `constrMatchNorm` -/
 
@@ -450,22 +450,22 @@ theorem foldl_first
     by_cases hw : w = v
     · subst hw
       by_cases hc : m.contains w = true
-      · simp only [hc, if_true]
+      · simp only [hc, ite_true]
         rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at hc
         obtain ⟨x, hx⟩ := hc
         rw [hx]; rfl
-      · simp only [hc, Bool.false_eq_true, if_false, Std.HashMap.getElem?_insert_self,
-          beq_self_eq_true, if_true]
+      · simp only [hc, Bool.false_eq_true, ite_false, Std.HashMap.getElem?_insert_self,
+          beq_self_eq_true, ite_true]
         rw [Std.HashMap.contains_eq_isSome_getElem?] at hc
         cases h : m[w]? with
         | none => rfl
         | some _ => rw [h] at hc; simp at hc
     · have hwv : (w == v) = false := by simp [hw]
-      simp only [hwv, Bool.false_eq_true, if_false]
+      simp only [hwv, Bool.false_eq_true, ite_false]
       split
       · rfl
       · rw [Std.HashMap.getElem?_insert]
-        simp only [hwv, Bool.false_eq_true, if_false]
+        simp only [hwv, Bool.false_eq_true, ite_false]
 
 theorem lookupSubst_key_mem {subst : List (Nat × Sat.PB.SubstVal)} {v : Nat} {sv : Sat.PB.SubstVal}
     (h : Sat.PB.lookupSubst subst v = some sv) : ∃ sv', (v, sv') ∈ subst := by
@@ -477,7 +477,7 @@ theorem lookupSubst_key_mem {subst : List (Nat × Sat.PB.SubstVal)} {v : Nat} {s
     by_cases hw : w = v
     · subst hw; exact ⟨sw, List.mem_cons_self ..⟩
     · have hwv : (w == v) = false := by simp [hw]
-      simp only [hwv, Bool.false_eq_true, if_false] at h
+      simp only [hwv, Bool.false_eq_true, ite_false] at h
       obtain ⟨sv', hm⟩ := ih h
       exact ⟨sv', List.mem_cons_of_mem _ hm⟩
 
@@ -544,12 +544,12 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
           (candOkF subst nC goalDb lookupDb goalOk nidx proved)) = true
       · left
         refine ⟨hall, X.run.snd, key2.2 hall, ?_⟩
-        simp only [hall, if_true] at key2
+        simp only [hall, ite_true] at key2
         rw [id_bind, key2.1]
       · right
         simp only [Bool.not_eq_true] at hall
         refine ⟨hall, X.run.snd, ?_⟩
-        simp only [hall, Bool.false_eq_true, if_false] at key2
+        simp only [hall, Bool.false_eq_true, ite_false] at key2
         rw [id_bind, key2.1]
     · intro id s hs
       simp only []
@@ -563,8 +563,8 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
         · exact hs x hx
       by_cases hc : s.contains id = true
       · left
-        exact ⟨hs id hc, s, hs, by simp only [hc, if_true]⟩
-      · simp only [hc, Bool.false_eq_true, if_false, pure_bind]
+        exact ⟨hs id hc, s, hs, by simp only [hc, ite_true]⟩
+      · simp only [hc, Bool.false_eq_true, ite_false]
         cases hg : goalOk id with
         | false =>
           have hP : candOkF subst nC goalDb lookupDb goalOk nidx proved id = true := by
@@ -572,7 +572,7 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
           left
           exact ⟨hP, s.insert id, fun x hx => hins x hx hP, by simp⟩
         | true =>
-          simp only [Bool.not_true, Bool.false_eq_true, if_false]
+          simp only [Bool.not_true, Bool.false_eq_true, ite_false]
           cases hdb : goalDb[id]? with
           | none =>
             have hP : candOkF subst nC goalDb lookupDb goalOk nidx proved id = true := by
@@ -593,7 +593,7 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
                 rfl
               · simp only [Bool.not_eq_true] at hall
                 rw [id_bind, hYv, hall]
-                simp only [Bool.false_eq_true, if_false]
+                simp only [Bool.false_eq_true, ite_false]
                 cases hok : dbGoalOkF subst nC lookupDb nidx proved c with
                 | true =>
                   have hP : candOkF subst nC goalDb lookupDb goalOk nidx proved id = true := by
@@ -602,7 +602,7 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
                   left
                   refine ⟨hP, s.insert id, fun x hx => hins x hx hP, ?_⟩
                   unfold dbGoalOkF at hok
-                  simp only [hok, Bool.not_true, Bool.false_eq_true, if_false]
+                  simp only [hok, Bool.not_true, Bool.false_eq_true, ite_false]
                 | false =>
                   have hP : candOkF subst nC goalDb lookupDb goalOk nidx proved id = false := by
                     simp only [candOkF, hg, hdb, hall, hok, Bool.not_true,
@@ -610,7 +610,7 @@ theorem dbGoalsCoveredF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Const
                   right
                   refine ⟨hP, s.insert id, ?_⟩
                   unfold dbGoalOkF at hok
-                  simp only [hok, Bool.not_false, if_true]
+                  simp only [hok, Bool.not_false, ite_true]
             · intro l
               rw [foldl_first _ (fun _ _ => rfl) subst ∅ (l / 2)]
               simp only [Std.HashMap.getElem?_empty, Option.none_or]
@@ -680,12 +680,12 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
           (candOkDomF subst nC goalDb lookupDb goalOk nidx proved)) = true
       · left
         refine ⟨hall, X.run.snd, key2.2 hall, ?_⟩
-        simp only [hall, if_true] at key2
+        simp only [hall, ite_true] at key2
         rw [id_bind, key2.1]
       · right
         simp only [Bool.not_eq_true] at hall
         refine ⟨hall, X.run.snd, ?_⟩
-        simp only [hall, Bool.false_eq_true, if_false] at key2
+        simp only [hall, Bool.false_eq_true, ite_false] at key2
         rw [id_bind, key2.1]
     · intro id s hs
       simp only []
@@ -699,8 +699,8 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
         · exact hs x hx
       by_cases hc : s.contains id = true
       · left
-        exact ⟨hs id hc, s, hs, by simp only [hc, if_true]⟩
-      · simp only [hc, Bool.false_eq_true, if_false, pure_bind]
+        exact ⟨hs id hc, s, hs, by simp only [hc, ite_true]⟩
+      · simp only [hc, Bool.false_eq_true, ite_false]
         cases hg : goalOk id with
         | false =>
           have hP : candOkDomF subst nC goalDb lookupDb goalOk nidx proved id = true := by
@@ -708,7 +708,7 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
           left
           exact ⟨hP, s.insert id, fun x hx => hins x hx hP, by simp⟩
         | true =>
-          simp only [Bool.not_true, Bool.false_eq_true, if_false]
+          simp only [Bool.not_true, Bool.false_eq_true, ite_false]
           cases hdb : goalDb[id]? with
           | none =>
             have hP : candOkDomF subst nC goalDb lookupDb goalOk nidx proved id = true := by
@@ -729,7 +729,7 @@ theorem dbGoalsCoveredDomF_loop (subst : List (Nat × Sat.PB.SubstVal)) (nC : Co
                 rfl
               · simp only [Bool.not_eq_true] at hall
                 rw [id_bind, hYv, hall]
-                simp only [Bool.false_eq_true, if_false]
+                simp only [Bool.false_eq_true, ite_false]
                 split
                 · rename_i hno
                   have hok : dbGoalOkDomF subst nC goalDb lookupDb goalOk nidx proved c = false := by
@@ -1029,10 +1029,10 @@ theorem mem_alter_occ (o : OccIdx) (w id v x : Nat) :
   rw [Std.HashMap.getD_alter]
   by_cases hw : w = v
   · subst hw
-    simp only [beq_self_eq_true, if_true, mem_altF_getD, Std.HashMap.getD_eq_getD_getElem?,
+    simp only [beq_self_eq_true, ite_true, mem_altF_getD, Std.HashMap.getD_eq_getD_getElem?,
       and_true]
   · have : (w == v) = false := by simp [hw]
-    simp only [this, Bool.false_eq_true, if_false, hw, and_false, or_false]
+    simp only [this, Bool.false_eq_true, ite_false, hw, and_false, or_false]
 
 theorem mem_fold_occ (id v x : Nat) :
     ∀ (L : List Nat) (o : OccIdx),
@@ -1080,10 +1080,10 @@ theorem mem_indexConstr_key (occ : OccIdx) (nidx : KeyIdx) (id : Nat) (c : FCons
   rw [Std.HashMap.getD_alter]
   by_cases hk : keyF c = k
   · subst hk
-    simp only [beq_self_eq_true, if_true, Option.getD_some, Array.mem_push,
+    simp only [beq_self_eq_true, ite_true, Option.getD_some, Array.mem_push,
       Std.HashMap.getD_eq_getD_getElem?, and_true]
   · have : (keyF c == k) = false := by simp [hk]
-    simp only [this, Bool.false_eq_true, if_false]
+    simp only [this, Bool.false_eq_true, ite_false]
     constructor
     · exact Or.inl
     · rintro (h | ⟨_, rfl⟩)
@@ -1291,7 +1291,7 @@ theorem extendIdx_spec (st : FBoolCheckState) (h : IdxInv st) :
   unfold FBoolCheckState.extendIdx
   by_cases h1 : st.idxUpTo = st.nextId
   · have h1' : (st.idxUpTo == st.nextId) = true := by simp [h1]
-    simp only [h1', if_true]
+    simp only [h1', ite_true]
     refine ⟨⟨st.occIdx, st.normIdx, st.idxCount, ?_⟩, h⟩
     show st = _
     cases st
@@ -1299,14 +1299,14 @@ theorem extendIdx_spec (st : FBoolCheckState) (h : IdxInv st) :
     subst h1
     rfl
   · have h1' : (st.idxUpTo == st.nextId) = false := by simp [h1]
-    simp only [h1', Bool.false_eq_true, if_false, pure_bind]
+    simp only [h1', Bool.false_eq_true, ite_false]
     by_cases hr : (st.idxUpTo == 0 || decide (st.idxCount > 2 * st.db.size + 1024)) = true
-    · simp only [hr, if_true, Std.HashMap.forIn_eq_forIn_toList]
+    · simp only [hr, ite_true, Std.HashMap.forIn_eq_forIn_toList]
       rw [forIn_Id_yield _ _ _ (fun a b => idxG (fun p => some p) a b) ?hy1]
       · simp only [pure_bind, Id.run_pure]
         exact ⟨⟨_, _, _, rfl⟩, inv_rebuild st.db st.nextId 0 h.db_lt⟩
       · intro a b; rfl
-    · simp only [hr, Bool.false_eq_true, if_false, Std.Legacy.Range.forIn_eq_forIn_range',
+    · simp only [hr, Bool.false_eq_true, ite_false, Std.Legacy.Range.forIn_eq_forIn_range',
         Std.Legacy.Range.size, Nat.add_sub_cancel, Nat.div_one]
       rw [forIn_Id_yield _ _ _
         (fun a b => idxG (fun id => (st.db[id]?).map (fun c => (id, c))) a b) ?hy2]
@@ -1719,7 +1719,7 @@ theorem extendIdx_shape (st : FBoolCheckState) :
   unfold FBoolCheckState.extendIdx
   by_cases h1 : st.idxUpTo = st.nextId
   · have h1' : (st.idxUpTo == st.nextId) = true := by simp [h1]
-    simp only [h1', if_true]
+    simp only [h1', ite_true]
     refine ⟨st.occIdx, st.normIdx, st.idxCount, ?_⟩
     show st = _
     cases st
@@ -1727,11 +1727,11 @@ theorem extendIdx_shape (st : FBoolCheckState) :
     subst h1
     rfl
   · have h1' : (st.idxUpTo == st.nextId) = false := by simp [h1]
-    simp only [h1', Bool.false_eq_true, if_false, pure_bind]
+    simp only [h1', Bool.false_eq_true, ite_false]
     by_cases hr : (st.idxUpTo == 0 || decide (st.idxCount > 2 * st.db.size + 1024)) = true
-    · simp only [hr, if_true]
+    · simp only [hr, ite_true]
       exact ⟨_, _, _, rfl⟩
-    · simp only [hr, Bool.false_eq_true, if_false]
+    · simp only [hr, Bool.false_eq_true, ite_false]
       exact ⟨_, _, _, rfl⟩
 
 @[simp] theorem extendIdx_nextId (st : FBoolCheckState) : st.extendIdx.nextId = st.nextId := by

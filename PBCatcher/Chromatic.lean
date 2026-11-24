@@ -200,7 +200,7 @@ def colorVal (n k c' : Nat) (col : Nat → Nat) : Valuation := fun i =>
 
 theorem colorVal_x {n k c' v a : Nat} (col : Nat → Nat) (hv : v < n) (ha : a < k) :
     colorVal n k c' col (v * k + a) = decide (col v = a) := by
-  simp only [colorVal, if_pos (idx_lt hv ha), idx_div ha, idx_mod ha]
+  simp only [colorVal, ite_eq_left (idx_lt hv ha), idx_div ha, idx_mod ha]
 
 theorem colorVal_y {n k c' : Nat} (col : Nat → Nat) (a : Nat) :
     colorVal n k c' col (n * k + a) = decide (a < c') := by

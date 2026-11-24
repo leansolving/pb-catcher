@@ -134,11 +134,11 @@ theorem normObjective_value (idx : String → Nat) (a : Sat.PB.Valuation) (ρ : 
   cases m with
   | false =>
     have he := evalSum_norm idx a ρ ts h
-    simp only [normObjective, objVal, Objective.value, Bool.false_eq_true, if_false]
+    simp only [normObjective, objVal, Objective.value, Bool.false_eq_true, ite_false]
     omega
   | true =>
     have he := evalSum_norm idx a ρ _ hneg
-    simp only [normObjective, objVal, Objective.value, if_true, rawSum_negTerms] at he ⊢
+    simp only [normObjective, objVal, Objective.value, ite_true, rawSum_negTerms] at he ⊢
     omega
 
 /-! ### The variable table is injective -/
@@ -463,13 +463,13 @@ theorem OPBDenotes.minBounds {s : String} {I : OPBInstance} (h : OPBDenotes s I)
     | some lb =>
       intro ρ hs
       have := hlb (valOf F.stmts ρ) ((formulaSat_iff F _ ρ (hv ρ)).mpr hs)
-      rwa [objValue_eq F hf _ ρ (hv ρ), hfm, if_neg (by simp)] at this
+      rwa [objValue_eq F hf _ ρ (hv ρ), hfm, ite_eq_right (by simp)] at this
   · cases ub with
     | none => trivial
     | some ub =>
       obtain ⟨a, ha, hle⟩ := hub
       refine ⟨fun x => a (varIndex F.stmts x), (formulaSat_iff F a _ fun _ _ => rfl).mp ha, ?_⟩
-      rwa [objValue_eq F hf a _ (fun _ _ => rfl), hfm, if_neg (by simp)] at hle
+      rwa [objValue_eq F hf a _ (fun _ _ => rfl), hfm, ite_eq_right (by simp)] at hle
 
 /-- **Bounds on the normalized objective of a `max:` file are bounds on the
 maximum of the text's objective**, with the signs turned: the checker's
@@ -494,7 +494,7 @@ theorem OPBDenotes.maxBounds {s : String} {I : OPBInstance} (h : OPBDenotes s I)
     | some ub =>
       intro ρ hs
       have := hlb (valOf F.stmts ρ) ((formulaSat_iff F _ ρ (hv ρ)).mpr hs)
-      rw [objValue_eq F hf _ ρ (hv ρ), hfm, if_pos rfl] at this
+      rw [objValue_eq F hf _ ρ (hv ρ), hfm, ite_eq_left rfl] at this
       simp only at this
       omega
   · cases lb with
@@ -502,7 +502,7 @@ theorem OPBDenotes.maxBounds {s : String} {I : OPBInstance} (h : OPBDenotes s I)
     | some lb =>
       obtain ⟨a, ha, hle⟩ := hub
       refine ⟨fun x => a (varIndex F.stmts x), (formulaSat_iff F a _ fun _ _ => rfl).mp ha, ?_⟩
-      rw [objValue_eq F hf a _ (fun _ _ => rfl), hfm, if_pos rfl] at hle
+      rw [objValue_eq F hf a _ (fun _ _ => rfl), hfm, ite_eq_left rfl] at hle
       simp only at hle
       omega
 

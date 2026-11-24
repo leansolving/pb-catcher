@@ -515,12 +515,12 @@ theorem foldl_if_insert_contains (P : Nat → Prop) [DecidablePred P] :
   | i :: L, S, x => by
     rw [List.foldl_cons, foldl_if_insert_contains P L _ x]
     by_cases hp : P i
-    · rw [if_pos hp, Std.HashSet.contains_insert]
+    · rw [ite_eq_left hp, Std.HashSet.contains_insert]
       by_cases hx : i = x
       · subst hx; simp [hp]
       · have hx' : ¬ x = i := Ne.symm hx
         simp [beq_eq_false_iff_ne.mpr hx, hx']
-    · rw [if_neg hp]
+    · rw [ite_eq_right hp]
       by_cases hx : i = x
       · subst hx; simp [hp]
       · have hx' : ¬ x = i := Ne.symm hx
@@ -812,7 +812,7 @@ theorem processRedItems_rel
     · obtain ⟨gid, steps, hh, rfl⟩ := hpg
       simp only [processFRedItems, processRedItems]
       cases steps.any innerStepForbidden <;>
-        simp only [if_true, if_false, Bool.false_eq_true, OptRel]
+        simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
       cases goalOf gid with
       | none => trivial
       | some G =>
@@ -830,13 +830,13 @@ theorem processRedItems_rel
             simp only
             rw [isContra_eq]
             cases (fromFConstr d).isContra <;>
-              simp only [Bool.false_eq_true, if_false, if_true]
+              simp only [Bool.false_eq_true, ite_false, ite_true]
             exact ih _ _ _ (h.bump (by omega) hab.nextId)
     · have hnot : ∀ gid steps hh, item = .proofgoal gid steps (some hh) → False :=
         fun gid steps hh he => hpg ⟨gid, steps, hh, he⟩
       rw [processFRedItems_cons_otherF execF goalOf fs item rest proved hnot,
         processRedItems_cons_other execV goalOf s item rest proved hnot]
-      cases isLStep item <;> simp only [if_true, if_false, Bool.false_eq_true, OptRel]
+      cases isLStep item <;> simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
       rcases (hsim fs s [item] h).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
       · rw [hF, hV]; trivial
       · rw [hF, hV]
@@ -861,8 +861,8 @@ theorem processGoalItems_rel
     · obtain ⟨gid, steps, hh, rfl⟩ := hpg
       simp only [processFGoalItems, processGoalItems]
       cases steps.any innerStepForbidden <;>
-        simp only [if_true, if_false, Bool.false_eq_true, OptRel]
-      cases strictId gid <;> simp only [if_true, if_false, Bool.false_eq_true]
+        simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
+      cases strictId gid <;> simp only [ite_true, ite_false, Bool.false_eq_true]
       · cases goalOf gid with
         | none => trivial
         | some G =>
@@ -880,7 +880,7 @@ theorem processGoalItems_rel
               simp only
               rw [isContra_eq]
               cases (fromFConstr d).isContra <;>
-                simp only [Bool.false_eq_true, if_false, if_true]
+                simp only [Bool.false_eq_true, ite_false, ite_true]
               exact ih _ _ _ _ (h.bump (by omega) hab.nextId)
       · rcases (hsim _ _ steps.toList (h.insertAll strictPrem)).cases with
           ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
@@ -895,14 +895,14 @@ theorem processGoalItems_rel
             simp only
             rw [isContra_eq]
             cases (fromFConstr d).isContra <;>
-              simp only [Bool.false_eq_true, if_false, if_true]
+              simp only [Bool.false_eq_true, ite_false, ite_true]
             exact ih _ _ _ _ (h.bump (by omega) hab.nextId)
     · have hnot : ∀ gid steps hh, item = .proofgoal gid steps (some hh) → False :=
         fun gid steps hh he => hpg ⟨gid, steps, hh, he⟩
       rw [processFGoalItems_cons_otherF execF goalOf strictId strictPrem cur fs
         item rest proved contras hnot, processGoalItems_cons_other execV goalOf strictId strictPrem
         cur s item rest proved contras hnot]
-      cases isLStep item <;> simp only [if_true, if_false, Bool.false_eq_true, OptRel]
+      cases isLStep item <;> simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
       rcases (hsim fs s [item] h).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
       · rw [hF, hV]; trivial
       · rw [hF, hV]
@@ -1000,7 +1000,7 @@ theorem checkRedundance_rel
     | some cid =>
       simp only
       rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
-      · simp only [hf, hv, Bool.false_eq_true, if_false]
+      · simp only [hf, hv, Bool.false_eq_true, ite_false]
       · simp only [hf, hv, isContra_eq, hab1.nextId]
     | none =>
       simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.hashGoalsCoveredF_eq]
@@ -1034,8 +1034,8 @@ theorem checkRedOrder_rel
   rw [hfr]
   by_cases hc : (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
       !domFresh O.aux freshDbV (normalizeConstr C) s.curObj subst) = true
-  · rw [if_pos hc, if_pos hc]
-  · rw [if_neg hc, if_neg hc]
+  · rw [ite_eq_left hc, ite_eq_left hc]
+  · rw [ite_eq_right hc, ite_eq_right hc]
     simp only
     have hg : (redOrdGoalOf O z subst C fs.curObj fun n => (lookupDb[n]?).map fromFConstr) =
         redOrdGoalOf O z subst C s.curObj (fun n => lookupDbV[n]?) := by
@@ -1061,7 +1061,7 @@ theorem checkRedOrder_rel
       | some cid =>
         simp only
         rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
-        · simp only [hf, hv, Bool.false_eq_true, if_false]
+        · simp only [hf, hv, Bool.false_eq_true, ite_false]
         · simp only [hf, hv, isContra_eq, hab1.nextId]
       | none =>
         simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.domHashCoveredF_eq,
@@ -1208,11 +1208,11 @@ theorem delcCheckedStep_rel
     have e2 : (!fs.coreIds.contains did) = (!s.coreIds.contains did) := by rw [h.core did]
     rw [e1, e2]
     by_cases c1 : (s.s2c && qedHint.isNone) = true
-    · rw [if_pos c1, if_pos c1]; trivial
-    rw [if_neg c1, if_neg c1]
+    · rw [ite_eq_left c1, ite_eq_left c1]; trivial
+    rw [ite_eq_right c1, ite_eq_right c1]
     by_cases c2 : (!s.coreIds.contains did) = true
-    · rw [if_pos c2, if_pos c2]; trivial
-    rw [if_neg c2, if_neg c2]
+    · rw [ite_eq_left c2, ite_eq_left c2]; trivial
+    rw [ite_eq_right c2, ite_eq_right c2]
     rcases DBRel.cases h.db did with ⟨hf, hv⟩ | ⟨D, hf, hv⟩
     · simp only [hf, hv]
     · simp only [hf, hv]
@@ -1322,7 +1322,7 @@ theorem checkDominance_rel
     | some cid =>
       simp only
       rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
-      · simp only [hf, hv, Bool.false_eq_true, if_false]
+      · simp only [hf, hv, Bool.false_eq_true, ite_false]
       · simp only [hf, hv, isContra_eq, hab1.nextId]
     | none =>
       simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.domOrderGoalsCoveredF_eq,
@@ -1365,8 +1365,8 @@ theorem domStep_rel
             hst'.db hst'.inv.wf, hst'.curObj]
         rw [hfr]
         by_cases c1 : (!domFresh O.aux s.db (normalizeConstr C) s.curObj subst) = true
-        · rw [if_pos c1, if_pos c1]; trivial
-        rw [if_neg c1, if_neg c1]
+        · rw [ite_eq_left c1, ite_eq_left c1]; trivial
+        rw [ite_eq_right c1, ite_eq_right c1]
         have heq := checkDominance_rel execF execV hm hsim hst' O z subst C items qedHint
           (fun _ proved => by
             rw [IndexRefine.dbGoalsCoveredDomF_dom st hcov s.db hst'.db hst'.inv,
@@ -1404,8 +1404,8 @@ theorem objuStep_rel
   have e : (!fs.hasObj || qedHint.isSome) = (!s.hasObj || qedHint.isSome) := by rw [h.hasObj]
   rw [e]
   by_cases c1 : (!s.hasObj || qedHint.isSome) = true
-  · rw [if_pos c1, if_pos c1]; trivial
-  rw [if_neg c1, if_neg c1]
+  · rw [ite_eq_left c1, ite_eq_left c1]; trivial
+  rw [ite_eq_right c1, ite_eq_right c1]
   cases proofObjToPB pobj with
   | error _ => trivial
   | ok po =>
@@ -1460,7 +1460,7 @@ theorem loadOrderStep_rel {fs : FBoolCheckState} {s : BoolCheckState} (h : State
     | error _ => trivial
     | ok z =>
       simp only
-      cases loadOrderOk O z <;> simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+      cases loadOrderOk O z <;> simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
       exact { h with core := CoreEq.allIds h.db, ord := rfl }
 
 theorem StateRel.withLocalDb {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
@@ -1531,8 +1531,8 @@ theorem checkSpecChain_rel
         | ok subst =>
           simp only
           by_cases c1 : (!(subst.all fun p => decide (p.1 ∈ aux))) = true
-          · rw [if_pos c1, if_pos c1]
-          rw [if_neg c1, if_neg c1]
+          · rw [ite_eq_left c1, ite_eq_left c1]
+          rw [ite_eq_right c1, ite_eq_right c1]
           have hcov : qedHint = none → IndexRefine.IdxCovers
               (if qedHint.isNone = true then fs.extendIdx else fs).occIdx
               (if qedHint.isNone = true then fs.extendIdx else fs).normIdx
@@ -1614,7 +1614,7 @@ theorem stepF_rel (fuel : Nat)
   cases step with
   | formulaSize n =>
     simp only [stepF, stepV, h.formulaSize]
-    cases (s.formulaSize != n) <;> simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+    cases (s.formulaSize != n) <;> simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
     exact h
   | pol ops =>
     simp only [stepF, stepV]
@@ -1635,7 +1635,7 @@ theorem stepF_rel (fuel : Nat)
         rw [rup_step_eq c hints h.db h.inv, h.numVars]
       rw [e]
       cases verifyRupBool (rupNegate c) hints s.db s.numVars <;>
-        simp only [OptRel, Bool.not_false, Bool.not_true, Bool.false_eq_true, if_false, if_true]
+        simp only [OptRel, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_false, ite_true]
       exact h.insert_next _ _ (normalizeFConstr_toFConstr c) (normalizeFConstr_inv _ (toFConstr_inv c))
   | ia constr premise =>
     simp only [stepF, stepV]
@@ -1655,7 +1655,7 @@ theorem stepF_rel (fuel : Nat)
         simp only
         rw [impliesSyntacticF_ia S (h.inv pid S hf) T0]
         cases impliesSyntactic (normalizeConstr (fromFConstr S)) (normalizeConstr T0) <;>
-          simp only [Bool.false_eq_true, if_false, if_true]
+          simp only [Bool.false_eq_true, ite_false, ite_true]
         exact h.insert_next _ _ (normalizeFConstr_toFConstr T0)
           (normalizeFConstr_inv _ (toFConstr_inv T0))
   | deld ids =>
@@ -1665,7 +1665,7 @@ theorem stepF_rel (fuel : Nat)
       rw [h.core.contains_eq, h.coreOnly, DBRel_contains_eq h.db]
     rw [e]
     cases (ids.any s.coreIds.contains || (s.coreOnly && ids.any s.db.contains)) <;>
-      simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+      simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
     exact { h with
       db := DBRel_foldl_erase h.db ids
       inv := DBInv_foldl_erase h.inv ids
@@ -1677,7 +1677,7 @@ theorem stepF_rel (fuel : Nat)
       rw [h.ord, h.s2c, allCoreF_eq h]
     rw [e]
     cases ((s.ord.isSome || s.s2c) && !allCore s) <;>
-      simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+      simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
     exact { h with
       db := DBRel_foldl_erase h.db ids
       inv := DBInv_foldl_erase h.inv ids
@@ -1689,14 +1689,14 @@ theorem stepF_rel (fuel : Nat)
     have e : ids.all fs.db.contains = ids.all s.db.contains := by rw [DBRel_contains_eq h.db]
     rw [e]
     cases (ids.all s.db.contains) <;>
-      simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+      simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
     exact { h with core := CoreEq.foldl_insert ids h.core }
   | coreRange lo hi =>
     simp only [stepF, stepV, OptRel]
     exact { h with core := CoreEq.foldl_if_keys h.db _ h.core }
   | strengtheningToCore on =>
     simp only [stepF, stepV]
-    cases on <;> simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+    cases on <;> simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
     · exact { h with s2c := rfl }
     · exact { h with core := CoreEq.allIds h.db, s2c := rfl }
   | loadOrder name lits =>
@@ -1705,7 +1705,7 @@ theorem stepF_rel (fuel : Nat)
       simp only [stepF, stepV]
       have e : fs.ord.isSome = s.ord.isSome := by rw [h.ord]
       rw [e]
-      cases s.ord.isSome <;> simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+      cases s.ord.isSome <;> simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
       exact { h with ord := rfl }
     | some name => exact loadOrderStep_rel h name lits
   | conclusion id =>
@@ -1716,7 +1716,7 @@ theorem stepF_rel (fuel : Nat)
       simp only [OptRel]
     subst hp
     rw [isContra_eq]
-    cases (fromFConstr _).isContra <;> simp only [Bool.false_eq_true, if_false, if_true]
+    cases (fromFConstr _).isContra <;> simp only [Bool.false_eq_true, ite_false, ite_true]
 
     exact h
   | sol lits value =>
@@ -1734,7 +1734,7 @@ theorem stepF_rel (fuel : Nat)
         rw [h.curOffset]
       rw [e2]
       cases solValueOk s.curOffset bc value <;>
-        simp only [OptRel, Bool.false_eq_true, if_false, if_true, Bool.not_false, Bool.not_true]
+        simp only [OptRel, Bool.false_eq_true, ite_false, ite_true, Bool.not_false, Bool.not_true]
       exact { h with
         best := by simp only [h.best, h.curOffset]
         bestWit := by simp only [h.bestWit, h.chk, h.offset] }
@@ -1753,7 +1753,7 @@ theorem stepF_rel (fuel : Nat)
         rw [h.curOffset]
       rw [e2]
       cases solValueOk s.curOffset bc value <;>
-        simp only [OptRel, Bool.false_eq_true, if_false, if_true, Bool.not_false, Bool.not_true]
+        simp only [OptRel, Bool.false_eq_true, ite_false, ite_true, Bool.not_false, Bool.not_true]
       exact { h with
         db := DBRel_insert2 h.db h.nextId (by rw [fromFConstr_toFConstr, h.curObj])
         inv := DBInv_insert h.inv _ _ (toFConstr_inv _)
@@ -1767,7 +1767,7 @@ theorem stepF_rel (fuel : Nat)
     have e : (!fs.hasObj) = (!s.hasObj) := by rw [h.hasObj]
     rw [e]
     cases hb : s.hasObj <;>
-      simp only [OptRel, Bool.false_eq_true, if_false, if_true, Bool.not_false, Bool.not_true]
+      simp only [OptRel, Bool.false_eq_true, ite_false, ite_true, Bool.not_false, Bool.not_true]
     exact { h with
       hasObj := h.hasObj.trans hb
       db := DBRel_insert2 h.db h.nextId (by rw [fromFConstr_toFConstr, h.curObj, h.curOffset])
@@ -1782,7 +1782,7 @@ theorem stepF_rel (fuel : Nat)
       rw [h.hasObj, h.curObj, h.curOffset]
     rw [e]
     cases eobjOk s.hasObj s.curObj s.curOffset pobj <;>
-      simp only [OptRel, Bool.false_eq_true, if_false, if_true]
+      simp only [OptRel, Bool.false_eq_true, ite_false, ite_true]
     exact h
   | obju kind pobj sub =>
     cases sub with
@@ -1804,7 +1804,7 @@ theorem stepF_rel (fuel : Nat)
   | pbc constr innerSteps resultId =>
     simp only [stepF, stepV]
     cases innerSteps.any innerStepForbidden <;>
-      simp only [if_true, if_false, Bool.false_eq_true, OptRel]
+      simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
     cases fuel with
     | zero => trivial
     | succ n =>
@@ -1815,10 +1815,10 @@ theorem stepF_rel (fuel : Nat)
         simp only
         by_cases ht : c.degree > c.coeffSum
         · have htF : (toFConstr c).degree > (toFConstr c).coeffSum := by rw [pbc_test_eq c]; exact ht
-          rw [if_pos htF, if_pos ht]; trivial
+          rw [ite_eq_left htF, ite_eq_left ht]; trivial
         · have htF : ¬ (toFConstr c).degree > (toFConstr c).coeffSum := by
             rw [pbc_test_eq c]; exact ht
-          rw [if_neg htF, if_neg ht]
+          rw [ite_eq_right htF, ite_eq_right ht]
           have hsub := h.insert_next _ _ (pbc_neg_eq c) (pbc_neg_inv c)
           rcases (ihf n (Nat.lt_succ_self n) _ _ innerSteps.toList hsub).cases with
             ⟨hF, hV⟩ | ⟨finF, finV, hF, hV, hr⟩
@@ -1833,7 +1833,7 @@ theorem stepF_rel (fuel : Nat)
               simp only
               rw [isContra_eq]
               cases (fromFConstr d).isContra <;>
-                simp only [Bool.false_eq_true, if_false, if_true, Bool.not_false,
+                simp only [Bool.false_eq_true, ite_false, ite_true, Bool.not_false,
                   Bool.not_true]
               exact { h with
                 db := DBRel_insert2 h.db hr.nextId (normalizeFConstr_toFConstr c)

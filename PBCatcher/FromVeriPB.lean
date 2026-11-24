@@ -1692,18 +1692,18 @@ private theorem normPhaseALoop_maxLit (coeffs lits : Array Nat) (k : Nat) (cs ls
       x ≤ (normPhaseALoop coeffs lits k cs ls maxLit).2.2 := by
   rw [normPhaseALoop]
   by_cases hk : k < coeffs.size
-  · rw [dif_pos hk]
+  · rw [dite_eq_left hk]
     dsimp only
     by_cases ha : (coeffs[k]! != 0) = true
-    · rw [if_pos ha]
+    · rw [ite_eq_left ha]
       apply normPhaseALoop_maxLit
       intro x hx
       rcases Array.mem_push.mp hx with hx | hx
       · have := h x hx; split <;> omega
       · split <;> omega
-    · rw [if_neg ha]
+    · rw [ite_eq_right ha]
       exact normPhaseALoop_maxLit coeffs lits (k + 1) cs ls maxLit h
-  · rw [dif_neg hk]
+  · rw [dite_eq_right hk]
     exact h
 termination_by coeffs.size - k
 
@@ -1719,7 +1719,7 @@ private theorem normChainsLoop_next (ls : Array Nat) (n L : Nat) (hL : ∀ k : N
     ∀ p, p < n → p < (normChainsLoop ls n k head nextSame).2[p]! := by
   rw [normChainsLoop]
   by_cases hk : k < n
-  · rw [dif_pos hk]
+  · rw [dite_eq_left hk]
     dsimp only
     apply normChainsLoop_next ls n L hL (k + 1)
     · intro l hl
@@ -1732,7 +1732,7 @@ private theorem normChainsLoop_next (ls : Array Nat) (n L : Nat) (hL : ∀ k : N
       split
       · have := h3 _ (hL (n - 1 - k)); omega
       · exact h4 p hp
-  · rw [dif_neg hk]
+  · rw [dite_eq_right hk]
     exact h4
 termination_by n - k
 
@@ -1764,9 +1764,9 @@ private theorem normChainWalk_live (cs nextSame : Array Nat) (n i : Nat)
         cs[normChainWalk cs nextSame n i hns j]! ≠ 0 := by
   induction j using normChainWalk.induct cs nextSame n i hns with
   | case1 j h ih =>
-    rw [normChainWalk, dif_pos h]; exact ih
+    rw [normChainWalk, dite_eq_left h]; exact ih
   | case2 j h =>
-    rw [normChainWalk, dif_neg h]
+    rw [normChainWalk, dite_eq_right h]
     intro hj
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq,
       not_and, not_or] at h
@@ -2000,7 +2000,7 @@ private theorem renCodes_bound (look : Nat → Nat) (ls inv : Array Nat) (B : Na
     (h : renCodes look ls inv B k acc = some ds) : ∀ j : Nat, ds[j]! < B := by
   rw [renCodes] at h
   by_cases hk : k < ls.size
-  · rw [dif_pos hk] at h
+  · rw [dite_eq_left hk] at h
     dsimp only at h
     split at h
     · rename_i hc
@@ -2012,7 +2012,7 @@ private theorem renCodes_bound (look : Nat → Nat) (ls inv : Array Nat) (B : Na
       · simpa using hc.1
       · have := hacc j; rw [natArr_getElem!_eq] at this; exact this
     · cases h
-  · rw [dif_neg hk] at h
+  · rw [dite_eq_right hk] at h
     cases h; exact hacc
 termination_by ls.size - k
 

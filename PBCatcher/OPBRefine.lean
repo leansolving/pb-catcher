@@ -107,7 +107,7 @@ theorem enc_high {c : Char} (h : 128 ≤ c.toNat) :
     ∀ b ∈ String.utf8EncodeChar c, 128 ≤ b.toNat := by
   have hs : c.utf8Size ≠ 1 := by
     rw [utf8Size_eq]
-    simp only [show ¬ c.toNat ≤ 127 by omega, if_false]
+    simp only [show ¬ c.toNat ≤ 127 by omega, ite_false]
     split
     · omega
     · split <;> omega
@@ -153,7 +153,7 @@ theorem takeWhile_bytes {P : UInt8 → Bool} {Q : Char → Bool} (hc : Compat P 
       rw [he, List.cons_append, List.takeWhile_cons]
       have := hc c b (by rw [he]; exact List.mem_cons_self)
       simp [this, hq]
-    · simp only [if_true, bytes_cons]
+    · simp only [ite_true, bytes_cons]
       rw [List.takeWhile_append_of_pos (fun b hb => by rw [hc c b hb, hq])]
       rw [takeWhile_bytes hc r]
 
@@ -167,7 +167,7 @@ theorem dropWhile_bytes {P : UInt8 → Bool} {Q : Char → Bool} (hc : Compat P 
       rw [he, List.cons_append, List.dropWhile_cons]
       have := hc c b (by rw [he]; exact List.mem_cons_self)
       simp [this, hq, bytes_cons, he]
-    · simp only [if_true]
+    · simp only [ite_true]
       rw [List.dropWhile_append_of_pos (fun b hb => by rw [hc c b hb, hq])]
       rw [dropWhile_bytes hc r]
 
@@ -217,14 +217,14 @@ theorem scan_eq (s : String) (S : UInt8 → Bool) (f : Nat → Nat)
     (i : Nat) : f i = i + (((bytes s.toList).drop i).takeWhile (fun b => !S b)).length := by
   rw [hf i]
   by_cases hi : i < (bytes s.toList).length
-  · rw [if_pos (by rwa [utf8ByteSize_eq])]
+  · rw [ite_eq_left (by rwa [utf8ByteSize_eq])]
     rw [List.drop_eq_getElem_cons hi, byteAt_eq, List.getD_eq_getElem?_getD,
       List.getElem?_eq_getElem hi, Option.getD_some, List.takeWhile_cons]
     cases hS : S (bytes s.toList)[i]
-    · simp only [Bool.not_false, if_true, List.length_cons, Bool.false_eq_true, if_false]
+    · simp only [Bool.not_false, ite_true, List.length_cons, Bool.false_eq_true, ite_false]
       rw [scan_eq s S f hf (i + 1)]; omega
     · simp
-  · rw [if_neg (by rwa [utf8ByteSize_eq])]
+  · rw [ite_eq_right (by rwa [utf8ByteSize_eq])]
     simp [List.drop_eq_nil_of_le (Nat.le_of_not_lt hi)]
 termination_by (bytes s.toList).length - i
 decreasing_by all_goals (have e : (bytes s.toList).length = bl s.toList := rfl; simp_wf; omega)
@@ -235,11 +235,11 @@ theorem rangeAll_eq (s : String) (P : UInt8 → Bool) (e : Nat) (he : e ≤ (byt
     (i : Nat) : g i = (((bytes s.toList).drop i).take (e - i)).all P := by
   rw [hg i]
   by_cases hi : i < e
-  · rw [if_pos hi, List.drop_eq_getElem_cons (by omega), byteAt_eq, List.getD_eq_getElem?_getD,
+  · rw [ite_eq_left hi, List.drop_eq_getElem_cons (by omega), byteAt_eq, List.getD_eq_getElem?_getD,
       List.getElem?_eq_getElem (by omega), Option.getD_some,
       show e - i = (e - (i + 1)) + 1 by omega, List.take_succ_cons, List.all_cons,
       rangeAll_eq s P e he g hg (i + 1)]
-  · rw [if_neg hi, show e - i = 0 by omega]
+  · rw [ite_eq_right hi, show e - i = 0 by omega]
     simp
 termination_by e - i
 
@@ -259,7 +259,7 @@ theorem skipWs_eq (s : String) (i : Nat) :
   have := scan_eq s (fun b => !wsB b) (OPB.skipWs s) (fun i => by
     rw [OPB.skipWs]
     by_cases h : i < s.utf8ByteSize
-    · simp only [h, dite_true, if_true]
+    · simp only [h, dite_true, ite_true]
       show (if wsB (byteAt s i) then _ else _) = _
       by_cases hw : wsB (byteAt s i) = true <;> simp [hw]
     · simp [h]) i
@@ -270,7 +270,7 @@ theorem pieceEnd_eq (s : String) (i : Nat) :
   refine scan_eq s sepB (OPB.pieceEnd s) (fun i => ?_) i
   rw [OPB.pieceEnd]
   by_cases h : i < s.utf8ByteSize
-  · simp only [h, dite_true, if_true]; rfl
+  · simp only [h, dite_true, ite_true]; rfl
   · simp [h]
 
 theorem lineEnd_eq (s : String) (i : Nat) :
@@ -278,7 +278,7 @@ theorem lineEnd_eq (s : String) (i : Nat) :
   refine scan_eq s lfB (OPB.lineEnd s) (fun i => ?_) i
   rw [OPB.lineEnd]
   by_cases h : i < s.utf8ByteSize
-  · simp only [h, dite_true, if_true]; rfl
+  · simp only [h, dite_true, ite_true]; rfl
   · simp [h]
 
 theorem allDigits_eq (s : String) (i e : Nat) (he : e ≤ (bytes s.toList).length) :
@@ -287,7 +287,7 @@ theorem allDigits_eq (s : String) (i e : Nat) (he : e ≤ (bytes s.toList).lengt
   show OPB.allDigits s i e = _
   rw [OPB.allDigits]
   by_cases h : i < e
-  · simp only [h, dite_true, if_true]; rfl
+  · simp only [h, dite_true, ite_true]; rfl
   · simp [h]
 
 theorem allVarBytes_eq (s : String) (i e : Nat) (he : e ≤ (bytes s.toList).length) :
@@ -296,7 +296,7 @@ theorem allVarBytes_eq (s : String) (i e : Nat) (he : e ≤ (bytes s.toList).len
   show OPB.allVarBytes s i e = _
   rw [OPB.allVarBytes]
   by_cases h : i < e
-  · simp only [h, dite_true, if_true]
+  · simp only [h, dite_true, ite_true]
   · simp [h]
 
 theorem allLabelBytes_eq (s : String) (i e : Nat) (he : e ≤ (bytes s.toList).length) :
@@ -305,7 +305,7 @@ theorem allLabelBytes_eq (s : String) (i e : Nat) (he : e ≤ (bytes s.toList).l
   show OPB.allLabelBytes s i e = _
   rw [OPB.allLabelBytes]
   by_cases h : i < e
-  · simp only [h, dite_true, if_true, labelB, Bool.and_assoc]
+  · simp only [h, dite_true, ite_true, labelB, Bool.and_assoc]
   · simp [h]
 
 theorem digitsVal_eq (s : String) (e : Nat) (he : e ≤ (bytes s.toList).length) (i acc : Nat) :
@@ -314,11 +314,11 @@ theorem digitsVal_eq (s : String) (e : Nat) (he : e ≤ (bytes s.toList).length)
   rw [OPB.digitsVal]
   by_cases hi : i < e
   · have hi' : i < (bytes s.toList).length := by omega
-    rw [dif_pos hi, List.drop_eq_getElem_cons hi', byteAt_eq,
+    rw [dite_eq_left hi, List.drop_eq_getElem_cons hi', byteAt_eq,
       List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi', Option.getD_some,
       show e - i = (e - (i + 1)) + 1 by omega, List.take_succ_cons, List.foldl_cons,
       digitsVal_eq s e he (i + 1)]
-  · rw [dif_neg hi, show e - i = 0 by omega]
+  · rw [dite_eq_right hi, show e - i = 0 by omega]
     simp
 termination_by e - i
 
@@ -815,7 +815,7 @@ theorem WordAt.lit {s : String} {a e : Nat} {l : List Char} (h : WordAt s a e l)
       have hw := h.cons
       rw [bl_ascii (by decide)] at hw
       have hb : (byteAt s a == 126) = true := by rw [ht]; rfl
-      simp only [hb, if_true]
+      simp only [hb, ite_true]
       rw [litOf?_tilde, hw.isVar_eq]
       refine ⟨by split <;> simp_all, fun n x hx => ?_⟩
       split at hx
@@ -825,7 +825,7 @@ theorem WordAt.lit {s : String} {a e : Nat} {l : List Char} (h : WordAt s a e l)
       · simp at hx
     · have hc' : c ≠ '~' := fun h' => hc (by rw [h']; rfl)
       have hb : (byteAt s a == 126) = false := by rw [ht]; simp [hc]
-      simp only [hb, Bool.false_eq_true, if_false]
+      simp only [hb, Bool.false_eq_true, ite_false]
       rw [litOf?_other v hc', h.isVar_eq]
       refine ⟨by split <;> simp_all, fun n x hx => ?_⟩
       split at hx
@@ -886,7 +886,7 @@ theorem WordAt.xvar {s : String} {k e : Nat} {v : List Char} (h : WordAt s k e v
       rw [hxi]
       simp only [show ('x'.toNat == 120) = true from rfl, Bool.true_and]
       by_cases hr : (decide ('1' ≤ d) && decide (d ≤ '9')) = true
-      · rw [if_pos hr]
+      · rw [ite_eq_left hr]
         have hr' := hr
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hr'
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hr ⊢
@@ -900,7 +900,7 @@ theorem WordAt.xvar {s : String} {k e : Nat} {v : List Char} (h : WordAt s k e v
           rw [← hi, h1.digitsVal (by simp [hdig, hds])]
         · rw [natOf?_none (fun h' => hds (by simp_all))]
           simp [hds]
-      · rw [if_neg hr]
+      · rw [ite_eq_right hr]
         simp only [Bool.not_eq_true] at hr
         refine ⟨?_, fun i hi => by simp at hi⟩
         simp only [Option.isSome_none, Bool.and_eq_false_iff]
@@ -930,7 +930,7 @@ theorem go₂_eq : ∀ (w post : List Char) (i : Nat),
   | c :: w, post, i => by
     rw [List.cons_append, String.Pos.Raw.extract.go₂.eq_2]
     have := Char.utf8Size_pos c
-    rw [if_neg (by simp only [bl_cons, String.Pos.Raw.mk.injEq]; omega)]
+    rw [ite_eq_right (by simp only [bl_cons, String.Pos.Raw.mk.injEq]; omega)]
     congr 1
     have := go₂_eq w post (i + c.utf8Size)
     rw [show i + bl (c :: w) = i + c.utf8Size + bl w by simp; omega]
@@ -945,7 +945,7 @@ theorem go₁_eq : ∀ (pre rest : List Char) (i : Nat) (e : String.Pos.Raw), re
   | c :: pre, rest, i, e, h => by
     rw [List.cons_append, String.Pos.Raw.extract.go₁.eq_2]
     have := Char.utf8Size_pos c
-    rw [if_neg (by simp only [bl_cons, String.Pos.Raw.mk.injEq]; omega)]
+    rw [ite_eq_right (by simp only [bl_cons, String.Pos.Raw.mk.injEq]; omega)]
     have := go₁_eq pre rest (i + c.utf8Size) e h
     rw [show i + bl (c :: pre) = i + c.utf8Size + bl pre by simp; omega]
     exact this
@@ -957,7 +957,7 @@ theorem WordAt.text {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e w
   have := @bl_pos c cs
   show (if a ≥ a + bl (c :: cs) then "" else
     String.ofList (String.Pos.Raw.extract.go₁ s.toList 0 ⟨a⟩ ⟨a + bl (c :: cs)⟩)) = _
-  rw [if_neg (by omega), hs, ← hpre]
+  rw [ite_eq_right (by omega), hs, ← hpre]
   have := go₁_eq pre ((c :: cs) ++ post) 0 ⟨bl pre + bl (c :: cs)⟩ (by simp)
   simp only [Nat.zero_add] at this
   rw [show (0 : String.Pos.Raw) = ⟨0⟩ from rfl, this, go₂_eq]
@@ -1038,7 +1038,7 @@ theorem WordAt.minMax {s : String} {a e : Nat} {w : List Char} (h : WordAt s a e
       rw [b0, b1, b2, b3, he]
       have hbytes : bytes ['m', 'a', 'x', ':'] = [109, 97, 120, 58] := by decide
       simp [hbytes]
-    · rw [if_neg hm, if_neg hM]
+    · rw [ite_eq_right hm, ite_eq_right hM]
       unfold OPB.minMax?
       split
       · rename_i hc
@@ -1087,7 +1087,7 @@ theorem WordAt.trimCR : ∀ (n : Nat) {s : String} {a e : Nat} {p : List Char}, 
       rw [OPB.trimCR]; simp [dropEndCR]
     · obtain ⟨post, hp, rfl⟩ := h
       have hcs := Char.utf8Size_pos c
-      rw [OPB.trimCR, dif_pos (by simp; omega)]
+      rw [OPB.trimCR, dite_eq_left (by simp; omega)]
       rw [List.concat_eq_append, dropEndCR_concat]
       have hp' : Pos s (a + bl q) (c :: post) := by
         apply Pos.append; simpa using hp
@@ -1100,7 +1100,7 @@ theorem WordAt.trimCR : ∀ (n : Nat) {s : String} {a e : Nat} {p : List Char}, 
           rw [enc_ascii (by decide)] at hmem
           simp only [List.mem_singleton] at hmem
           rw [hmem]; rfl
-        rw [if_pos hb, if_pos rfl]
+        rw [ite_eq_left hb, ite_eq_left rfl]
         have hq : WordAt s a (a + bl q) q := ⟨'\r' :: post, by simpa using hp, rfl⟩
         rw [show '\r'.utf8Size = 1 from utf8Size_one (by decide), Nat.sub_self, Nat.add_zero]
         exact WordAt.trimCR q.length rfl hq
@@ -1117,7 +1117,7 @@ theorem WordAt.trimCR : ∀ (n : Nat) {s : String} {a e : Nat} {p : List Char}, 
           · have := enc_high ha _ hmem
             apply beq_eq_false_iff_ne.mpr
             intro h13; rw [h13] at this; simp at this
-        rw [if_neg (by simp [hb]), if_neg hc]
+        rw [ite_eq_right (by simp [hb]), ite_eq_right hc]
 termination_by n => n
 decreasing_by simp at hn; omega
 
@@ -1227,13 +1227,13 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
       rw [hsk] at hpsk
       cases rest with
       | nil =>
-        simp only [readTokAt, hpsk.nil, Nat.lt_irrefl, if_false]
+        simp only [readTokAt, hpsk.nil, Nat.lt_irrefl, ite_false]
       | cons x r' =>
         have hx : x = '\n' := hrest x rfl
         subst hx
         have h10 : (byteAt s (i + bl l) == 10) = true := by
           rw [hpsk.byte_beq 10 (by decide)]; rfl
-        simp only [readTokAt, hpsk.lt, if_true, h10]
+        simp only [readTokAt, hpsk.lt, ite_true, h10]
     · rename_i c r hd
       have hcb : isBlank c = false := dropWhile_head_ne hd
       have hmem := mem_of_dropWhile hd
@@ -1263,7 +1263,7 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
           rw [hbl]
           simpa [bl_ascii, Nat.add_assoc, show ';'.utf8Size = 1 by decide] using ih)
         rw [readTok_eq, hsk]
-        simp only [readTokAt, hpos.lt, if_true, h10, h59, Bool.false_eq_true, if_false]
+        simp only [readTokAt, hpos.lt, ite_true, h10, h59, Bool.false_eq_true, ite_false]
         rfl
       · -- a piece
         rename_i hsemi
@@ -1309,7 +1309,7 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
             else if b == 61 then .rel 2 (i' + 1) (i' + bl (c :: q)) (i' + bl piece)
             else .word i' (i' + bl (c :: q)) (i' + bl piece)) := by
           rw [readTok_eq, hsk, hi']
-          simp only [readTokAt, hpos.lt, if_true, h10, h59, hsemi, Bool.false_eq_true, if_false,
+          simp only [readTokAt, hpos.lt, ite_true, h10, h59, hsemi, Bool.false_eq_true, ite_false,
             hj, he]
         have h62 : (byteAt s i' == 62) = (c.toNat == 62) := hpos.byte_beq 62 (by decide)
         have h60 : (byteAt s i' == 60) = (c.toNat == 60) := hpos.byte_beq 60 (by decide)
@@ -1332,7 +1332,7 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
             rw [bl_ascii (by decide), show i' + 1 + 1 = i' + 2 by omega] at hw2
             have hrt' : OPB.readTok s i = .rel (if c.toNat == 62 then 0 else 1) (i' + 2)
                 (i' + bl (c :: '=' :: w)) (i' + bl piece) := by
-              rw [hrt]; simp only [h62, h60, hge, hlt, decide_true, Bool.true_and, hb61, if_true]
+              rw [hrt]; simp only [h62, h60, hge, hlt, decide_true, Bool.true_and, hb61, ite_true]
             have hcls : classify (c :: '=' :: w) =
                 .rel (relOf (if c.toNat == 62 then 0 else 1)) ::
                   (if w.isEmpty then [] else [.word w]) := by
@@ -1361,8 +1361,8 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
               rw [hrt]
               have h61' : (c.toNat == 61) = false := by
                 rcases c62 with h | h <;> simp [h]
-              simp only [h62, h60, hge, h61, h61', Bool.true_and, Bool.false_eq_true, if_false]
-              rw [if_neg (by
+              simp only [h62, h60, hge, h61, h61', Bool.true_and, Bool.false_eq_true, ite_false]
+              rw [ite_eq_right (by
                 intro h'; simp only [Bool.and_eq_true, decide_eq_true_eq] at h'
                 exact hno ⟨h'.2, h'.1⟩)]
             have hcls : classify (c :: q) = [.word (c :: q)] := by
@@ -1395,7 +1395,7 @@ theorem reads_tokens : ∀ (n : Nat) {s : String} {i : Nat} {l : List Char}, l.l
           · have hrt' : OPB.readTok s i = .word i' (i' + bl (c :: q)) (i' + bl piece) := by
               rw [hrt]
               simp only [h62, h60, hge, h61, show (c.toNat == 61) = false by simp [c61],
-                Bool.false_and, Bool.false_eq_true, if_false]
+                Bool.false_and, Bool.false_eq_true, ite_false]
             have hcls : classify (c :: q) = [.word (c :: q)] := by
               apply classify_word
               · rintro ⟨h1, -⟩; rw [h1] at c62; simp at c62
@@ -1491,10 +1491,10 @@ theorem mkTerm_eq {tc : Array Sat.PB.Term} (h : CacheOK tc) (c v : Nat) (negLit 
   unfold OPB.mkTerm
   cases negLit with
   | false =>
-    simp only [Bool.false_eq_true, if_false, Nat.add_zero]
+    simp only [Bool.false_eq_true, ite_false, Nat.add_zero]
     exact mkTerm_idx h c (2 * v) _ (by simp [show 2 * v % 2 = 0 by omega])
   | true =>
-    simp only [if_true]
+    simp only [ite_true]
     exact mkTerm_idx h c (2 * v + 1) _
       (by simp [show (2 * v + 1) % 2 = 1 by omega, show (2 * v + 1) / 2 = v by omega])
 
@@ -1518,12 +1518,12 @@ theorem cacheOK_fill {tc : Array Sat.PB.Term} (h : CacheOK tc) (v cap : Nat) :
     by_cases hk2 : 2 * v + 1 = k
     · subst hk2
       simp [show (2 * v + 1) % 2 = 1 by omega, show (2 * v + 1) / 2 = v by omega]
-    · rw [if_neg hk2] at h1 ⊢
+    · rw [ite_eq_right hk2] at h1 ⊢
       rw [Array.getElem_setIfInBounds (by simpa using hk)] at h1 ⊢
       by_cases hk3 : 2 * v = k
       · subst hk3
         simp [show 2 * v % 2 = 0 by omega]
-      · rw [if_neg hk3] at h1 ⊢
+      · rw [ite_eq_right hk3] at h1 ⊢
         exact hmid k _ h1
   · exact h
 
@@ -1552,7 +1552,7 @@ theorem revFlip_eq {tc : Array Sat.PB.Term} (h : CacheOK tc) :
     unfold flipT
     by_cases hc : c = 0
     · simp [hc]
-    · simp only [hc, beq_iff_eq, if_false]
+    · simp only [hc, beq_iff_eq, ite_false]
       cases lit <;> simp [mkTerm_eq h, Sat.PB.Literal.negate]
 
 /-- The index map of a parser run with base `base` after the names `seen`. -/
@@ -1570,7 +1570,7 @@ def NamesOK (base : Nat) (names : Std.HashMap String Nat) (order : Array (String
 
 theorem namesOK_empty (base : Nat) : NamesOK base {} #[] [] := by
   refine ⟨rfl, fun x => ?_, fun x hx => by simp at hx⟩
-  simp only [List.not_mem_nil, if_false]
+  simp only [List.not_mem_nil, ite_false]
   exact Std.HashMap.getElem?_empty
 
 theorem nsum_eq (neg : Bool) (cN nsum : Nat) :
@@ -1620,23 +1620,23 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
   cases hiw : intOf? w with
   | none =>
     rw [hiw] at hi1
-    simp only [hi1, Option.isSome_none, Bool.not_false, if_true]
+    simp only [hi1, Option.isSome_none, Bool.not_false, ite_true]
     exact ⟨_, rfl⟩
   | some cI =>
     rw [hiw] at hi1
-    simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, h2]
+    simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, ite_false, h2]
     cases hlo : litOf? l with
     | none =>
       rw [hlo] at hl1
-      simp only [hl1, Option.isSome_none, Bool.not_false, if_true]
+      simp only [hl1, Option.isSome_none, Bool.not_false, ite_true]
       exact ⟨_, rfl⟩
     | some nx =>
       obtain ⟨ng, x⟩ := nx
       rw [hlo] at hl1
-      simp only [hl1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false]
+      simp only [hl1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, ite_false]
       obtain ⟨hng, vc, hx, hvar, hwv⟩ := hl2 ng x hlo
       have hcI := hi2 cI hiw
-      rw [dif_pos ⟨by omega, hj2.2⟩]
+      rw [dite_eq_left ⟨by omega, hj2.2⟩]
       generalize hneg : OPB.isNeg s a = neg at hcI
       generalize hcN : OPB.digitsVal s (OPB.digitsStart s a) e 0 = cN at hcI
       generalize hk : (if (byteAt s a2 == 126) = true then a2 + 1 else a2) = k at hwv
@@ -1650,7 +1650,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
       | some xi =>
         rw [hx] at hxi
         rw [hxi] at hxv1
-        simp only [hxv1, Option.isSome_some, if_true]
+        simp only [hxv1, Option.isSome_some, ite_true]
         have hv := hxv2 xi hxi
         rw [hv]
         obtain ⟨⟨t, tc'⟩, hg⟩ : ∃ q, OPB.geTerm tc cap neg cN ng xi = q := ⟨_, rfl⟩
@@ -1671,7 +1671,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
       | none =>
         rw [hx] at hxi
         rw [hxi] at hxv1
-        simp only [hxv1, Option.isSome_none, Bool.false_eq_true, if_false]
+        simp only [hxv1, Option.isSome_none, Bool.false_eq_true, ite_false]
         rw [hwv.text hvne, ← hx]
         rw [← hx] at hxi
         have hmx : xStep maxX x = maxX := by simp [xStep, hxi]
@@ -1679,7 +1679,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
         obtain ⟨hn1, hn2, hn3⟩ := hn
         rw [hn2 x]
         by_cases hxs : x ∈ seen
-        · simp only [hxs, if_true]
+        · simp only [hxs, ite_true]
           obtain ⟨⟨t, tc'⟩, hg⟩ : ∃ q, OPB.geTerm tc cap neg cN ng (base + seen.idxOf x) = q :=
             ⟨_, rfl⟩
           obtain ⟨ht, hc'⟩ := geTerm_eq hc cap neg cN ng (base + seen.idxOf x)
@@ -1694,7 +1694,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
             simp [RawTerm.lit, idxB, hxi]
           · exact nsum_eq neg cN nsum
           · exact psum_eq neg cN psum
-        · simp only [hxs, if_false]
+        · simp only [hxs, ite_false]
           have hsz : order.size = seen.length := by
             rw [← Array.length_toList, hn1, List.length_mapIdx]
           rw [hsz]
@@ -1706,7 +1706,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
           rw [hg]
           have hns : nameStep seen x = seen ++ [x] := by simp [nameStep, hxi, hxs]
           have hidx : (seen ++ [x]).idxOf x = seen.length := by
-            rw [List.idxOf_append, if_neg hxs]; simp
+            rw [List.idxOf_append, ite_eq_right hxs]; simp
           refine ⟨names.insert x (base + seen.length), order.push (x, base + seen.length), tc',
             ?_, hc', ?_⟩
           · rw [hns]
@@ -1719,7 +1719,7 @@ theorem terms_step {s : String} {base cap : Nat} {obj : Option Bool} {i a e j a2
                 simp only [List.mem_append, List.mem_singleton]
                 by_cases hys : y ∈ seen
                 · have : (seen ++ [x]).idxOf y = seen.idxOf y := by
-                    rw [List.idxOf_append, if_pos hys]
+                    rw [List.idxOf_append, ite_eq_left hys]
                   simp [hys, this]
                 · simp [hys, Ne.symm hy]
             · rcases List.mem_append.mp hy with hy | hy
@@ -1814,7 +1814,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
       obtain ⟨hi1, hi2⟩ := hw.int
       have hE := endStmt_reads hR2
       rw [OPB.terms.eq_def, h1]
-      simp only [hlt, if_true]
+      simp only [hlt, ite_true]
       by_cases hts : ts' = [.semi]
       · subst hts
         cases hiw : intOf? w with
@@ -1823,7 +1823,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
           simp [hi1, Agree, constrBody, hiw]
         | some d =>
           rw [hiw] at hi1
-          simp only [if_true] at hE
+          simp only [ite_true] at hE
           revert hE
           cases hes : OPB.endStmt s j with
           | error msg => simp [Agree]
@@ -1831,7 +1831,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
             intro hE
             simp only [Agree] at hE
             subst hE
-            simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false,
+            simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, ite_false,
               constrBody, hiw, Option.map_some, Agree, List.foldl_nil, true_and]
             refine ⟨hN, hC, ?_⟩
             have hd := hi2 d hiw
@@ -1842,7 +1842,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
       · have hcb : constrBody (.rel (relOf k) :: .word w :: ts') = none := by
           unfold constrBody; split <;> simp_all
         rw [hcb]
-        simp only [hts, if_false] at hE
+        simp only [hts, ite_false] at hE
         revert hE
         cases hes : OPB.endStmt s j with
         | ok p' => simp [Agree]
@@ -1854,7 +1854,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
     | rel0 h1 hra hR2 =>
       rename_i k ra e j ts'
       rw [OPB.terms.eq_def, h1]
-      simp only [hra, Nat.lt_irrefl, if_false]
+      simp only [hra, Nat.lt_irrefl, ite_false]
       cases hR2 with
       | word h2 hw hne hR3 =>
         rename_i a e2 j2 w ts''
@@ -1869,7 +1869,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
             simp [hi1, Agree, constrBody, hiw]
           | some d =>
             rw [hiw] at hi1
-            simp only [if_true] at hE
+            simp only [ite_true] at hE
             revert hE
             cases hes : OPB.endStmt s j2 with
             | error msg => simp [Agree]
@@ -1877,7 +1877,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
               intro hE
               simp only [Agree] at hE
               subst hE
-              simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false,
+              simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, ite_false,
                 constrBody, hiw, Option.map_some, Agree, List.foldl_nil, true_and]
               refine ⟨hN, hC, ?_⟩
               have hd := hi2 d hiw
@@ -1888,7 +1888,7 @@ theorem terms_constr (s : String) (base cap : Nat) : ∀ (n : Nat) (ts : List To
         · have hcb : constrBody (.rel (relOf k) :: .word w :: ts'') = none := by
             unfold constrBody; split <;> simp_all
           rw [hcb]
-          simp only [hts, if_false] at hE
+          simp only [hts, ite_false] at hE
           revert hE
           cases hes : OPB.endStmt s j2 with
           | ok p' => simp [Agree]
@@ -1989,7 +1989,7 @@ theorem terms_obj (s : String) (base cap : Nat) (isMax : Bool) : ∀ (n : Nat) (
       simp only
       by_cases hts : ts' = []
       · subst hts
-        simp only [if_true] at hE
+        simp only [ite_true] at hE
         revert hE
         cases hes : OPB.endStmt s i with
         | error msg => simp [Agree]
@@ -2002,7 +2002,7 @@ theorem terms_obj (s : String) (base cap : Nat) (isMax : Bool) : ∀ (n : Nat) (
       · have hob : objBody (.semi :: ts') = none := by
           unfold objBody; split <;> simp_all
         rw [hob]
-        simp only [List.cons.injEq, hts, and_false, if_false] at hE
+        simp only [List.cons.injEq, hts, and_false, ite_false] at hE
         revert hE
         cases hes : OPB.endStmt s i with
         | ok p' => simp [Agree]
@@ -2058,10 +2058,10 @@ theorem terms_obj (s : String) (base cap : Nat) (isMax : Bool) : ∀ (n : Nat) (
           cases ts'' <;> simp [hi1, Agree, objBody, hiw]
         | some k =>
           rw [hiw] at hi1
-          simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, if_false, h2]
+          simp only [hi1, Option.isSome_some, Bool.not_true, Bool.false_eq_true, ite_false, h2]
           by_cases hts : ts'' = []
           · subst hts
-            simp only [if_true] at hE
+            simp only [ite_true] at hE
             revert hE
             cases hes : OPB.endStmt s j with
             | error msg => simp [Agree]
@@ -2077,7 +2077,7 @@ theorem terms_obj (s : String) (base cap : Nat) (isMax : Bool) : ∀ (n : Nat) (
           · have hob : objBody (.word w :: .semi :: ts'') = none := by
               unfold objBody; split <;> simp_all
             rw [hob]
-            simp only [List.cons.injEq, hts, and_false, if_false] at hE
+            simp only [List.cons.injEq, hts, and_false, ite_false] at hE
             revert hE
             cases hes : OPB.endStmt s j with
             | ok p' => simp [Agree]
@@ -2186,7 +2186,7 @@ theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Rea
       intro m
       rw [hempty]
       by_cases hc : (S.constrs.isEmpty && S.objective.isNone) = true
-      · rw [if_pos hc]
+      · rw [ite_eq_left hc]
         have hb : ((objBody ts').map fun (t, k) => Stmt.objective ⟨m, t, k⟩).bind
             (stmtStepChk base S) =
             (objBody ts').map fun (t, k) => stmtStep base S (.objective ⟨m, t, k⟩) := by
@@ -2196,24 +2196,24 @@ theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Rea
           order S.maxX tc S.seen hN hC) ?_
         rintro ⟨p', st'⟩ ⟨rts, k⟩ ⟨h1, h2, h3, h4, h5, h6⟩
         exact ⟨h1, h2, h3, h4, by rw [h5, hCs]; rfl, h6⟩
-      · rw [if_neg hc]
+      · rw [ite_eq_right hc]
         cases objBody ts' <;> simp [Agree, stmtStepChk, hc]
     by_cases hmin : w = ['m', 'i', 'n', ':']
-    · simp only [hmin, if_true, readStmt]; exact hobj false
+    · simp only [hmin, ite_true, readStmt]; exact hobj false
     · by_cases hmax : w = ['m', 'a', 'x', ':']
-      · simp only [hmax, if_true, readStmt]; exact hobj true
-      · simp only [hmin, hmax, if_false, readStmt]
+      · simp only [hmax, ite_true, readStmt]; exact hobj true
+      · simp only [hmin, hmax, ite_false, readStmt]
         obtain ⟨c, w', rfl⟩ := List.exists_cons_of_ne_nil hne
         obtain ⟨r, hp⟩ := hw.pos
         have hat : (byteAt s a == 64) = (c.toNat == 64) := hp.byte_beq 64 (by decide)
         rw [hat]
         by_cases hc : c = '@'
         · subst hc
-          simp only [show ('@'.toNat == 64) = true from rfl, if_true, List.head?_cons]
+          simp only [show ('@'.toNat == 64) = true from rfl, ite_true, List.head?_cons]
           rw [hw.label]
           cases hlab : isLabel ('@' :: w')
           · simp [Agree]
-          · simp only [if_true]
+          · simp only [ite_true]
             rw [agree_bind_constraint]
             refine agree_mono (terms_constr s base cap _ ts' rfl hR2 [] 0 0 constrs S.objective
               names order S.maxX tc S.seen hN hC) ?_
@@ -2221,7 +2221,7 @@ theorem stmt_agree {s : String} {base cap i p : Nat} {ts : List Token} (hR : Rea
             exact ⟨h1, h2, h3, h4, by rw [h6, hCs]; rfl, h5⟩
         · have h64 : (c.toNat == 64) = false := by
             simp only [beq_eq_false_iff_ne]; intro h'; exact hc ((char_eq_iff _ _).mpr h')
-          simp only [h64, Bool.false_eq_true, if_false, List.head?_cons, Option.some.injEq, hc]
+          simp only [h64, Bool.false_eq_true, ite_false, List.head?_cons, Option.some.injEq, hc]
           rw [agree_bind_constraint]
           refine agree_mono (terms_constr s base cap _ _ rfl (Reads.word h1 hw hne hR2) [] 0 0
             constrs S.objective names order S.maxX tc S.seen hN hC) ?_
@@ -2244,13 +2244,13 @@ theorem dropWhile_nil_all {α} {p : α → Bool} : ∀ {l : List α}, l.dropWhil
 theorem takeWhile_of_all {α} {q : α → Bool} : ∀ {l : List α}, (∀ x ∈ l, q x) → l.takeWhile q = l
   | [], _ => rfl
   | a :: l, h => by
-    rw [List.takeWhile_cons, if_pos (h a List.mem_cons_self),
+    rw [List.takeWhile_cons, ite_eq_left (h a List.mem_cons_self),
       takeWhile_of_all fun x hx => h x (List.mem_cons_of_mem _ hx)]
 
 theorem dropWhile_of_all {α} {q : α → Bool} : ∀ {l : List α}, (∀ x ∈ l, q x) → l.dropWhile q = []
   | [], _ => rfl
   | a :: l, h => by
-    rw [List.dropWhile_cons, if_pos (h a List.mem_cons_self),
+    rw [List.dropWhile_cons, ite_eq_left (h a List.mem_cons_self),
       dropWhile_of_all fun x hx => h x (List.mem_cons_of_mem _ hx)]
 
 theorem dropWhile_idem {α} (p : α → Bool) (l : List α) :
@@ -2260,7 +2260,7 @@ theorem dropWhile_idem {α} (p : α → Bool) (l : List α) :
   | cons c r =>
     have := List.head_dropWhile_not p (l := l) (by rw [h]; simp)
     simp only [h, List.head_cons] at this
-    rw [List.dropWhile_cons, if_neg (by simp [this])]
+    rw [List.dropWhile_cons, ite_eq_right (by simp [this])]
 
 /-- `Reads` from another position with the same first token. -/
 theorem Reads.move {s : String} {i i' p : Nat} {ts : List Token} (h : Reads s i ts p)
@@ -2298,7 +2298,7 @@ theorem splitLines_eq : ∀ r : List Char, splitLines r =
     · have ih := splitLines_eq r
       have hc' : (c != '\n') = true := by simpa using hc
       simp only [splitLines, show (c == '\n') = false by simpa using hc, Bool.false_eq_true,
-        if_false, List.takeWhile_cons, hc', if_true, List.dropWhile_cons]
+        ite_false, List.takeWhile_cons, hc', ite_true, List.dropWhile_cons]
       rw [ih]
 
 theorem lines_ge {s : String} {base cap i line : Nat} {st : OPB.St}
@@ -2316,7 +2316,7 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
       ((readLines (splitLines r)).bind fun sts => sts.foldlM (stmtStepChk base) S) (StRel base)
   | n, r, hn, i, line, st, S, hp, hS => by
     by_cases hlt : i < s.utf8ByteSize
-    · rw [OPB.lines, dif_pos hlt]
+    · rw [OPB.lines, dite_eq_left hlt]
       obtain ⟨hsk, hpsk⟩ := hp.skipWs
       have hl := List.takeWhile_append_dropWhile (p := (· != '\n')) (l := r)
       have hlf : ∀ x, (r.dropWhile (· != '\n')).head? = some x → x = '\n' := by
@@ -2350,16 +2350,16 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
         rw [hd, List.nil_append] at hpsk
         cases rest with
         | nil =>
-          rw [if_pos (by rw [hpsk.nil]; exact Nat.le_refl _)]
+          rw [ite_eq_left (by rw [hpsk.nil]; exact Nat.le_refl _)]
           simp [readLines, readLine_blank hd, Agree]; exact hS
         | cons x r' =>
           have hx : x = '\n' := hlf x rfl
           subst hx
           have hlt' := hpsk.lt
-          rw [if_neg (by omega)]
+          rw [ite_eq_right (by omega)]
           have h10 : (byteAt s (OPB.skipWs s i) == 10) = true := by
             rw [hpsk.byte_beq 10 (by decide)]; rfl
-          rw [if_pos h10, dif_pos (by omega)]
+          rw [ite_eq_left h10, dite_eq_left (by omega)]
           have hp' := hpsk.cons
           rw [bl_ascii (by decide)] at hp'
           have _hlen : r'.length < n := by rw [← hn]; simp; omega
@@ -2371,13 +2371,13 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
       | cons c r1 =>
         rw [hd] at hpsk
         have hlt' := hpsk.lt
-        rw [if_neg (by omega)]
+        rw [ite_eq_right (by omega)]
         have hcl : c ∈ l := (List.dropWhile_suffix isBlank).subset (by rw [hd]; simp)
         have hclf : c ≠ '\n' := fun h' => hlfl (h' ▸ hcl)
         have h10 : (byteAt s (OPB.skipWs s i) == 10) = false := by
           rw [hpsk.byte_beq 10 (by decide)]
           simp only [beq_eq_false_iff_ne]; intro h'; exact hclf ((char_eq_iff _ _).mpr h')
-        rw [if_neg (by simp [h10])]
+        rw [ite_eq_right (by simp [h10])]
         have h42 : (byteAt s (OPB.skipWs s i) == 42) = (c == '*') := by
           rw [hpsk.byte_beq 42 (by decide)]
           apply Bool.eq_iff_iff.mpr; simp only [beq_iff_eq, char_eq_iff]; exact Iff.rfl
@@ -2397,7 +2397,7 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
               ((readLines (restLines rest)).bind fun sts => sts.foldlM (stmtStepChk base) S')
               (StRel base) := by
           intro p st' S' hp' hS'
-          rw [dif_pos (by omega)]
+          rw [dite_eq_left (by omega)]
           have hpr := hend hp'
           cases rest with
           | nil =>
@@ -2412,7 +2412,7 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
             exact lines_agree s base cap r'.length r' rfl hp'' hS'
         by_cases hc : c = '*'
         · subst hc
-          simp only [show ('*' == '*') = true from rfl, if_true]
+          simp only [show ('*' == '*') = true from rfl, ite_true]
           have hrd : readLine l = some none := by simp [readLine, hd]
           rw [hrd]
           have hnolf : ∀ x ∈ ('*' :: r1), (x != '\n') = true := fun x hx => by
@@ -2431,7 +2431,7 @@ theorem lines_agree (s : String) (base cap : Nat) : ∀ (n : Nat) (r : List Char
               OPB.lines s base cap (OPB.lineEnd s (OPB.skipWs s i) + 1) (line + 1) st
               else .error "internal error: no progress") <;> simp [Agree]
         · have hc' : (c == '*') = false := by simpa using hc
-          simp only [hc', Bool.false_eq_true, if_false]
+          simp only [hc', Bool.false_eq_true, ite_false]
           have hrd : readLine l = (readStmt (tokens l)).map some := by
             simp [readLine, hd, hc]
           rw [hrd]
@@ -2523,7 +2523,7 @@ theorem foldlM_chk_init (base : Nat) (sts : List Stmt) :
     | objective o =>
       have ih := foldlM_chk_started base sts _ (started_objective base RState.init o)
       simp only [List.foldlM_cons, stmtStepChk, RState.init, List.isEmpty_nil,
-        Option.isNone_none, Bool.and_self, if_true, Option.bind_eq_bind, Option.bind_some]
+        Option.isNone_none, Bool.and_self, ite_true, Option.bind_eq_bind, Option.bind_some]
       rw [show (⟨[], none, [], 0⟩ : RState) = RState.init from rfl, ih]
       simp only [fileOf, Option.map_map, List.foldl_cons]
       rfl
@@ -2597,7 +2597,7 @@ theorem idxB_ext {b : Nat} {seen fin : List String} (h : ∃ extra, fin = seen +
   | some i => rfl
   | none =>
     simp only [hxi, Option.isSome_none, Bool.false_eq_true, false_or] at hx
-    rw [List.idxOf_append, if_pos hx]
+    rw [List.idxOf_append, ite_eq_left hx]
 
 theorem mem_nameStep (seen : List String) (x : String) :
     (xIndex? x).isSome ∨ x ∈ nameStep seen x := by
@@ -2642,12 +2642,12 @@ theorem terms_fold (b : Nat) : ∀ (ts : List RawTerm) (A0 : Acc),
 theorem normTerm_neg (c : Int) (l : Sat.PB.Literal) : normTerm (-c) l = flipT (normTerm c l) := by
   unfold normTerm flipT
   rcases Int.lt_trichotomy c 0 with h | h | h
-  · rw [if_pos (by omega : (0 : Int) ≤ -c), if_neg (by omega : ¬ (0 : Int) ≤ c)]
-    rw [if_neg (by simp; omega)]
+  · rw [ite_eq_left (by omega : (0 : Int) ≤ -c), ite_eq_right (by omega : ¬ (0 : Int) ≤ c)]
+    rw [ite_eq_right (by simp; omega)]
     cases l <;> rfl
   · subst h; simp
-  · rw [if_neg (by omega : ¬ (0 : Int) ≤ -c), if_pos (by omega : (0 : Int) ≤ c)]
-    rw [if_neg (by simp; omega), Int.neg_neg]
+  · rw [ite_eq_right (by omega : ¬ (0 : Int) ≤ -c), ite_eq_left (by omega : (0 : Int) ≤ c)]
+    rw [ite_eq_right (by simp; omega), Int.neg_neg]
 
 theorem negAbs_negTerms (ts : List RawTerm) : negAbs (negTerms ts) = posAbs ts := by
   induction ts with
@@ -2858,7 +2858,7 @@ theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSp
         rw [hN1, f1']
       simp only [bind, Except.bind, pure, Except.pure]
       by_cases hc : (st0.order.isEmpty || st0.maxX == 0) = true
-      · rw [if_pos hc]
+      · rw [ite_eq_left hc]
         simp only [Except.toOption, Option.map_some, Option.some.injEq]
         have hc' : otherNames F.stmts = [] ∨ xBound F.stmts = 0 := by
           simp only [Bool.or_eq_true, Array.isEmpty_iff, beq_iff_eq] at hc
@@ -2880,7 +2880,7 @@ theorem parseOPBNamed_toOption (s : String) : (parseOPBNamed s).toOption = opbSp
         · rcases hc' with h | h
           · rw [h] at hk; simp at hk
           · rw [h]
-      · rw [if_neg hc]
+      · rw [ite_eq_right hc]
         have h1 := parseWith_agree s st0.maxX
         rw [hr] at h1
         revert h1

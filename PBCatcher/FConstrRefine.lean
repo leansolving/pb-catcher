@@ -185,7 +185,7 @@ theorem isBlockDense_spec (coeffs lits : Array Nat) (d s : Nat)
     (h : isBlockDense coeffs lits = true) : BlockOn ⟨coeffs, lits, d, s⟩ 0 coeffs.size := by
   unfold isBlockDense at h
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero,
-    Nat.add_sub_cancel, Nat.div_one, pure_bind] at h
+    Nat.add_sub_cancel, Nat.div_one] at h
   split at h
   · rename_i h0
     have : coeffs.size = 0 := by simpa using h0
@@ -643,10 +643,10 @@ theorem decA_append (c1 c2 l1 l2 : Array Nat) (h : c1.size = l1.size) :
     split
     · rename_i hk
       simp only [decA_length] at hk
-      rw [decA_getElem, getElem!_append_nat, getElem!_append_nat, if_pos hk, if_pos (by omega)]
+      rw [decA_getElem, getElem!_append_nat, getElem!_append_nat, ite_eq_left hk, ite_eq_left (by omega)]
     · rename_i hk
       simp only [decA_length] at hk
-      rw [decA_getElem, getElem!_append_nat, getElem!_append_nat, if_neg hk, if_neg (by omega)]
+      rw [decA_getElem, getElem!_append_nat, getElem!_append_nat, ite_eq_right hk, ite_eq_right (by omega)]
       simp only [decA_length, h]
 
 theorem addFConstrs_eq (c1 c2 : FConstr) (h1 : FWF c1) :
@@ -695,23 +695,23 @@ theorem addFConstrs_inv (c1 c2 : FConstr) (h1 : FInv c1) (h2 : FInv c2) :
         · show BlockOn ⟨c1.coeffs ++ c2.coeffs, c1.lits ++ c2.lits, _, _⟩ 0 c1.coeffs.size
           refine ⟨fun p _ hp => ?_, fun p q _ hpq hq => ?_⟩
           · show (c1.coeffs ++ c2.coeffs)[p]! ≠ 0
-            rw [getElem!_append_nat, if_pos hp]
+            rw [getElem!_append_nat, ite_eq_left hp]
             exact B1.1 p (Nat.zero_le _) hp
           · show (c1.lits ++ c2.lits)[q]! ≠ (c1.lits ++ c2.lits)[p]! ∧
               (c1.lits ++ c2.lits)[q]! ≠ (c1.lits ++ c2.lits)[p]! ^^^ 1
-            rw [getElem!_append_nat, getElem!_append_nat, if_pos (by omega), if_pos (by omega)]
+            rw [getElem!_append_nat, getElem!_append_nat, ite_eq_left (by omega), ite_eq_left (by omega)]
             exact B1.2 p q (Nat.zero_le _) hpq hq
         · show BlockOn ⟨c1.coeffs ++ c2.coeffs, c1.lits ++ c2.lits, _, _⟩ c1.coeffs.size
             (c1.coeffs ++ c2.coeffs).size
           refine ⟨fun p hp1 hp2 => ?_, fun p q hp hpq hq => ?_⟩
           · show (c1.coeffs ++ c2.coeffs)[p]! ≠ 0
             simp only [Array.size_append] at hp2
-            rw [getElem!_append_nat, if_neg (by omega)]
+            rw [getElem!_append_nat, ite_eq_right (by omega)]
             exact B2.1 (p - c1.coeffs.size) (Nat.zero_le _) (by omega)
           · show (c1.lits ++ c2.lits)[q]! ≠ (c1.lits ++ c2.lits)[p]! ∧
               (c1.lits ++ c2.lits)[q]! ≠ (c1.lits ++ c2.lits)[p]! ^^^ 1
             simp only [Array.size_append] at hq
-            rw [getElem!_append_nat, getElem!_append_nat, if_neg (by omega), if_neg (by omega)]
+            rw [getElem!_append_nat, getElem!_append_nat, ite_eq_right (by omega), ite_eq_right (by omega)]
             exact B2.2 (p - c1.lits.size) (q - c1.lits.size) (Nat.zero_le _) (by omega) (by omega)
       · exact Or.inl rfl
 
@@ -933,7 +933,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
             have hb0 : rem[j - c.split]! - min c.coeffs[k]! rem[j - c.split]! = 0 := by omega
             have hrem1j : (rem.set! (j - c.split) (rem[j - c.split]! -
                 min c.coeffs[k]! rem[j - c.split]!))[j - c.split]! = 0 := by
-              rw [natArr_getElem!_set!, if_pos ⟨rfl, hjr⟩, hb0]
+              rw [natArr_getElem!_set!, ite_eq_left ⟨rfl, hjr⟩, hb0]
             split
             · rename_i hMg
               have hMg' : look (c.lits[k]!) ≠ c.coeffs.size := by simpa using hMg
@@ -948,7 +948,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
               · intro q hq1 hq2 hq
                 refine ⟨fun e => ?_, fun e => ?_⟩
                 · have := hidxL q hq1 hq2 e; subst this
-                  rw [natArr_getElem!_set!, if_pos ⟨rfl, by simp; omega⟩] at hq
+                  rw [natArr_getElem!_set!, ite_eq_left ⟨rfl, by simp; omega⟩] at hq
                   exact hq rfl
                 · have := hidxC q hq1 hq2 e; subst this
                   rw [natArr_getElem!_set!] at hq
@@ -984,7 +984,7 @@ theorem twoBlocksLook_inv (look : Nat → Nat) (c : FConstr) (hwf : FWF c)
             · intro q hq1 hq2 hq
               refine ⟨fun e => ?_, hnoc q hq1 hq2⟩
               have := hidxL q hq1 hq2 e; subst this
-              rw [natArr_getElem!_set!, if_pos ⟨rfl, by omega⟩] at hq
+              rw [natArr_getElem!_set!, ite_eq_left ⟨rfl, by omega⟩] at hq
               exact hq rfl
           · rename_i _ hMg
             have hMg' : look (c.lits[k]!) = c.coeffs.size := by simpa using hMg
@@ -1558,8 +1558,8 @@ theorem cgOffset_code (k : Nat) (cs ls : Array Nat) : ∀ (n s : Nat),
   | n + 1, s => by
     rw [List.range'_succ, List.map_cons, List.map_cons, List.sum_cons, ← cgOffset_code k cs ls n]
     by_cases h : ls[s]! % 2 = 1
-    · rw [litOfCode_odd _ h, if_pos h]; rfl
-    · rw [litOfCode_even _ h, if_neg h]; simp [Sat.PB.cgOffset]
+    · rw [litOfCode_odd _ h, ite_eq_left h]; rfl
+    · rw [litOfCode_even _ h, ite_eq_right h]; simp [Sat.PB.cgOffset]
 
 theorem cgDivFConstr_eq (c : FConstr) (hwf : FWF c) (k : Nat) :
     fromFConstr (cgDivFConstr c k) = Sat.PB.cgDivConstr (fromFConstr c) k := by
@@ -1587,8 +1587,8 @@ theorem cgDivFConstr_eq (c : FConstr) (hwf : FWF c) (k : Nat) :
   intro i _
   simp only [Function.comp]
   by_cases h : c.lits[i]! % 2 = 1
-  · rw [if_pos h, litOfCode_odd _ h]; rfl
-  · rw [if_neg h, litOfCode_even _ h]; rfl
+  · rw [ite_eq_left h, litOfCode_odd _ h]; rfl
+  · rw [ite_eq_right h, litOfCode_even _ h]; rfl
 
 theorem cgDivFConstr_inv (c : FConstr) (h : FInv c) (k : Nat) : FInv (cgDivFConstr c k) := by
   unfold cgDivFConstr
@@ -1632,8 +1632,8 @@ theorem mirVarOffset_code (k : Nat) (cs ls : Array Nat) : ∀ (n s : Nat),
   | n + 1, s => by
     rw [List.range'_succ, List.map_cons, List.map_cons, List.sum_cons, ← mirVarOffset_code k cs ls n]
     by_cases h : ls[s]! % 2 = 1
-    · rw [litOfCode_odd _ h, if_pos h]; rfl
-    · rw [litOfCode_even _ h, if_neg h]; simp [Sat.PB.mirVarOffset]
+    · rw [litOfCode_odd _ h, ite_eq_left h]; rfl
+    · rw [litOfCode_even _ h, ite_eq_right h]; simp [Sat.PB.mirVarOffset]
 
 theorem mirVarMin_code (k r : Nat) (cs ls : Array Nat) : ∀ (n s : Nat),
     Sat.PB.mirVarMin k r ((List.range' s n).map (fun i => (cs[i]!, litOfCode ls[i]!))) =
@@ -1643,8 +1643,8 @@ theorem mirVarMin_code (k r : Nat) (cs ls : Array Nat) : ∀ (n s : Nat),
   | n + 1, s => by
     rw [List.range'_succ, List.map_cons, List.map_cons, List.sum_cons, ← mirVarMin_code k r cs ls n]
     by_cases h : ls[s]! % 2 = 1
-    · rw [litOfCode_odd _ h, if_pos h]; rfl
-    · rw [litOfCode_even _ h, if_neg h]; simp [Sat.PB.mirVarMin]
+    · rw [litOfCode_odd _ h, ite_eq_left h]; rfl
+    · rw [litOfCode_even _ h, ite_eq_right h]; simp [Sat.PB.mirVarMin]
 
 theorem mirVarFConstr_eq (c : FConstr) (hwf : FWF c) (k : Nat) :
     fromFConstr (mirVarFConstr c k) = Sat.PB.mirVarConstr (fromFConstr c) k := by
@@ -1684,8 +1684,8 @@ theorem mirVarFConstr_eq (c : FConstr) (hwf : FWF c) (k : Nat) :
   intro i _
   simp only [Function.comp]
   by_cases h : c.lits[i]! % 2 = 1
-  · rw [if_pos h, litOfCode_odd _ h]; rfl
-  · rw [if_neg h, litOfCode_even _ h]; rfl
+  · rw [ite_eq_left h, litOfCode_odd _ h]; rfl
+  · rw [ite_eq_right h, litOfCode_even _ h]; rfl
 
 theorem mirVarFConstr_inv (c : FConstr) (h : FInv c) (k : Nat) : FInv (mirVarFConstr c k) := by
   unfold mirVarFConstr
@@ -1986,7 +1986,7 @@ theorem execFPolOne_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Con
     simp only [StackInv] at hs
     by_cases hk : n2 = 0
     · simp [hk]
-    · simp only [hk, beq_iff_eq, if_false]
+    · simp only [hk, beq_iff_eq, ite_false]
       refine ⟨by simp [decElem, divFConstr_eq, normalizeFConstr_eq' c1 hs.1], ?_⟩
       intro fs' h; cases h
       exact ⟨divFConstr_inv _ n2 (normalizeFConstr_inv c1 hs.1), hs.2⟩
@@ -2004,12 +2004,12 @@ theorem execFPolOne_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Con
       try (simp; done)
     simp only [StackInv] at hs
     by_cases hx : varName.startsWith "x" = true
-    · simp only [hx, if_true]
+    · simp only [hx, ite_true]
       cases hn : (varName.drop 1).toString.toNat? with
       | none => simp
       | some n =>
         by_cases hp : n > 0
-        · simp only [hp, if_true]
+        · simp only [hp, ite_true]
           refine ⟨by simp [decElem, weakenFConstr_eq _ (normalizeFConstr_inv c1 hs.1).1,
             normalizeFConstr_eq' c1 hs.1], ?_⟩
           intro fs' h; cases h
@@ -2031,7 +2031,7 @@ theorem execFPolOne_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Con
     simp only [StackInv] at hs
     by_cases hk : n2 = 0
     · simp [hk]
-    · simp only [hk, beq_iff_eq, if_false]
+    · simp only [hk, beq_iff_eq, ite_false]
       refine ⟨by simp [decElem, cgDivFConstr_eq _ (normalizeFConstr_inv c1 hs.1).1, normalizeFConstr_eq' c1 hs.1], ?_⟩
       intro fs' h; cases h
       exact ⟨cgDivFConstr_inv _ (normalizeFConstr_inv c1 hs.1) n2, hs.2⟩
@@ -2042,7 +2042,7 @@ theorem execFPolOne_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Con
     simp only [StackInv] at hs
     by_cases hk : n2 = 0
     · simp [hk]
-    · simp only [hk, beq_iff_eq, if_false]
+    · simp only [hk, beq_iff_eq, ite_false]
       refine ⟨by simp [decElem, mirFConstr_eq _ (normalizeFConstr_inv c1 hs.1).1, normalizeFConstr_eq' c1 hs.1], ?_⟩
       intro fs' h; cases h
       exact ⟨mirFConstr_inv _ (normalizeFConstr_inv c1 hs.1) n2, hs.2⟩
@@ -2053,7 +2053,7 @@ theorem execFPolOne_eq (fdb : Std.HashMap Nat FConstr) (db : Std.HashMap Nat Con
     simp only [StackInv] at hs
     by_cases hk : n2 = 0
     · simp [hk]
-    · simp only [hk, beq_iff_eq, if_false]
+    · simp only [hk, beq_iff_eq, ite_false]
       refine ⟨by simp [decElem, mirVarFConstr_eq _ (normalizeFConstr_inv c1 hs.1).1, normalizeFConstr_eq' c1 hs.1], ?_⟩
       intro fs' h; cases h
       exact ⟨mirVarFConstr_inv _ (normalizeFConstr_inv c1 hs.1) n2, hs.2⟩
@@ -2073,13 +2073,13 @@ theorem execPolOne_weak {op : PBCatcher.PolOp} {v : Nat} (h : weakVarOf? op = so
   simp only [execPolOne]
   split at h
   · rename_i hx
-    simp only [hx, if_true]
+    simp only [hx, ite_true]
     split at h
     · rename_i n hn
       rw [hn]
       split at h
       · rename_i hp
-        simp only [hp, if_true, Option.some.injEq] at h ⊢
+        simp only [hp, ite_true, Option.some.injEq] at h ⊢
         subst h; rfl
       · exact absurd h (by simp)
     · exact absurd h (by simp)
@@ -2235,7 +2235,7 @@ theorem impliesSyntacticF_eq (S T : FConstr) (hS : FWF S) (hT : FWF T) :
   · simp [hB]
   · by_cases hC : S.coeffSum < S.degree
     · simp [hB, hC]
-    · simp only [hB, hC, beq_iff_eq, if_false, decide_false]
+    · simp only [hB, hC, beq_iff_eq, ite_false, decide_false]
       have hB' : (T.degree == 0) = false := by simpa using hB
       rw [hB', Bool.false_or, Bool.false_or]
       generalize hTT : (fromFConstr T).terms = TT
@@ -2311,8 +2311,8 @@ theorem impliesSyntacticF_eq (S T : FConstr) (hS : FWF S) (hT : FWF T) :
           | some t =>
             dsimp only
             by_cases ht : t < S.coeffs[k]! ∧ t < T.degree
-            · rw [if_pos ht, if_pos ht]
-            · rw [if_neg ht, if_neg ht, Nat.add_zero])
+            · rw [ite_eq_left ht, ite_eq_left ht]
+            · rw [ite_eq_right ht, ite_eq_right ht, Nat.add_zero])
       simp only [Nat.zero_add] at H
       rw [List.take_of_length_le (by omega)] at H
       show decide (T.degree + List.foldl g 0 (List.range' 0 S.lits.size) ≤ S.degree) = _
@@ -2471,11 +2471,11 @@ theorem mkDBRec_get : ∀ (L : List Constr) (i id : Nat),
     rw [Std.HashMap.getElem?_insert, mkDBRec_get L (i + 1) id]
     by_cases h1 : i = id
     · subst h1; simp
-    · simp only [beq_iff_eq, h1, if_false]
+    · simp only [beq_iff_eq, h1, ite_false]
       by_cases h2 : i + 1 ≤ id
-      · rw [if_pos h2, if_pos (by omega), show id - i = (id - (i + 1)) + 1 by omega]
+      · rw [ite_eq_left h2, ite_eq_left (by omega), show id - i = (id - (i + 1)) + 1 by omega]
         simp
-      · rw [if_neg h2, if_neg (by omega)]
+      · rw [ite_eq_right h2, ite_eq_right (by omega)]
 
 theorem fromConstrs_fold (g : Constr → FConstr) : ∀ (L : List Constr)
     (db0 : Std.HashMap Nat FConstr) (i0 id : Nat),
@@ -2488,13 +2488,13 @@ theorem fromConstrs_fold (g : Constr → FConstr) : ∀ (L : List Constr)
     simp only
     rw [fromConstrs_fold g L _ (i0 + 1) id, Std.HashMap.getElem?_insert]
     by_cases h1 : i0 = id
-    · subst h1; simp only [beq_self_eq_true, if_true, List.length_cons]
-      rw [if_neg (by omega), if_pos (by omega)]; simp
-    · simp only [beq_iff_eq, h1, if_false, List.length_cons]
+    · subst h1; simp only [beq_self_eq_true, ite_true, List.length_cons]
+      rw [ite_eq_right (by omega), ite_eq_left (by omega)]; simp
+    · simp only [beq_iff_eq, h1, ite_false, List.length_cons]
       by_cases h2 : i0 + 1 ≤ id ∧ id < i0 + 1 + L.length
-      · rw [if_pos h2, if_pos (by omega), show id - i0 = (id - (i0 + 1)) + 1 by omega]
+      · rw [ite_eq_left h2, ite_eq_left (by omega), show id - i0 = (id - (i0 + 1)) + 1 by omega]
         simp
-      · rw [if_neg h2, if_neg (by omega)]
+      · rw [ite_eq_right h2, ite_eq_right (by omega)]
 
 /-- The initial databases of the two checkers are related. -/
 theorem fromConstrs_rel (constrs : Array Constr) (numVars : Nat) (objective : Objective)
@@ -2508,14 +2508,14 @@ theorem fromConstrs_rel (constrs : Array Constr) (numVars : Nat) (objective : Ob
   · rw [fromConstrs_fold, mkDBRec_get]
     simp only [Std.HashMap.getElem?_empty]
     by_cases h : 1 ≤ id ∧ id < 1 + constrs.toList.length
-    · rw [if_pos h, if_pos h.1, List.getElem?_map, Option.map_map]
+    · rw [ite_eq_left h, ite_eq_left h.1, List.getElem?_map, Option.map_map]
       cases constrs.toList[id - 1]? with
       | none => rfl
       | some c => simp [normalizeFConstr_toFConstr]
-    · rw [if_neg h]
+    · rw [ite_eq_right h]
       by_cases h1 : 1 ≤ id
-      · rw [if_pos h1, List.getElem?_eq_none (by simp only [List.length_map, Array.length_toList] at h ⊢; omega)]; rfl
-      · rw [if_neg h1]; rfl
+      · rw [ite_eq_left h1, List.getElem?_eq_none (by simp only [List.length_map, Array.length_toList] at h ⊢; omega)]; rfl
+      · rw [ite_eq_right h1]; rfl
   · rw [fromConstrs_fold] at hc
     simp only [Std.HashMap.getElem?_empty] at hc
     split at hc

@@ -72,7 +72,7 @@ theorem Fast.checkOPBClaimBoolFast_sound (opb proof : String) (c : TextClaim)
         split at hk
         · rename_i o ho
           cases hm : o.fromMax
-          · simp only [hm, Bool.false_eq_true, if_false, Option.some.injEq] at hk
+          · simp only [hm, Bool.false_eq_true, ite_false, Option.some.injEq] at hk
             subst hk
             exact parseOPBNamed_minBounds hI ho hm hc
           · simp [hm] at hk
@@ -83,7 +83,7 @@ theorem Fast.checkOPBClaimBoolFast_sound (opb proof : String) (c : TextClaim)
         · rename_i o ho
           cases hm : o.fromMax
           · simp [hm] at hk
-          · simp only [hm, if_true, Option.some.injEq] at hk
+          · simp only [hm, ite_true, Option.some.injEq] at hk
             subst hk
             exact parseOPBNamed_maxBounds hI ho hm hc
         · simp at hk

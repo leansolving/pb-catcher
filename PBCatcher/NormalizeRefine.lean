@@ -229,7 +229,7 @@ private theorem findValidCompPairIdx_go_some (terms : List Term) (degree : Nat) 
       have htq : terms[i + 1 + off] = rest[off] := by
         simp only [hrest, List.getElem_drop]
       have hbang : terms[i + 1 + off]! = terms[i + 1 + off] := getElem!_pos terms _ hq
-      simp only [List.get!Internal_eq_getElem!, hbang] at h
+      simp only [hbang] at h
       split at h
       · next hle =>
         simp only [Option.some.injEq, Prod.mk.injEq] at h
@@ -300,7 +300,7 @@ theorem pot_cancel_step (t : List Term) (i j : Nat) (hi : i < t.length) (hj : j 
     · exact this y (by
         rw [List.mem_iff_getElem]
         exact ⟨j, by simp; omega, by simp⟩) hx
-  rw [if_neg hz']
+  rw [ite_eq_right hz']
   simp
 
 theorem pot_merge_step (t : List Term) (i j : Nat) (_hi : i < t.length) (hj : j < t.length)
@@ -308,7 +308,7 @@ theorem pot_merge_step (t : List Term) (i j : Nat) (_hi : i < t.length) (hj : j 
     pot (t.take i ++ x :: (t.drop (i + 1)).take (j - i - 1) ++ t.drop (j + 1)) + 1 ≤ pot t := by
   rw [take_set_drop_erase t i j x hij hj]
   unfold pot
-  simp only [List.length_eraseIdx, List.length_set, hj, if_true]
+  simp only [List.length_eraseIdx, List.length_set, hj, ite_true]
   split <;> split <;> omega
 
 /-- The verified loop does not depend on its fuel above the potential. -/
@@ -327,7 +327,7 @@ theorem go_indep : ∀ (f f' : Nat) (t : List Term) (d : Nat), pot t ≤ f → p
       | some pair =>
         obtain ⟨i, j⟩ := pair
         obtain ⟨hi, hj, hij, hlit, hle⟩ := findValidCompPairIdx_some t d i j hpair
-        simp only [dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit, dif_pos hle]
+        simp only [dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit, dite_eq_left hle]
         have := pot_cancel_step t i j hi hj hij hzero
           (t[i].1 - min t[i].1 t[j].1, t[i].2) (t[j].1 - min t[i].1 t[j].1, t[i].2.negate)
           (by simp only; omega)
@@ -337,7 +337,7 @@ theorem go_indep : ∀ (f f' : Nat) (t : List Term) (d : Nat), pot t ≤ f → p
         | some pair =>
           obtain ⟨i, j⟩ := pair
           obtain ⟨hi, hj, hij, hlit⟩ := findLikeTermIdx_some t i j hlike
-          simp only [dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit]
+          simp only [dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit]
           have := pot_merge_step t i j hi hj hij (t[i].1 + t[j].1, t[i].2)
           exact go_indep n n' _ _ (by omega) (by omega)
         | none => rfl
@@ -382,7 +382,7 @@ theorem R_cancel_step (t : List Term) (d i j : Nat) (hz : PBCatcher.findZeroIdx 
     (by simp only; omega)
   have hle' := pot_le t
   rw [R, normalizeConstr.go.eq_2]
-  simp only [hz, h, dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit, dif_pos hle]
+  simp only [hz, h, dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit, dite_eq_left hle]
   rw [go_eq_R _ _ _ (by omega), take_set_drop_set t i j _ _ hij hj, eq_of_beq hlit]
 
 theorem R_merge_step (t : List Term) (d i j : Nat) (hz : PBCatcher.findZeroIdx t = none)
@@ -395,7 +395,7 @@ theorem R_merge_step (t : List Term) (d i j : Nat) (hz : PBCatcher.findZeroIdx t
   have hp := pot_merge_step t i j hi hj hij (t[i].1 + t[j].1, t[i].2)
   have hle' := pot_le t
   rw [R, normalizeConstr.go.eq_2]
-  simp only [hz, hc, h, dif_pos hi, dif_pos hj, dif_pos hij, dif_pos hlit]
+  simp only [hz, hc, h, dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit]
   rw [go_eq_R _ _ _ (by omega), take_set_drop_erase t i j _ hij hj]
 
 theorem R_fix (t : List Term) (d : Nat) (hz : PBCatcher.findZeroIdx t = none)
@@ -512,7 +512,7 @@ theorem scan_spec (ls : Array Nat) (n x : Nat) (s : Nat) (hs : s ≤ n) :
     (normScanNe ls n x s < n → ls[normScanNe ls n x s]! = x) := by
   induction s using normScanNe.induct ls n x with
   | case1 j h ih =>
-    rw [normScanNe, dif_pos h]
+    rw [normScanNe, dite_eq_left h]
     simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at h
     obtain ⟨h1, h2, h3, h4⟩ := ih (by omega)
     refine ⟨by omega, h2, fun k hk1 hk2 => ?_, h4⟩
@@ -520,7 +520,7 @@ theorem scan_spec (ls : Array Nat) (n x : Nat) (s : Nat) (hs : s ≤ n) :
     · subst hk; exact h.2
     · exact h3 k (by omega) hk2
   | case2 j h =>
-    rw [normScanNe, dif_neg h]
+    rw [normScanNe, dite_eq_right h]
     simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, not_and,
       Decidable.not_not] at h
     refine ⟨Nat.le_refl _, hs, fun k hk1 hk2 => by omega, fun hj => h hj⟩
@@ -572,13 +572,13 @@ theorem findCompPair_eq (cs ls : Array Nat) (hs : cs.size = ls.size) (deg : Nat)
     intro i hk hi
     have : i = cs.size := by omega
     subst this
-    rw [normFindCompPair, dif_neg (by simp)]
+    rw [normFindCompPair, dite_eq_right (by simp)]
     rw [List.drop_eq_nil_of_le (by simp)]
     rfl
   | succ k ih =>
     intro i hk hi
     have hi' : i < cs.size := by omega
-    rw [normFindCompPair, dif_pos (by simp [hi'])]
+    rw [normFindCompPair, dite_eq_left (by simp [hi'])]
     rw [List.drop_eq_getElem_cons (by simp; omega)]
     simp only [decA_getElem]
     rw [PBCatcher.findValidCompPairIdx.go, pred_snd_eq, ← litOfCode_xor,
@@ -596,7 +596,7 @@ theorem findCompPair_eq (cs ls : Array Nat) (hs : cs.size = ls.size) (deg : Nat)
           simp; omega
         rw [getElem!_pos (decA cs ls) (normScanNe ls cs.size (ls[i]! ^^^ 1) (i + 1)) hq,
           decA_getElem]
-      simp only [List.get!Internal_eq_getElem!, hbang]
+      simp only [hbang]
       split
       · rw [normFindCompPair_some]
       · exact ih (i + 1) (by omega) (by omega)
@@ -614,13 +614,13 @@ theorem findLikePair_eq (cs ls : Array Nat) (hs : cs.size = ls.size) :
     intro i hk hi
     have : i = cs.size := by omega
     subst this
-    rw [normFindLikePair, dif_neg (by simp)]
+    rw [normFindLikePair, dite_eq_right (by simp)]
     rw [List.drop_eq_nil_of_le (by simp)]
     rfl
   | succ k ih =>
     intro i hk hi
     have hi' : i < cs.size := by omega
-    rw [normFindLikePair, dif_pos (by simp [hi'])]
+    rw [normFindLikePair, dite_eq_left (by simp [hi'])]
     rw [List.drop_eq_getElem_cons (by simp; omega)]
     simp only [decA_getElem]
     rw [PBCatcher.findLikeTermIdx.go, pred_snd_eq,
@@ -790,26 +790,26 @@ private theorem phaseALoop_spec (coeffs lits : Array Nat) (k : Nat) (cs ls : Arr
         (decA coeffs lits).filter lv := by
   rw [normPhaseALoop]
   by_cases hk : k < coeffs.size
-  · rw [dif_pos hk]
+  · rw [dite_eq_left hk]
     dsimp only
     have htake : (decA coeffs lits).take (k + 1) =
         (decA coeffs lits).take k ++ [(coeffs[k]!, litOfCode lits[k]!)] := by
       rw [List.take_add_one, List.getElem?_eq_getElem (by simp only [decA_length]; omega)]
       simp
     by_cases ha : (coeffs[k]! != 0) = true
-    · rw [if_pos ha]
+    · rw [ite_eq_left ha]
       have ha' : coeffs[k]! ≠ 0 := by simpa using ha
       apply phaseALoop_spec coeffs lits (k + 1)
       · simp [h1]
       · rw [decA_push _ _ _ _ h1, h2, htake, List.filter_append]
-        simp [lv, ha']
+        simp
         rw [List.filter_cons_of_pos (by simpa [lv] using ha), List.filter_nil]
-    · rw [if_neg ha]
+    · rw [ite_eq_right ha]
       have ha' : coeffs[k]! = 0 := by simpa using ha
       apply phaseALoop_spec coeffs lits (k + 1) cs ls mx h1
       rw [h2, htake, List.filter_append]
       simp [lv, ha']
-  · rw [dif_neg hk]
+  · rw [dite_eq_right hk]
     refine ⟨h1, ?_⟩
     rw [h2, List.take_of_length_le (by simp only [decA_length]; omega)]
 termination_by coeffs.size - k
@@ -842,7 +842,7 @@ theorem rank_getElem : ∀ (T : List Term) (P : Nat) (hP : P < T.length), lv T[P
     obtain ⟨h1, h2⟩ := rank_getElem T P (by simpa using hP) hl
     rw [rank_cons_succ]
     by_cases hy : lv y = true
-    · simp only [List.filter_cons, hy, if_true]
+    · simp only [List.filter_cons, hy, ite_true]
       exact ⟨by simpa using h1, by simpa using h2⟩
     · simp only [List.filter_cons, hy]
       exact ⟨by simpa using h1, by simpa using h2⟩
@@ -852,7 +852,7 @@ theorem exists_rank : ∀ (T : List Term) (r : Nat), r < (T.filter lv).length �
   | [], _, h => by simp at h
   | y :: T, r, h => by
     by_cases hy : lv y = true
-    · simp only [List.filter_cons, hy, if_true, List.length_cons] at h
+    · simp only [List.filter_cons, hy, ite_true, List.length_cons] at h
       cases r with
       | zero => exact ⟨0, by simp, by simpa using hy, by simp⟩
       | succ r =>
@@ -896,7 +896,7 @@ theorem filter_set : ∀ (T : List Term) (P : Nat) (x : Term) (hP : P < T.length
     have ih := filter_set T P x (by simpa using hP) hl
     rw [List.set_cons_succ, rank_cons_succ]
     by_cases hy : lv y = true
-    · simp only [List.filter_cons, hy, if_true, ih]
+    · simp only [List.filter_cons, hy, ite_true, ih]
       by_cases hx : lv x = true <;> simp [hx]
     · simp only [List.filter_cons, hy, ih]
       by_cases hx : lv x = true <;> simp [hx]
@@ -908,7 +908,7 @@ theorem rank_set : ∀ (T : List Term) (P Q : Nat) (x : Term) (hP : P < T.length
   | y :: T, 0, Q + 1, x, _, _, hl => by
     rw [List.set_cons_zero, rank_cons_succ, rank_cons_succ]
     simp only [List.getElem_cons_zero] at hl
-    simp only [hl, if_true]
+    simp only [hl, ite_true]
     omega
   | y :: T, P + 1, Q + 1, x, hP, h, hl => by
     rw [List.set_cons_succ, rank_cons_succ, rank_cons_succ]
@@ -939,9 +939,9 @@ theorem filter_set_set (T : List Term) (i j : Nat) (hij : i < j) (hj : j < T.len
   have hrij : rank T i < rank T j := rank_lt T i j (by omega) hij hli
   have hU := filter_live_all T
   have hTj : lv ((T.set i x)[j]'(by simpa using hj)) = true := by
-    rw [List.getElem_set, if_neg (by omega)]; exact hlj
+    rw [List.getElem_set, ite_eq_right (by omega)]; exact hlj
   have hUj' : lv (((T.filter lv).set (rank T i) x)[rank T j]'(by simpa using hrj)) = true := by
-    rw [List.getElem_set, if_neg (by omega)]; exact hU _ (List.getElem_mem _)
+    rw [List.getElem_set, ite_eq_right (by omega)]; exact hU _ (List.getElem_mem _)
   rw [filter_set (T.set i x) j y (by simpa using hj) hTj,
     filter_set ((T.filter lv).set (rank T i) x) (rank T j) y (by simpa using hrj) hUj',
     filter_set T i x (by omega) hli,
@@ -983,7 +983,7 @@ theorem fvc_go_some (U : List Term) (d i j : Nat) (hij : i < j) (hj : j < U.leng
     rw [hf]
     simp only
     rw [show s + 1 + (j - s - 1) = j by omega, getElem!_pos U j hj]
-    exact if_pos hle
+    exact ite_eq_left hle
   | succ k ih =>
     intro s hk hs
     rw [List.drop_eq_getElem_cons (by omega)]
@@ -1084,7 +1084,7 @@ theorem sumOf_not_mem (l : Sat.PB.Literal) (U : List Term) (h : l ∉ U.map (·.
   | nil => rfl
   | cons t U ih =>
     simp only [List.map_cons, List.mem_cons, not_or] at h
-    rw [sumOf_cons, ih h.2, if_neg (Ne.symm h.1)]
+    rw [sumOf_cons, ih h.2, ite_eq_right (Ne.symm h.1)]
 
 theorem dedupFrom_spec : ∀ (L acc : List Sat.PB.Literal), acc.Nodup →
     (L.foldl dstep acc).Nodup ∧ ∀ l, l ∈ L.foldl dstep acc ↔ l ∈ acc ∨ l ∈ L
@@ -1167,7 +1167,7 @@ theorem mergeFirst_char_aux : ∀ (n : Nat) (U : List Term), U.length = n →
     unfold mstep dstep
     rw [List.findIdx?_map]
     by_cases hmem : t.2 ∈ dedup (U.map (·.2))
-    · rw [if_pos hmem]
+    · rw [ite_eq_left hmem]
       obtain ⟨s, hs, hst⟩ := List.mem_iff_getElem.mp hmem
       have hf : (dedup (U.map (·.2))).findIdx?
           ((fun u : Term => u.2 == t.2) ∘ fun l => (sumOf l U, l)) = some s := by
@@ -1195,7 +1195,7 @@ theorem mergeFirst_char_aux : ∀ (n : Nat) (U : List Term), U.length = n →
             have := nodup_getElem_inj hnd _ _ (e.trans hst.symm)
             omega
           simp [sumOf_append, sumOf_cons, sumOf_nil, Ne.symm hne]
-    · rw [if_neg hmem]
+    · rw [ite_eq_right hmem]
       have hf : (dedup (U.map (·.2))).findIdx?
           ((fun u : Term => u.2 == t.2) ∘ fun l => (sumOf l U, l)) = none := by
         rw [List.findIdx?_eq_none_iff]
@@ -1236,7 +1236,7 @@ theorem dedup_erase_dup (L : List Sat.PB.Literal) (i j : Nat) (hij : i < j) (hj 
     rw [h, List.mem_iff_getElem]
     exact ⟨i, by simp; omega, by simp⟩
   simp only [dstep] at hmem ⊢
-  rw [if_pos hmem]
+  rw [ite_eq_left hmem]
 
 theorem mergeFirst_merge (U : List Term) (i j : Nat) (hij : i < j) (hj : j < U.length)
     (hlit : U[j].2 = (U[i]'(by omega)).2) :
@@ -1311,7 +1311,7 @@ theorem R_merge_all : ∀ (n : Nat) (U : List Term) (d : Nat), U.length = n →
       obtain ⟨hi, hj, hij, hlit, hR⟩ := R_merge_step U d i j hz hc hl
       rw [hR]
       have hlen : ((U.set i (U[i].1 + U[j].1, U[i].2)).eraseIdx j).length = n - 1 := by
-        rw [List.length_eraseIdx, List.length_set, if_pos hj, hn]
+        rw [List.length_eraseIdx, List.length_set, ite_eq_left hj, hn]
       rw [ih (n - 1) (by omega) _ d hlen, mergeFirst_merge U i j hij hj hlit]
       · intro t ht
         have ht' := List.mem_of_mem_eraseIdx ht
@@ -1359,7 +1359,7 @@ theorem phaseC_spec (cs ls : Array Nat) (n L : Nat) (hcs : cs.size = n)
     (normPhaseC cs ls n L).1.size = (normPhaseC cs ls n L).2.size ∧
     decA (normPhaseC cs ls n L).1 (normPhaseC cs ls n L).2 =
       mergeFirst ((decA cs ls).filter lv) := by
-  simp only [normPhaseC, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, pure_bind]
+  simp only [normPhaseC, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size]
   simp only [normIte_pure_yield, List.forIn_pure_yield_eq_foldl, Id.run_pure, Id.run_bind,
     Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
   have H := normFoldl_range'_inv (CInv cs ls n L)
@@ -1412,19 +1412,19 @@ theorem phaseC_spec (cs ls : Array Nat) (n L : Nat) (hcs : cs.size = n)
             by_cases hll : ls[k]! = l'
             · subst hll
               left
-              rw [natArr_getElem!_set!, if_pos ⟨rfl, by omega⟩]
+              rw [natArr_getElem!_set!, ite_eq_left ⟨rfl, by omega⟩]
               refine ⟨by simp, ?_, ?_⟩
-              · rw [natArr_getElem!_push, if_neg (by omega), if_pos (by omega)]
+              · rw [natArr_getElem!_push, ite_eq_right (by omega), ite_eq_left (by omega)]
               · intro s hs
-                rw [natArr_getElem!_push, if_pos (by omega)]
+                rw [natArr_getElem!_push, ite_eq_left (by omega)]
                 exact hsec s (by omega)
-            · rw [natArr_getElem!_set!, if_neg (fun h => hll h.1)]
+            · rw [natArr_getElem!_set!, ite_eq_right (fun h => hll h.1)]
               rcases h5 l' hl' with ⟨hlt, heq, hbefore⟩ | ⟨heq, hne⟩
               · left
                 refine ⟨by simp; omega, ?_, ?_⟩
-                · rw [natArr_getElem!_push, if_pos (by omega)]; exact heq
+                · rw [natArr_getElem!_push, ite_eq_left (by omega)]; exact heq
                 · intro s hs
-                  rw [natArr_getElem!_push, if_pos (by omega)]
+                  rw [natArr_getElem!_push, ite_eq_left (by omega)]
                   exact hbefore s hs
               · right
                 refine ⟨heq, ?_⟩
@@ -1432,7 +1432,7 @@ theorem phaseC_spec (cs ls : Array Nat) (n L : Nat) (hcs : cs.size = n)
                 rw [natArr_getElem!_push]
                 split
                 · exact hne s (by omega)
-                · rw [if_pos (by simp at hs; omega)]; exact hll
+                · rw [ite_eq_left (by simp at hs; omega)]; exact hll
         · rename_i hs
           have hs' : b.snd.snd[ls[k]!]! ≠ n := by simpa using hs
           obtain ⟨hlt, heq, hbefore⟩ : b.snd.snd[ls[k]!]! < b.fst.size ∧
@@ -1511,7 +1511,7 @@ private theorem chainsLoop_spec (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, 
       (normChainsLoop ls n k head nextSame).2 := by
   rw [normChainsLoop]
   by_cases hkn : k < n
-  · rw [dif_pos hkn]
+  · rw [dite_eq_left hkn]
     dsimp only
     apply chainsLoop_spec ls n L hL (k + 1) _ _ (by omega)
     obtain ⟨h1, h2, h3, h4⟩ := hinv
@@ -1540,7 +1540,7 @@ private theorem chainsLoop_spec (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, 
       · rename_i he
         have hne : n - 1 - k ≠ p := fun e => he ⟨e, by omega⟩
         exact h4 p (by omega) hp2
-  · rw [dif_neg hkn]
+  · rw [dite_eq_right hkn]
     have : k = n := by omega
     subst this
     exact hinv
@@ -1553,7 +1553,7 @@ theorem chains_spec (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L) 
     (by
       refine ⟨by simp, by simp, ?_, ?_⟩
       · intro l hl
-        simp only [natArr_getElem!_replicate, hl, if_true]
+        simp only [natArr_getElem!_replicate, hl, ite_true]
         refine ⟨by omega, Nat.le_refl _, by omega, fun q h1 h2 => by omega⟩
       · intro p h1 h2; omega)
   obtain ⟨h1, -, h3, h4⟩ := H
@@ -1574,7 +1574,7 @@ theorem walk_spec (ls cs nextSame : Array Nat) (n i comp : Nat)
   induction j using normChainWalk.induct cs nextSame n i hns with
   | case1 j h ih =>
     intro hjn hjc hq
-    rw [normChainWalk, dif_pos h]
+    rw [normChainWalk, dite_eq_left h]
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h
     obtain ⟨f1, f2, f3, f4⟩ := hNS j h.1
     have hc := hjc h.1
@@ -1587,7 +1587,7 @@ theorem walk_spec (ls cs nextSame : Array Nat) (n i comp : Nat)
       · exact absurd (hc ▸ hq2) (f4 q (by omega) hq1)
   | case2 j h =>
     intro hjn hjc hq
-    rw [normChainWalk, dif_neg h]
+    rw [normChainWalk, dite_eq_right h]
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq, not_and,
       not_or] at h
     refine ⟨hjn, fun hj => ⟨hjc hj, ?_, (h hj).2⟩, hq⟩
@@ -2004,7 +2004,7 @@ theorem fvc_go_ren (T : List Term) (d : Nat) :
     | some off =>
       have e : ((T.map (termRen h))[i + 1 + off]!).fst = (T[i + 1 + off]!).fst :=
         getElem!_map_ren_fst h T (i + 1 + off)
-      simp only [List.get!Internal_eq_getElem!, e]
+      simp only [e]
 
 theorem flt_go_ren :
     ∀ (rest : List Term) (i : Nat), VarsIn P rest →
@@ -2186,7 +2186,7 @@ private theorem renCodes_spec (look : Nat → Nat) (ls inv : Array Nat) (B : Nat
       ds[p]! = 2 * look (ls[p]! / 2) + ls[p]! % 2 ∧ renCode inv ds[p]! = ls[p]! := by
   rw [renCodes] at h
   by_cases hk' : k < ls.size
-  · rw [dif_pos hk'] at h
+  · rw [dite_eq_left hk'] at h
     dsimp only at h
     split at h
     · rename_i hc
@@ -2195,10 +2195,10 @@ private theorem renCodes_spec (look : Nat → Nat) (ls inv : Array Nat) (B : Nat
       intro p hp
       rw [natArr_getElem!_push]
       by_cases hpk : p = k
-      · subst hpk; rw [if_neg (by omega), if_pos hacc.symm]; exact ⟨rfl, hc.2⟩
-      · rw [if_pos (by omega)]; exact hP p (by omega)
+      · subst hpk; rw [ite_eq_right (by omega), ite_eq_left hacc.symm]; exact ⟨rfl, hc.2⟩
+      · rw [ite_eq_left (by omega)]; exact hP p (by omega)
     · cases h
-  · rw [dif_neg hk'] at h
+  · rw [dite_eq_right hk'] at h
     cases h
     have : k = ls.size := by omega
     subst this
@@ -2351,7 +2351,7 @@ theorem renIdentity_spec (ds : Array Nat) (k : Nat) (h : renIdentity ds k = true
     ∀ p, k ≤ p → p < ds.size → ds[p]! / 2 = p := by
   rw [renIdentity] at h
   by_cases hk : k < ds.size
-  · rw [dif_pos hk] at h
+  · rw [dite_eq_left hk] at h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     intro p hp1 hp2
     by_cases e : p = k

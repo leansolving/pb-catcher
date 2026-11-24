@@ -644,7 +644,7 @@ def binVal (n m k' : Nat) (assign : Nat → Nat) : Valuation := fun v =>
 
 theorem binVal_x {n m k' i j : Nat} (assign : Nat → Nat) (hi : i < n) (hj : j < m) :
     binVal n m k' assign (varIdx m i j) = decide (assign i = j) := by
-  simp only [binVal, if_pos (varIdx_lt hi hj), varIdx_div (by omega) hj,
+  simp only [binVal, ite_eq_left (varIdx_lt hi hj), varIdx_div (by omega) hj,
     varIdx_mod (by omega) hj]
 
 theorem binVal_y {n m k' : Nat} (assign : Nat → Nat) (j : Nat) :
