@@ -119,12 +119,194 @@ def intTokenVal? (s : String) : Option Int :=
 def natTokenVal? (s : String) : Option Nat :=
   if isDecDigits s then s.toNat? else none
 
+/-! ### Tokenizer
+
+Byte-level scanner over the UTF-8 encoding of the input. Tokens are maximal
+runs of bytes other than space, tab, CR, LF and `;`; a `;` is always a token
+of its own. Comments are skipped:
+* `%` up to the end of the line, anywhere (VeriPB 3);
+* with `dimacsComments` (DIMACS input only), a line whose first non-blank
+  byte is `c` followed by a blank or the end of the line.
+All separators are ASCII, so they never occur inside a multi-byte UTF-8
+sequence; token boundaries are therefore character boundaries and every
+extracted token is a valid UTF-8 string. -/
+
+@[inline] private def isBlankByte (b : UInt8) : Bool :=
+  b == 32 || b == 9 || b == 13
+
+@[inline] private def isSepByte (b : UInt8) : Bool :=
+  isBlankByte b || b == 10 || b == 59 || b == 37
+
+/-- Tokenize a string: split on blanks, separate semicolons, drop comments. -/
+def tokenize (s : String) (dimacsComments : Bool := false) : Array String := Id.run do
+  let n := s.utf8ByteSize
+  let mut toks : Array String := Array.mkEmpty (n / 3)
+  let mut i := 0
+  while i < n do
+    -- line start: skip blanks, detect comment lines
+    let mut j := i
+    while j < n && isBlankByte (byteAt s j) do j := j + 1
+    let b := byteAt s j
+    -- 37 = '%', 99 = 'c'
+    let isComment := j < n && (b == 37 ||
+      (dimacsComments && b == 99 &&
+        (j + 1 ≥ n || isBlankByte (byteAt s (j + 1)) || byteAt s (j + 1) == 10)))
+    let mut k := j
+    if isComment then
+      while k < n && byteAt s k != 10 do k := k + 1
+    else
+      while k < n do
+        let c := byteAt s k
+        if c == 10 then break
+        else if c == 37 then
+          -- `%` comment up to the end of the line
+          while k < n && byteAt s k != 10 do k := k + 1
+        else if isBlankByte c then k := k + 1
+        else if c == 59 then
+          toks := toks.push ";"
+          k := k + 1
+        else
+          let start := k
+          k := k + 1
+          while k < n && !isSepByte (byteAt s k) do k := k + 1
+          toks := toks.push (String.Pos.Raw.extract s ⟨start⟩ ⟨k⟩)
+    i := k + 1
+  return toks
+
+/-! ### One token at a time
+
+The proof parser reads the certificate one token at a time instead of
+building the array `tokenize s` first, so that it never holds more than one
+token. `tokenStart` and `tokenStop` find the next token with the rules of
+`tokenize` without `dimacsComments` (the scanning loop of `tokenize` with line
+breaks treated as blanks: a `%` comment ends at the line break, and a line
+break only separates tokens), so the tokens they give one after another are
+the elements of `tokenize s`. Both return a byte position, so reading a token
+allocates nothing but the token. -/
+
+/-- `tokenStart` from byte `k`, inside a `%` comment if `inComment` (a comment
+ends after the next line break). A tail-recursive loop: it allocates nothing. -/
+def tokenStartFrom (s : String) (n k : Nat) (inComment : Bool) : Nat :=
+  if h : k < n then
+    let c := byteAt s k
+    if inComment then tokenStartFrom s n (k + 1) (c != 10)
+    else if isBlankByte c || c == 10 then tokenStartFrom s n (k + 1) false
+    -- `%` comment up to the end of the line
+    else if c == 37 then tokenStartFrom s n (k + 1) true
+    else k
+  else n
+termination_by n - k
+
+/-- The first byte at or after `i` where a token of `s` starts
+(`n = s.utf8ByteSize`), or `n` if no token follows. -/
+@[inline] def tokenStart (s : String) (n i : Nat) : Nat := tokenStartFrom s n i false
+
+/-- The end of the token of `s` that starts at byte `a < n`: `a + 1` for `;`,
+else the first separator after `a` (or `n`). -/
+def tokenStop (s : String) (n a : Nat) : Nat := Id.run do
+  if byteAt s a == 59 then return a + 1
+  let mut k := a + 1
+  while k < n && !isSepByte (byteAt s k) do k := k + 1
+  return k
+
+/-- The token at the byte range `[a, b)` of `s`, as `tokenize` builds it (the
+literal `";"` for a semicolon). -/
+@[inline] def tokenAt (s : String) (a b : Nat) : String :=
+  if b == a + 1 && byteAt s a == 59 then ";" else String.Pos.Raw.extract s ⟨a⟩ ⟨b⟩
+
+/-- The first token at or after byte `i` (`none` at the end of the input) and
+the byte position after it. -/
+def scanToken (s : String) (i : Nat) : Option String × Nat :=
+  let n := s.utf8ByteSize
+  let a := tokenStart s n i
+  if a < n then
+    let b := tokenStop s n a
+    (some (tokenAt s a b), b)
+  else (none, n)
+
+/-- The `k`-th token (`k ≥ 1`) at or after byte `i`; `""` past the end. -/
+def tokenAhead (s : String) (i k : Nat) : String := Id.run do
+  let n := s.utf8ByteSize
+  let mut i := i
+  let mut t := ""
+  for _ in [0:k] do
+    let a := tokenStart s n i
+    if a < n then
+      let b := tokenStop s n a
+      t := tokenAt s a b
+      i := b
+    else return ""
+  return t
+
+/-- `N` if the bytes `[a, b)` of `s` are `x<N>` with `N ≥ 1` written in
+decimal without leading zeros, else `0`: `canonXIndexAt? (tokenAt s a b) 0`
+is `some (N-1)` exactly when this is `N ≥ 1`, without building the token. -/
+def xNumIn (s : String) (a b : Nat) : Nat :=
+  -- 120 = 'x', 49..57 = '1'..'9'
+  if a + 2 > b || byteAt s a != 120 then 0
+  else
+    let c := byteAt s (a + 1)
+    if c < 49 || c > 57 then 0 else go (a + 1) 0
+where
+  /-- The decimal value `v` of the digits read so far extended by the bytes
+  `[i, b)`, or `0` if one of them is not a digit `0`..`9` (48..57). -/
+  go (i v : Nat) : Nat :=
+    if h : i < b then
+      let c := byteAt s i
+      if c < 48 || c > 57 then 0 else go (i + 1) (v * 10 + (c - 48).toNat)
+    else v
+  termination_by b - i
+
+/-- `N` if the token `[a, b)` of `s` is `x<N>` or `~x<N>` (the `x<N>` index
+`N - 1` that `parseVeriPBProofWith` reads in every token), else `0`. -/
+@[inline] def tokenXNum (s : String) (a b : Nat) : Nat :=
+  -- 126 = '~', 120 = 'x'
+  let off := if byteAt s a == 126 then 1 else 0
+  if a + off < b && byteAt s (a + off) == 120 then xNumIn s (a + off) b else 0
+
+/-- The number of tokens of `s` (`(tokenize s).size`) and the largest `x<N>`
+index `N - 1` of a token (`tokenXNum`; `none` if no token has one), without
+building the tokens. -/
+def proofTokenStats (s : String) : Nat × Option Nat := Id.run do
+  let n := s.utf8ByteSize
+  let mut count := 0
+  let mut maxN := 0
+  let mut i := tokenStart s n 0
+  while i < n do
+    let b := tokenStop s n i
+    count := count + 1
+    let v := tokenXNum s i b
+    if v > maxN then maxN := v
+    i := tokenStart s n b
+  return (count, if maxN == 0 then none else some (maxN - 1))
+
+/-- The first token of `s` with an `x<N>` index `N - 1` of at least `bound`
+(`""` if there is none). -/
+def firstXTokenAbove (s : String) (bound : Nat) : String := Id.run do
+  let n := s.utf8ByteSize
+  let mut i := tokenStart s n 0
+  while i < n do
+    let b := tokenStop s n i
+    let v := tokenXNum s i b
+    if v != 0 && v - 1 ≥ bound then return tokenAt s i b
+    i := tokenStart s n b
+  return ""
+
 -- Token-based parser infrastructure
 
-/-- Parser state: token stream, position, variable table, and whether an
-unknown variable name may be given a fresh index (`allowFresh`). -/
+/-- Parser state: the input read one token at a time, the number of tokens
+consumed (`pos`), the variable table, and whether an unknown variable name
+may be given a fresh index (`allowFresh`). `cur` is the current token and
+`bytePos` the byte position after it; at the end of the input `cur` is `""`
+(a token is never empty). With `fromArray` (the reference parser
+`parseVeriPBProofWithRef`, tests only) the tokens are read from `tokens` at
+index `pos` instead. -/
 structure ParseState where
-  tokens : Array String
+  input : String
+  bytePos : Nat
+  cur : String
+  tokens : Array String := #[]
+  fromArray : Bool := false
   pos : Nat
   vars : VarTable := {}
   allowFresh : Bool := false
@@ -138,25 +320,48 @@ abbrev ParseM := EStateM String ParseState
 /-- Peek at the current token without consuming it. -/
 def peek : ParseM String := do
   let s ← get
-  if h : s.pos < s.tokens.size then
-    return s.tokens[s.pos]
-  else
+  if s.fromArray then
+    if h : s.pos < s.tokens.size then
+      return s.tokens[s.pos]
+    else
+      throw "unexpected end of input"
+  else if s.cur.isEmpty then
     throw "unexpected end of input"
+  else
+    return s.cur
 
 /-- Peek `k` tokens ahead (`peekAt 0 = peek`); `""` past the end. -/
 def peekAt (k : Nat) : ParseM String := do
   let s ← get
-  return s.tokens.getD (s.pos + k) ""
+  if s.fromArray then
+    return s.tokens.getD (s.pos + k) ""
+  else if k == 0 || s.cur.isEmpty then
+    return s.cur
+  else
+    return tokenAhead s.input s.bytePos k
 
 /-- Consume and return the current token. -/
 def next : ParseM String := do
   let s ← get
-  if h : s.pos < s.tokens.size then
-    let tok := s.tokens[s.pos]
-    set { s with pos := s.pos + 1 }
-    return tok
-  else
+  if s.fromArray then
+    if h : s.pos < s.tokens.size then
+      let tok := s.tokens[s.pos]
+      set { s with pos := s.pos + 1 }
+      return tok
+    else
+      throw "unexpected end of input"
+  else if s.cur.isEmpty then
     throw "unexpected end of input"
+  else
+    let tok := s.cur
+    let n := s.input.utf8ByteSize
+    let a := tokenStart s.input n s.bytePos
+    if a < n then
+      let b := tokenStop s.input n a
+      set { s with cur := tokenAt s.input a b, bytePos := b, pos := s.pos + 1 }
+    else
+      set { s with cur := "", bytePos := n, pos := s.pos + 1 }
+    return tok
 
 /-- Expect a specific token. -/
 def expect (tok : String) : ParseM Unit := do
@@ -228,60 +433,6 @@ def withFresh {α : Type} (x : ParseM α) : ParseM α := do
   let r ← x
   modify fun s => { s with allowFresh := old }
   return r
-
-/-! ### Tokenizer
-
-Byte-level scanner over the UTF-8 encoding of the input. Tokens are maximal
-runs of bytes other than space, tab, CR, LF and `;`; a `;` is always a token
-of its own. Comments are skipped:
-* `%` up to the end of the line, anywhere (VeriPB 3);
-* with `dimacsComments` (DIMACS input only), a line whose first non-blank
-  byte is `c` followed by a blank or the end of the line.
-All separators are ASCII, so they never occur inside a multi-byte UTF-8
-sequence; token boundaries are therefore character boundaries and every
-extracted token is a valid UTF-8 string. -/
-
-@[inline] private def isBlankByte (b : UInt8) : Bool :=
-  b == 32 || b == 9 || b == 13
-
-@[inline] private def isSepByte (b : UInt8) : Bool :=
-  isBlankByte b || b == 10 || b == 59 || b == 37
-
-/-- Tokenize a string: split on blanks, separate semicolons, drop comments. -/
-def tokenize (s : String) (dimacsComments : Bool := false) : Array String := Id.run do
-  let n := s.utf8ByteSize
-  let mut toks : Array String := Array.mkEmpty (n / 3)
-  let mut i := 0
-  while i < n do
-    -- line start: skip blanks, detect comment lines
-    let mut j := i
-    while j < n && isBlankByte (byteAt s j) do j := j + 1
-    let b := byteAt s j
-    -- 37 = '%', 99 = 'c'
-    let isComment := j < n && (b == 37 ||
-      (dimacsComments && b == 99 &&
-        (j + 1 ≥ n || isBlankByte (byteAt s (j + 1)) || byteAt s (j + 1) == 10)))
-    let mut k := j
-    if isComment then
-      while k < n && byteAt s k != 10 do k := k + 1
-    else
-      while k < n do
-        let c := byteAt s k
-        if c == 10 then break
-        else if c == 37 then
-          -- `%` comment up to the end of the line
-          while k < n && byteAt s k != 10 do k := k + 1
-        else if isBlankByte c then k := k + 1
-        else if c == 59 then
-          toks := toks.push ";"
-          k := k + 1
-        else
-          let start := k
-          k := k + 1
-          while k < n && !isSepByte (byteAt s k) do k := k + 1
-          toks := toks.push (String.Pos.Raw.extract s ⟨start⟩ ⟨k⟩)
-    i := k + 1
-  return toks
 
 -- Parsed CNF types
 
@@ -1172,16 +1323,75 @@ partial def parseStep (ctx : StepCtx) : ParseM ProofStep := do
 
 end
 
+/-- A complete VeriPB kernel proof, from the header to
+`end pseudo-Boolean proof ;`. -/
+def parseProofAll : ParseM VeriPBProof := do
+  expect "pseudo-Boolean"
+  expect "proof"
+  expect "version"
+  expect "3.0"
+  -- the formula line `f N ;` must follow the header and occurs nowhere
+  -- else (CakePB; VeriPB 3.0.2 accepts a proof without it and further
+  -- `f` lines); it is the first step, `parseStep` rejects `f`
+  if (← peek) != "f" then
+    throw "expected the formula line 'f N ;' after the header"
+  let _ ← next
+  let n ← parseNat
+  expectSemicolon
+  let mut steps : Array ProofStep := #[.formulaSize n]
+  while (← peek) != "end" do
+    let step ← parseStep .top
+    steps := steps.push step
+  expect "end"
+  expect "pseudo-Boolean"
+  expect "proof"
+  expectSemicolon
+  let s ← get
+  return { steps, numVars := s.vars.numVars, names := s.vars.toList }
+
+/-- Run `parseProofAll` from `init`; an error names the number of tokens
+consumed before it. -/
+def runProofParser (init : ParseState) : Except String VeriPBProof :=
+  match parseProofAll init with
+  | .ok result _ => .ok result
+  | .error e s => .error s!"{e} (at token {s.pos})"
+
 /-- Parse a complete VeriPB kernel proof. `vt` holds the input formula's
-named variables and variable count (see the module doc). -/
+named variables and variable count (see the module doc). The input is read
+one token at a time (`tokenStart`, `tokenStop`); the parser holds the
+current token only. -/
 def parseVeriPBProofWith (vt : VarTable) (input : String) :
     Except String VeriPBProof := do
-  let tokens := tokenize input
   -- Fresh names get indices above every `x<N>` of the proof, so that a name
   -- declared early never takes the index of an `x<N>` that appears later.
   -- A proof cannot introduce more variables than it has tokens, so every
-  -- index must be below `vt.numVars + tokens.size`; a larger `x<N>` would
-  -- only make the checker allocate arrays of that size.
+  -- index must be below `vt.numVars + count` (`count` tokens); a larger
+  -- `x<N>` would only make the checker allocate arrays of that size.
+  -- `proofTokenStats` counts the tokens and finds the largest `x<N>` index
+  -- without building the tokens.
+  let (count, maxI) := proofTokenStats input
+  let varBound := vt.numVars + count
+  let mut maxX := vt.numVars
+  if let some i := maxI then
+    if i ≥ varBound then
+      throw s!"variable index of '{firstXTokenAbove input varBound}' too large \
+        (the proof has {count} tokens)"
+    maxX := max maxX (i + 1)
+  let n := input.utf8ByteSize
+  let a := tokenStart input n 0
+  let b := if a < n then tokenStop input n a else n
+  runProofParser
+    { input, bytePos := b, cur := if a < n then tokenAt input a b else "", pos := 0,
+      vars := { vt with numVars := maxX }, varBound }
+
+/-- Reference for tests only: the proof parser as it was before it read the
+input one token at a time. It builds the token array `tokenize input` first,
+computes the token count and the largest `x<N>` index from it, and reads the
+array. `applications/difftest_parse.lean` checks that it gives the same
+result as `parseVeriPBProofWith`. -/
+def parseVeriPBProofWithRef (vt : VarTable) (input : String) :
+    Except String VeriPBProof := do
+  let tokens := tokenize input
   let varBound := vt.numVars + tokens.size
   let mut maxX := vt.numVars
   for t in tokens do
@@ -1192,34 +1402,9 @@ def parseVeriPBProofWith (vt : VarTable) (input : String) :
         if i ≥ varBound then
           throw s!"variable index of '{t}' too large (the proof has {tokens.size} tokens)"
         maxX := max maxX (i + 1)
-  let initState : ParseState :=
-    { tokens, pos := 0, vars := { vt with numVars := maxX }, varBound }
-  let parseAll : ParseM VeriPBProof := do
-    expect "pseudo-Boolean"
-    expect "proof"
-    expect "version"
-    expect "3.0"
-    -- the formula line `f N ;` must follow the header and occurs nowhere
-    -- else (CakePB; VeriPB 3.0.2 accepts a proof without it and further
-    -- `f` lines); it is the first step, `parseStep` rejects `f`
-    if (← peek) != "f" then
-      throw "expected the formula line 'f N ;' after the header"
-    let _ ← next
-    let n ← parseNat
-    expectSemicolon
-    let mut steps : Array ProofStep := #[.formulaSize n]
-    while (← peek) != "end" do
-      let step ← parseStep .top
-      steps := steps.push step
-    expect "end"
-    expect "pseudo-Boolean"
-    expect "proof"
-    expectSemicolon
-    let s ← get
-    return { steps, numVars := s.vars.numVars, names := s.vars.toList }
-  match parseAll initState with
-  | .ok result _ => .ok result
-  | .error e s => .error s!"{e} (at token {s.pos})"
+  runProofParser
+    { input := "", bytePos := 0, cur := "", tokens, fromArray := true, pos := 0,
+      vars := { vt with numVars := maxX }, varBound }
 
 /-- Parse a proof whose formula has only `x<N>` variables. -/
 def parseVeriPBProof (input : String) : Except String VeriPBProof :=
