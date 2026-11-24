@@ -22,9 +22,10 @@ produced by `veripb_reflect_array` states that `Fast.checkProofBoolFast` (or
 produced proof term rewrites this with `StepRefine.checkProofBoolFast_eq`
 (or `StepRefine.checkProofClaimBoolFast_eq`) to the statement about the
 verified checker and applies its soundness theorem, so the kernel checks the
-link. No project-level `@[implemented_by]` remains other than the
-constructor-index functions `T.ctorIdx` that Lean generates for inductive
-types (verified against the generator by the audit), and no `@[extern]`.
+link. No project-level `@[implemented_by]` remains other than
+constructor-index functions `T.ctorIdx` of the form that Lean generates for
+inductive types (the audit checks each against the generator's terms), and
+no `@[extern]`.
 The verified normalizer `PBCatcher.normalizeConstr` (called here and in
 shared functions such as `rupNegate`, `substGoal` and `conclusionClaim`)
 runs as `normalizeConstrFast` in compiled code through the `@[csimp]` rule

@@ -44,9 +44,9 @@ uses this inside its proof term: the native axiom states `Fast.checkProofBoolFas
 `checkProofClaimBoolFast_eq`) rewrites it to the statement about the verified
 checker, and `checkProof_sound` (or `checkProofClaim_sound`) concludes; the
 kernel checks each step. No project-level `@[implemented_by]` remains
-other than the constructor-index functions `T.ctorIdx` that Lean generates
-for inductive types (verified against the generator by the audit), and no
-`@[extern]`; the compiled fast code runs `normalizeConstr` as
+other than constructor-index functions `T.ctorIdx` of the form that Lean
+generates for inductive types (the audit checks each against the generator's
+terms), and no `@[extern]`; the compiled fast code runs `normalizeConstr` as
 `normalizeConstrFast` through the kernel-checked `@[csimp]` rule
 `NormRefine.normalizeConstr_eq_fast`.
 

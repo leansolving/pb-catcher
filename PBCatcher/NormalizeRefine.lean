@@ -14,9 +14,10 @@ equality `normalizeConstr_eq_fast` derived from it is a `@[csimp]` rule: in
 every definition compiled after it (in this module's importers: the
 checker modules `ReflectCheck`, `ReflectFast`, `Reflect` and everything
 above them) the compiler replaces `normalizeConstr` by
-`normalizeConstrFast`. Lean accepts a `@[csimp]` rule only for a theorem
-`@f = @g`, which the kernel checks, so this replacement is proved, unlike
-an `@[implemented_by]` attribute. This module is therefore owned by the
+`normalizeConstrFast`. Lean accepts a `@[csimp]` rule for any constant of
+type `@f = @g`; this one is a theorem, which the kernel checks (the audit
+requires every rule to be a theorem in its strict list), so this replacement
+is proved, unlike an `@[implemented_by]` attribute. This module is therefore owned by the
 precompiled library `PBCatcherReflect` (see `lakefile.toml`).
 
 Structure of the proof:
@@ -801,9 +802,8 @@ private theorem phaseALoop_spec (coeffs lits : Array Nat) (k : Nat) (cs ls : Arr
       have ha' : coeffs[k]! ≠ 0 := by simpa using ha
       apply phaseALoop_spec coeffs lits (k + 1)
       · simp [h1]
-      · rw [decA_push _ _ _ _ h1, h2, htake, List.filter_append]
-        simp
-        rw [List.filter_cons_of_pos (by simpa [lv] using ha), List.filter_nil]
+      · rw [decA_push _ _ _ _ h1, h2, htake, List.filter_append,
+          List.filter_cons_of_pos (by simpa [lv] using ha'), List.filter_nil]
     · rw [ite_eq_right ha]
       have ha' : coeffs[k]! = 0 := by simpa using ha
       apply phaseALoop_spec coeffs lits (k + 1) cs ls mx h1

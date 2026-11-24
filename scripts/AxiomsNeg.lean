@@ -40,16 +40,23 @@ Further controls cover the other decision functions of the audit
   native axiom of the project (`PaleyShowcase.paley13_no_is4`) re-evaluates
   to `true`.
 * I1: the `@[implemented_by]` fixture `innocent` is flagged by
-  `nativeImplAttr?`, and the module filter `isProjectModule` excludes this
+  `nativeImplAttrs`, and the module filter `isProjectModule` excludes this
   script and the audit library.
-* K (the rule `ctorIdxPairDefect?` for the constructor-index functions that
-  Lean generates): rejected are N1, a hand-written `T.ctorIdx` with an `_impl`
-  returning 0; N2, the name pattern on a type that is not inductive; N3, the
-  generator's `_impl` body under another target name; N4, the generator's
-  `_impl` body with a `T.ctorIdx` that returns 0; N5, the generator's
-  `T.ctorIdx` with an `_impl` returning 0; I2, the fixture `innocent`.
-  Accepted are P1, a pair built here with the generator's terms, and the
-  generated pairs G1 (`Sat.PB.Literal`) and G2 (`Option`).
+* K (the rule `ctorIdxPairDefect?` for constructor-index functions of the
+  form Lean generates), each control with its expected reason so that every
+  rejection branch is hit: N1 a hand-written `T.ctorIdx` (a `match`, the same
+  function as the generator's term); N2 a type that is not inductive; N3
+  another `_impl` name; N4 a one-constructor type with the generator's terms;
+  N5 an `_impl` returning 0; N6, N7 a generated pair with `@[extern]` on
+  `T.ctorIdx` or on `_impl`; N8 `@[export]` on `_impl`; N9 swapped level
+  parameters; N10 `T.ctorIdx` opaque; N11 `T.ctorIdx` unsafe; N12 `_impl`
+  opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 a
+  `T.ctorIdx` type other than the generator's; N16 a proposition; B1 a
+  runtime builtin type (`Nat`); I2 the fixture `innocent`. Accepted: P1 a
+  pair built with the generator's terms, and generated pairs G1
+  (`Sat.PB.Literal`), G2 (`Option`), G3 (universe-polymorphic, with an
+  index), G4, G5 (mutual), G6 (nested), G7 (no constructor). X1:
+  `nativeImplAttrs` reports `@[extern]` beside `@[implemented_by]`.
 -/
 import PBCatcher
 import AxiomAudit
@@ -292,12 +299,12 @@ run_meta do
           failures := failures.push m!"F1: compiled code does not call normalizeConstrFast"
     | none => failures := failures.push m!"{code}: no IR for {c}"
   -- I1
-  let attr := nativeImplAttr? env ``innocent
+  let attr := nativeImplAttrs env ``innocent
   lines := lines.push m!"I1: innocent has {repr attr}"
-  unless attr == some (.implementedBy ``innocentImpl) do
-    failures := failures.push m!"I1: @[implemented_by] fixture not flagged by nativeImplAttr?"
-  unless (nativeImplAttr? env ``innocentImpl).isNone do
-    failures := failures.push m!"I1: plain definition innocentImpl flagged by nativeImplAttr?"
+  unless attr == #[.implementedBy ``innocentImpl] do
+    failures := failures.push m!"I1: @[implemented_by] fixture not flagged by nativeImplAttrs"
+  unless (nativeImplAttrs env ``innocentImpl).isEmpty do
+    failures := failures.push m!"I1: plain definition innocentImpl flagged by nativeImplAttrs"
   let mainMod ← getMainModule
   let mods := (projectModules env).map (·.1)
   if isProjectModule mainMod || isProjectModule `AxiomAudit || mods.contains `AxiomAudit ||
@@ -336,22 +343,68 @@ run_meta do
     throwError m!"re-evaluation self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
   logInfo m!"re-evaluation self-test: 3 controls, {checked} native axioms, 2 forged rejected and 1 genuine accepted as expected"
 
-/-! ### K: the rule for compiler-generated constructor-index functions
+/-! ### K: the rule for constructor-index functions of the form Lean generates
 
 Fixtures: inductive types declared with `genCtorIdx` off, so that `T.ctorIdx` and
-`T.ctorIdx._impl` are free names, and pairs under these names that deviate from what
-`Lean.mkCtorIdx` generates. N5 and P1 are added programmatically with the generator's exact
-`T.ctorIdx` value (`generatedCtorIdxValue`), so that only the `_impl` differs. -/
+`T.ctorIdx._impl` are free names, with pairs under these names that deviate from what
+`Lean.mkCtorIdx` generates in one respect each; generated pairs to which an attribute is
+added; and generated pairs of several shapes (positive controls). `addPair` adds a pair with
+the generator's terms (`generatedCtorIdxValue`, `generatedCtorIdxImplValue`) and the
+deviation given by `PairSpec`. -/
 
--- N1: a hand-written `T.ctorIdx` (a `match`, not the generator's `casesOn` term) and an
--- `_impl` that returns 0.
+/-- One deviation from the generated pair. -/
+structure PairSpec where
+  /-- level parameters of both constants (default: those of `T`) -/
+  lps : Option (List Name) := none
+  /-- `T.ctorIdx` is an `opaque` constant instead of a definition -/
+  ctorOpaque : Bool := false
+  /-- `T.ctorIdx` is `unsafe` -/
+  ctorUnsafe : Bool := false
+  /-- `_impl` is an `opaque` constant (returning 0) instead of a definition -/
+  implOpaque : Bool := false
+  /-- `_impl` is a safe definition (with the `casesOn` body) -/
+  implSafe : Bool := false
+  /-- `_impl` returns 0 -/
+  implZero : Bool := false
+  /-- the type of `_impl` is `id (type of T.ctorIdx)` -/
+  implIdType : Bool := false
+  /-- the types of both constants are `id (generator's type)` -/
+  bothIdType : Bool := false
+
+/-- Add `T.ctorIdx` and `T.ctorIdx._impl` with the generator's terms, deviating as `sp`
+says, and set `@[implemented_by T.ctorIdx._impl] T.ctorIdx`. -/
+def addPair (T : Name) (sp : PairSpec := {}) : MetaM Unit := do
+  let some (.inductInfo info) := (← getEnv).find? T | throwError m!"K: no inductive {T}"
+  let c := Name.str T "ctorIdx"
+  let impl := Name.str c "_impl"
+  let lps := sp.lps.getD info.levelParams
+  let v ← generatedCtorIdxValue info
+  let ty0 ← Meta.inferType v
+  let ty ← if sp.bothIdType then Meta.mkAppM ``id #[ty0] else pure ty0
+  let ity ← if sp.implIdType then Meta.mkAppM ``id #[ty] else pure ty
+  let iv ← if sp.implZero then Meta.forallTelescope ty0 fun xs _ => Meta.mkLambdaFVars xs (mkNatLit 0)
+    else if sp.implSafe then pure v else generatedCtorIdxImplValue ty0
+  let cSafety : DefinitionSafety := if sp.ctorUnsafe then .unsafe else .safe
+  let iSafety : DefinitionSafety := if sp.implSafe then .safe else .unsafe
+  let cOpq : OpaqueVal := { name := c, levelParams := lps, type := ty, value := v, isUnsafe := false }
+  let cDef : DefinitionVal := { name := c, levelParams := lps, type := ty, value := v, hints := .abbrev, safety := cSafety }
+  -- an `opaque` `_impl` (N12) gets a safe body that returns 0
+  let zero ← Meta.forallTelescope ty0 fun xs _ => Meta.mkLambdaFVars xs (mkNatLit 0)
+  let iOpq : OpaqueVal := { name := impl, levelParams := lps, type := ity, value := zero, isUnsafe := false }
+  let iDef : DefinitionVal := { name := impl, levelParams := lps, type := ity, value := iv, hints := .opaque, safety := iSafety }
+  addDecl (if sp.ctorOpaque then .opaqueDecl cOpq else .defnDecl cDef)
+  addDecl (if sp.implOpaque then .opaqueDecl iOpq else .defnDecl iDef)
+  setImplementedBy c impl
+
+-- N1: a hand-written `T.ctorIdx` (a `match`) that computes the same function as the
+-- generator's term, with the generator's `_impl`: what a changed generator would look like.
 set_option genCtorIdx false in
 inductive NegA where
   | a | b
 def NegA.ctorIdx : NegA → Nat
   | .a => 0
   | .b => 1
-unsafe def NegA.ctorIdx._impl : NegA → Nat := fun _ => 0
+unsafe def NegA.ctorIdx._impl : NegA → Nat := fun x => getObjTagNat x
 attribute [implemented_by NegA.ctorIdx._impl] NegA.ctorIdx
 
 -- N2: the name pattern on a type that is not inductive.
@@ -368,60 +421,149 @@ def NegC.ctorIdx : NegC → Nat := fun x => NegC.casesOn x 0 1
 unsafe def NegC.tagImpl : NegC → Nat := fun x => getObjTagNat x
 attribute [implemented_by NegC.tagImpl] NegC.ctorIdx
 
--- N4: the generator's `_impl` body, but `T.ctorIdx` is the constant 0.
+-- N16: a proposition with the name pattern.
 set_option genCtorIdx false in
-inductive NegD where
+inductive KProp : Prop where
   | a | b
-def NegD.ctorIdx : NegD → Nat := fun _ => 0
-unsafe def NegD.ctorIdx._impl : NegD → Nat := fun x => getObjTagNat x
-attribute [implemented_by NegD.ctorIdx._impl] NegD.ctorIdx
+def KProp.ctorIdx : KProp → Nat := fun _ => 0
+unsafe def KProp.ctorIdx._impl : KProp → Nat := fun _ => 0
+attribute [implemented_by KProp.ctorIdx._impl] KProp.ctorIdx
 
--- N5 (`_impl` returns 0) and P1 (the generator's pair), with the generator's `T.ctorIdx`.
+-- N6, N7, N8: generated pairs, then `@[extern]` on `T.ctorIdx`, `@[extern]` on `_impl`,
+-- `@[export]` on `_impl`.
+inductive KExtC where
+  | a (n : Nat) | b (n : Nat)
+attribute [extern "lean_axiomsneg_bogus_c"] KExtC.ctorIdx
+inductive KExtI where
+  | a (n : Nat) | b (n : Nat)
+attribute [extern "lean_axiomsneg_bogus_i"] KExtI.ctorIdx._impl
+inductive KExpI where
+  | a (n : Nat) | b (n : Nat)
+attribute [export lean_axiomsneg_exp_i] KExpI.ctorIdx._impl
+
+-- Programmatic pairs, all with `genCtorIdx` off: P1 exact; N4 one constructor; N5 `_impl`
+-- returns 0; N9 swapped level parameters; N10 `T.ctorIdx` opaque; N11 `T.ctorIdx` unsafe;
+-- N12 `_impl` opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 both of a
+-- type other than the generator's (defeq).
+set_option genCtorIdx false in
+inductive PosF where
+  | a | b
+set_option genCtorIdx false in
+structure KOne where
+  x : Nat
 set_option genCtorIdx false in
 inductive NegE where
   | a | b
 set_option genCtorIdx false in
-inductive PosF where
+inductive KLev (α : Type u) (β : Type v) where
+  | a : α → KLev α β
+  | b : β → KLev α β
+set_option genCtorIdx false in
+inductive KOpq where
+  | a | b
+set_option genCtorIdx false in
+inductive KUns where
+  | a | b
+set_option genCtorIdx false in
+inductive KImplOpq where
+  | a | b
+set_option genCtorIdx false in
+inductive KImplSafe where
+  | a | b
+set_option genCtorIdx false in
+inductive KImplTy where
+  | a | b
+set_option genCtorIdx false in
+inductive KCtorTy where
   | a | b
 
 run_meta do
-  for (T, good) in [(``NegE, false), (``PosF, true)] do
-    let some (.inductInfo info) := (← getEnv).find? T | throwError m!"K: no inductive {T}"
-    let c := Name.str T "ctorIdx"
-    let impl := Name.str c "_impl"
-    let v ← generatedCtorIdxValue info
-    let ty ← Meta.inferType v
-    let dv : DefinitionVal :=
-      { name := c, levelParams := [], type := ty, value := v, hints := .abbrev, safety := .safe }
-    addDecl (.defnDecl dv)
-    let iv ← if good then generatedCtorIdxImplValue ty else
-      Meta.forallTelescope ty fun args _ => Meta.mkLambdaFVars args (mkNatLit 0)
-    let idv : DefinitionVal :=
-      { name := impl, levelParams := [], type := ty, value := iv, hints := .opaque, safety := .unsafe }
-    addDecl (.defnDecl idv)
-    setImplementedBy c impl
+  addPair ``PosF
+  addPair ``KOne
+  addPair ``NegE { implZero := true }
+  addPair ``KLev { lps := [Name.mkSimple "v", Name.mkSimple "u"] }
+  addPair ``KOpq { ctorOpaque := true }
+  addPair ``KUns { ctorUnsafe := true }
+  addPair ``KImplOpq { implOpaque := true }
+  addPair ``KImplSafe { implSafe := true }
+  addPair ``KImplTy { implIdType := true }
+  addPair ``KCtorTy { bothIdType := true }
 
--- K: N1-N5 and I2 rejected, P1 and two generated pairs (a project type and a Lean type)
--- accepted.
+-- G3-G7: generated pairs of other shapes: universe-polymorphic with parameters and an index,
+-- mutual, nested, zero constructors.
+inductive KPoly (α : Type u) (β : Type v) : Nat → Type (max u v) where
+  | a : α → KPoly α β 0
+  | b : β → KPoly α β 1
+  | c : (n : Nat) → KPoly α β n
+mutual
+inductive KMutA where
+  | leaf
+  | node (x : KMutB)
+inductive KMutB where
+  | nil
+  | cons (x : KMutA) (y : KMutB)
+end
+inductive KNest where
+  | leaf
+  | node (xs : List KNest)
+inductive KEmpty : Type where
+
+-- K: each control with its expected outcome (`none`: accepted; `some s`: rejected with a
+-- reason containing `s`), so that every rejection branch of `ctorIdxPairDefect?` is hit.
 run_meta do
-  let env ← getEnv
   let mut failures : Array MessageData := #[]
   let mut lines : Array MessageData := #[]
-  let controls : List (String × Name × Bool) :=
-    [("N1", ``NegA.ctorIdx, false), ("N2", ``NegB.ctorIdx, false), ("N3", ``NegC.ctorIdx, false),
-     ("N4", ``NegD.ctorIdx, false), ("N5", ``NegE.ctorIdx, false), ("I2", ``innocent, false),
-     ("P1", ``PosF.ctorIdx, true), ("G1", ``Sat.PB.Literal.ctorIdx, true),
-     ("G2", ``Option.ctorIdx, true)]
-  for (code, c, accept) in controls do
-    let some t := Compiler.getImplementedBy? env c
-      | failures := failures.push m!"{code}: fixture {c} has no @[implemented_by]"
-    let r ← ctorIdxPairDefect? c t
-    lines := lines.push m!"{code}: {c} → {t}: {r.getD "accepted"}"
-    unless r.isNone == accept do
-      failures := failures.push m!"{code}: ctorIdxPairDefect? {c} = {r}, expected accepted = {accept}"
+  let controls : List (String × Name × Name × Option String) :=
+    [("N1", ``NegA.ctorIdx, ``NegA.ctorIdx._impl, some "value of T.ctorIdx is not"),
+     ("N2", ``NegB.ctorIdx, ``NegB.ctorIdx._impl, some "not an inductive type"),
+     ("N3", ``NegC.ctorIdx, ``NegC.tagImpl, some "not named T.ctorIdx._impl"),
+     ("N4", ``KOne.ctorIdx, ``KOne.ctorIdx._impl, some "one constructor"),
+     ("N5", ``NegE.ctorIdx, ``NegE.ctorIdx._impl, some "value of T.ctorIdx._impl is not"),
+     ("N6", ``KExtC.ctorIdx, ``KExtC.ctorIdx._impl, some "KExtC.ctorIdx carries @[extern]"),
+     ("N7", ``KExtI.ctorIdx, ``KExtI.ctorIdx._impl, some "KExtI.ctorIdx._impl carries @[extern]"),
+     ("N8", ``KExpI.ctorIdx, ``KExpI.ctorIdx._impl, some "carries @[export]"),
+     ("N9", ``KLev.ctorIdx, ``KLev.ctorIdx._impl, some "level parameters differ"),
+     ("N10", ``KOpq.ctorIdx, ``KOpq.ctorIdx._impl, some "T.ctorIdx is not a definition"),
+     ("N11", ``KUns.ctorIdx, ``KUns.ctorIdx._impl, some "T.ctorIdx is not safe"),
+     ("N12", ``KImplOpq.ctorIdx, ``KImplOpq.ctorIdx._impl, some "_impl is not a definition"),
+     ("N13", ``KImplSafe.ctorIdx, ``KImplSafe.ctorIdx._impl, some "_impl is not unsafe"),
+     ("N14", ``KImplTy.ctorIdx, ``KImplTy.ctorIdx._impl, some "another type than T.ctorIdx"),
+     ("N15", ``KCtorTy.ctorIdx, ``KCtorTy.ctorIdx._impl, some "type of T.ctorIdx is not the generator's"),
+     ("N16", ``KProp.ctorIdx, ``KProp.ctorIdx._impl, some "proposition former"),
+     ("B1", ``Nat.ctorIdx, Name.str ``Nat.ctorIdx "_impl", some "runtime builtin type"),
+     ("I2", ``innocent, ``innocentImpl, some "not named T.ctorIdx"),
+     ("P1", ``PosF.ctorIdx, ``PosF.ctorIdx._impl, none),
+     ("G1", ``Sat.PB.Literal.ctorIdx, ``Sat.PB.Literal.ctorIdx._impl, none),
+     ("G2", ``Option.ctorIdx, ``Option.ctorIdx._impl, none),
+     ("G3", ``KPoly.ctorIdx, ``KPoly.ctorIdx._impl, none),
+     ("G4", ``KMutA.ctorIdx, ``KMutA.ctorIdx._impl, none),
+     ("G5", ``KMutB.ctorIdx, ``KMutB.ctorIdx._impl, none),
+     ("G6", ``KNest.ctorIdx, ``KNest.ctorIdx._impl, none),
+     ("G7", ``KEmpty.ctorIdx, ``KEmpty.ctorIdx._impl, none)]
+  let env ← getEnv
+  let mut rejected : Nat := 0
+  let mut accepted : Nat := 0
+  for (code, c, impl, expect) in controls do
+    -- every fixture except B1 carries the attribute under test
+    if code != "B1" then
+      unless Compiler.getImplementedBy? env c == some impl do
+        failures := failures.push m!"{code}: fixture {c} is not implemented by {impl}"
+    let r ← ctorIdxPairDefect? c impl
+    lines := lines.push m!"{code}: {c} → {impl}: {r.getD "accepted"}"
+    match expect, r with
+    | none, none => accepted := accepted + 1
+    | some s, some why =>
+      if (why.splitOn s).length > 1 then rejected := rejected + 1
+      else failures := failures.push m!"{code}: rejected for '{why}', expected a reason containing '{s}'"
+    | _, _ => failures := failures.push m!"{code}: ctorIdxPairDefect? = {r}, expected {expect}"
+  -- the audit counts @[extern] whether or not the constant also has @[implemented_by]
+  let a6 := nativeImplAttrs env ``KExtC.ctorIdx
+  lines := lines.push m!"X1: KExtC.ctorIdx has {repr a6}"
+  unless a6.contains .extern && a6.contains (.implementedBy ``KExtC.ctorIdx._impl) do
+    failures := failures.push m!"X1: nativeImplAttrs does not report both attributes of KExtC.ctorIdx"
   logInfo (MessageData.joinSep lines.toList "\n")
   unless failures.isEmpty do
     throwError m!"ctorIdx rule self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
-  logInfo m!"ctorIdx rule self-test: {controls.length} controls as expected (6 deviating pairs rejected, 3 generated pairs accepted)"
+  logInfo m!"ctorIdx rule self-test: {controls.length + 1} controls as expected ({rejected} deviating pairs rejected, each for its expected reason; {accepted} generated pairs accepted; X1 extern counted beside implemented_by)"
 
 end AxiomsNeg

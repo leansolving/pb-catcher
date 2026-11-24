@@ -45,14 +45,18 @@ of the applications use kernel evaluation (`decide`, `decide +kernel`), so
 the project has no `native_decide` axiom. `scripts/AxiomsNeg.lean` checks
 each decision function of this audit on positive and negative controls.
 
-No project constant may carry `@[implemented_by]` other than the
-constructor-index functions `T.ctorIdx` that Lean generates for inductive types
-(verified against the generator by the audit), and none may carry `@[extern]`.
+No project constant may carry `@[implemented_by]` other than constructor-index
+functions `T.ctorIdx` of the form that Lean generates for inductive types (the
+audit checks each against the generator's terms), and none may carry `@[extern]`
+(the two attributes are tested independently).
 Lean 4.36 gives every inductive type `T` whose number of constructors is not 1 a
 safe `T.ctorIdx` (a `casesOn` returning the constructor index) implemented by an
 `unsafe` `T.ctorIdx._impl` that reads the runtime constructor tag; the audit
-accepts such a pair only if both values are exactly the generator's terms
-(`PBCatcher.AxiomAudit.ctorIdxPairDefect?`), and counts these pairs separately.
+accepts such a pair only if it meets the generator's eligibility conditions,
+carries no `@[extern]` or `@[export]`, and both values are exactly the
+generator's terms (`PBCatcher.AxiomAudit.ctorIdxPairDefect?`); it cannot see who
+added a pair, only that it equals what the generator builds. These pairs are
+counted separately.
 Otherwise compiled code of the project runs its own definitions, apart from the
 `@[csimp]` rules above, whose replacements are proved equal.
 
@@ -65,7 +69,11 @@ auxiliaries. A reference to a closed term named after them (the compiler
 shares closed terms such as `#[]` between definitions and names them after
 the first user) counts only if the closed term itself calls one of them.
 
-Each check fails if it scans no project module or no declaration.
+The audit scans the modules of the project, including the tests that the build
+imports, but not the audit scripts themselves and not files outside the package:
+`PBCatcher.AxiomAudit.isProjectModule` selects a module `m` by
+``m.getRoot == `PBCatcher || m == `PBCatcherKernel``. Each check fails if it scans
+no project module or no declaration.
 -/
 import PBCatcher
 import AxiomAudit
@@ -139,14 +147,14 @@ run_cmd do
   let mut implBy : Array (Name × Name × String) := #[]
   let mut externs : Array Name := #[]
   for c in consts do
-    match nativeImplAttr? env c with
-    | some (.implementedBy t) =>
-      match ← Elab.Command.liftTermElabM (ctorIdxPairDefect? c t) with
-      | none => genCtorIdx := genCtorIdx.push c
-      | some why => implBy := implBy.push (c, t, why)
-    | some .extern => externs := externs.push c
-    | none => pure ()
-  logInfo m!"implemented_by/extern audit: {mods.size} project modules, {consts.size} constants scanned, {genCtorIdx.size} compiler-generated ctorIdx pairs (all verified against the generator), {implBy.size} other @[implemented_by], {externs.size} @[extern]"
+    for attr in nativeImplAttrs env c do
+      match attr with
+      | .implementedBy t =>
+        match ← Elab.Command.liftTermElabM (ctorIdxPairDefect? c t) with
+        | none => genCtorIdx := genCtorIdx.push c
+        | some why => implBy := implBy.push (c, t, why)
+      | .extern => externs := externs.push c
+  logInfo m!"implemented_by/extern audit: {mods.size} project modules, {consts.size} constants scanned, {genCtorIdx.size} ctorIdx pairs of the generated form (each checked against the generator's terms), {implBy.size} other @[implemented_by], {externs.size} @[extern]"
   unless bad.isEmpty do
     throwError m!"disallowed axioms: {bad.toList}"
   unless strictBad.isEmpty do
