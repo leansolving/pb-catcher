@@ -99,10 +99,11 @@ def isRamseyFree (n : Nat) (f : Nat → Bool) : Prop :=
 def hasRamseyFreeColoring (n : Nat) : Prop :=
   ∃ f : Nat → Bool, isRamseyFree n f
 
-/-- n is the Ramsey number R(3,3): K_n has a Ramsey-free
-    coloring but K_{n+1} does not. -/
+/-- `n` is the Ramsey number R(3,3): `n` is positive, K_{n-1} has a Ramsey-free
+    2-coloring, and K_n has none. (A coloring of K_m restricts to every smaller
+    complete graph, so `n` is the least size without a Ramsey-free coloring.) -/
 def ramseyNumber (n : Nat) : Prop :=
-  hasRamseyFreeColoring n ∧ ¬hasRamseyFreeColoring (n + 1)
+  0 < n ∧ hasRamseyFreeColoring (n - 1) ∧ ¬hasRamseyFreeColoring n
 
 -- Per-constraint soundness
 
@@ -400,9 +401,9 @@ elab "ramsey_reflect " nm:ident ppSpace nTerm:num
 ramsey_reflect ramsey6_impossible 6
   "applications/ramsey/ramsey6_kernel.pbp"
 
-/-- The Ramsey number R(3,3) = 6. -/
-theorem ramsey_3_3 : ramseyNumber 5 :=
-  ⟨ramsey5_exists, ramsey6_impossible⟩
+/-- The Ramsey number R(3,3) = 6: K_5 has a Ramsey-free 2-coloring and K_6 has none. -/
+theorem ramsey_3_3 : ramseyNumber 6 :=
+  ⟨by decide, ramsey5_exists, ramsey6_impossible⟩
 
 -- ============================================================
 -- Asymmetric Ramsey R(s,t): no red K_s, no blue K_t

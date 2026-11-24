@@ -85,14 +85,14 @@ theorem schur14_impossible : ¬hasKSchurFreeColoring 3 14
 **Van der Waerden number** (`VanDerWaerden.lean`) — W(2,3) = 9: {1,...,8} has an AP-free 2-coloring but {1,...,9} does not. Generalized to k-term APs: W(2,4) ≤ 35.
 ```lean
 -- VanDerWaerden namespace
-theorem vdw_number_2_3 : vanDerWaerdenNumber 8
+theorem vdw_number_2_3 : vanDerWaerdenNumber 9
 theorem vdw35_impossible : ¬hasKAPFreeColoring 4 35
 ```
 
 **Ramsey number** (`Ramsey.lean`) — R(3,3) = 6: K₅ has a triangle-free 2-coloring but K₆ does not. Generalized to asymmetric R(s,t): R(3,4) ≤ 9 and R(3,5) ≤ 14 verified. The R(3,5) proof breaks the vertex symmetry with satsuma's dominance steps (13 `dom` steps under a lexicographic order) before the CDCL refutation; plain CDCL does not refute the unbroken K₁₄ formula within 20 minutes.
 ```lean
 -- Ramsey namespace
-theorem ramsey_3_3 : ramseyNumber 5
+theorem ramsey_3_3 : ramseyNumber 6
 theorem ramsey9_34_impossible : ¬hasAsymRamseyFreeColoring 9 3 4
 theorem ramsey14_35_impossible : ¬hasAsymRamseyFreeColoring 14 3 5
 ```
@@ -132,7 +132,7 @@ theorem petersen_chi  : chromaticNumber petersen 3
 theorem groetzsch_chi : chromaticNumber groetzsch 4
 ```
 
-**Predicate convention:** `schurNumber n`, `vanDerWaerdenNumber n`, `ramseyNumber n` and `independenceNumber G n` assert that `n` is the largest value for which the feasibility condition holds (it holds for `n` and fails for `n + 1`). For example, `ramseyNumber 5` means K₅ admits a Ramsey-free 2-coloring but K₆ does not, hence R(3,3) = 6. `vertexCoverNumber G n`, `chromaticNumber G n`, `equitableChromaticNumber G n` and `minBins inst n` assert that `n` is the least value for which the condition holds.
+**Predicate convention:** `schurNumber n` and `independenceNumber G n` assert that `n` is the largest value for which the feasibility condition holds (it holds for `n` and fails for `n + 1`). `vanDerWaerdenNumber n` and `ramseyNumber n` state the number itself, the least size without a good coloring: `0 < n`, the condition holds for `n - 1` and fails for `n`. For example, `ramseyNumber 6` means K₅ admits a Ramsey-free 2-coloring but K₆ does not, so R(3,3) = 6. `vertexCoverNumber G n`, `chromaticNumber G n`, `equitableChromaticNumber G n` and `minBins inst n` assert that `n` is the least value for which the condition holds.
 
 ## Trust base
 

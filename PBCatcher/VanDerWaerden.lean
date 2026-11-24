@@ -77,9 +77,11 @@ def isAPFree (n : Nat) (f : Nat → Bool) : Prop :=
 def hasAPFreeColoring (n : Nat) : Prop :=
   ∃ f : Nat → Bool, isAPFree n f
 
-/-- n is the Van der Waerden number W(2,3). -/
+/-- `n` is the Van der Waerden number W(2,3): `n` is positive, {1,...,n-1} has an
+    AP-free 2-coloring, and {1,...,n} has none. (A coloring of an interval restricts
+    to every shorter one, so `n` is the least size without an AP-free coloring.) -/
 def vanDerWaerdenNumber (n : Nat) : Prop :=
-  hasAPFreeColoring n ∧ ¬hasAPFreeColoring (n + 1)
+  0 < n ∧ hasAPFreeColoring (n - 1) ∧ ¬hasAPFreeColoring n
 
 -- Per-constraint soundness
 
@@ -332,10 +334,9 @@ theorem vdw8_exists : hasAPFreeColoring 8 :=
 vdw_reflect vdw9_impossible 9
   "applications/vdw/vdw9_kernel.pbp"
 
-/-- W(2,3) = 9: the largest AP-free 2-colorable interval has 8
-    elements. -/
-theorem vdw_number_2_3 : vanDerWaerdenNumber 8 :=
-  ⟨vdw8_exists, vdw9_impossible⟩
+/-- W(2,3) = 9: {1,...,8} has an AP-free 2-coloring and {1,...,9} has none. -/
+theorem vdw_number_2_3 : vanDerWaerdenNumber 9 :=
+  ⟨by decide, vdw8_exists, vdw9_impossible⟩
 
 -- ============================================================
 -- Generalized W(2,k): arbitrary AP length
