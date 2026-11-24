@@ -83,8 +83,8 @@ run_cmd do
   let mut consts : Array Name := #[]
   for (_, idx) in mods do
     consts := consts ++ env.header.moduleData[idx]!.constNames
-  let mut theorems := 0
-  let mut native := 0
+  let mut theorems : Nat := 0
+  let mut native : Nat := 0
   let mut bad : Array (Name × Name) := #[]
   let mut nativeAxs : NameSet := {}
   let mut csimpThms : Array Name := #[]

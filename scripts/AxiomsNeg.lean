@@ -306,7 +306,7 @@ run_meta do
   let env ← getEnv
   let mut failures : Array MessageData := #[]
   let mut lines : Array MessageData := #[]
-  let mut checked := 0
+  let mut checked : Nat := 0
   for (code, c, expect) in [("E1", ``«_native».forgeFast.ax_1, false), ("E2", ``e2, false),
       ("E3", ``PaleyShowcase.paley13_no_is4, true)] do
     let axs ← nativeAxiomsOf c
