@@ -31,3 +31,11 @@ jobs:
         run: lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.so scripts/Axioms.lean
       - name: Axiom audit self-test (forged and wrapped native axioms are rejected)
         run: lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.so scripts/AxiomsNeg.lean
+      - name: Kernel replay of the project modules with leanchecker
+        # Replays the modules that the axiom audit lists in
+        # .lake/build/audit_project_modules.txt, one leanchecker process each.
+        run: sh scripts/replay.sh
+      - name: Kernel replay negative control (a theorem added without the kernel is rejected)
+        run: sh scripts/replay_neg.sh
+      - name: Grep tripwire for meta code in the project sources (detects a first use, not a guarantee)
+        run: sh scripts/tripwire.sh

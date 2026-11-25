@@ -1,0 +1,136 @@
+#!/bin/sh
+# Negative and positive controls of the kernel replay scripts/replay.sh.
+#
+# Run from any directory after `lake build`:
+#
+#     scripts/replay_neg.sh
+#
+# Builds three fixture directories of .olean files under .lake/replay_neg/, each
+# laid out like the project build (an import-only root PBCatcher.olean, a copy
+# of AxiomAudit.olean, one module PBCatcher.<Fixture>) with a module list, and
+# runs scripts/replay.sh itself on each (REPLAY_LIBDIR and the list argument):
+#
+#   (a) forged: scripts/fixtures/ReplayNegFixture.lean, a theorem with a false
+#       statement added with the kernel check switched off and an honest theorem
+#       that uses it (no check of the axiom audit rejects them); replay.sh must
+#       exit 1 because leanchecker exits 1 on the module;
+#   (b) planted: the forged module plus the honest module of
+#       scripts/fixtures/ReplayPosFixture.lean planted next to it as the
+#       module-system part file .olean.server, which leanchecker replays in place
+#       of the .olean; replay.sh must exit 1 because of the part file;
+#   (c) honest: the honest module alone; replay.sh must exit 0.
+#
+# It also runs leanchecker directly on the forged module, as replay.sh runs it,
+# and requires exit exactly 1 with a kernel type mismatch for the forged
+# declaration (exit 139 or any other code fails the control), and reports what
+# leanchecker alone says on the planted directory. Exit 0: every control as
+# expected; exit 1 otherwise; exit 2: setup error. The files in
+# .lake/replay_neg are overwritten on each run; replay.sh writes its output for
+# the fixture directories to .lake/replay_neg/log_<case>/ (REPLAY_LOGDIR), so
+# .lake/replay/ keeps the output of the project replay.
+
+set -u
+cd "$(dirname "$0")/.." || exit 2
+
+OUT=.lake/replay_neg
+NEG=scripts/fixtures/ReplayNegFixture.lean
+POS=scripts/fixtures/ReplayPosFixture.lean
+FORGED=ReplayNegFixture.forged
+TIMEOUT=${REPLAY_TIMEOUT:-600}
+
+if ! command -v timeout > /dev/null 2>&1; then
+  echo "replay_neg: the command 'timeout' is missing (GNU coreutils)" >&2
+  exit 2
+fi
+for d in forged planted honest; do
+  mkdir -p "$OUT/$d/PBCatcher" || exit 2
+done
+
+status=0
+fail() {
+  echo "replay_neg: FAIL: $*"
+  status=1
+}
+
+# compile SOURCE OLEAN LOG: compile a fixture to an .olean file.
+compile() {
+  timeout "$TIMEOUT" lake env lean --root=scripts/fixtures -o "$2" "$1" < /dev/null > "$3" 2>&1
+  c=$?
+  echo "compile $1 exit=$c"
+  sed 's/^/    /' "$3"
+  if [ "$c" -ne 0 ]; then
+    fail "$1 does not compile"
+    exit 1
+  fi
+}
+
+compile "$NEG" "$OUT/forged/PBCatcher/ReplayNegFixture.olean" "$OUT/compile_neg.out"
+if ! grep -q "fixture: $FORGED is a theorem, axioms \[\]" "$OUT/compile_neg.out" ||
+   ! grep -q "fixture: ReplayNegFixture.usesForged is a theorem, axioms \[\]" "$OUT/compile_neg.out"; then
+  fail "the forged fixture does not report two theorems without axioms"
+fi
+compile "$POS" "$OUT/honest/PBCatcher/ReplayPosFixture.olean" "$OUT/compile_pos.out"
+printf '%s\n' '-- root of a replay fixture directory (import-only)' |
+  timeout "$TIMEOUT" lake env lean --stdin -o "$OUT/PBCatcher.olean" > "$OUT/compile_root.out" 2>&1 ||
+  { fail "the root module does not compile"; exit 1; }
+
+for d in forged planted honest; do
+  cp "$OUT/PBCatcher.olean" "$OUT/$d/PBCatcher.olean" || exit 2
+  cp .lake/build/lib/lean/AxiomAudit.olean "$OUT/$d/AxiomAudit.olean" || exit 2
+done
+cp "$OUT/forged/PBCatcher/ReplayNegFixture.olean" "$OUT/planted/PBCatcher/ReplayNegFixture.olean" || exit 2
+cp "$OUT/honest/PBCatcher/ReplayPosFixture.olean" "$OUT/planted/PBCatcher/ReplayNegFixture.olean.server" || exit 2
+printf '%s\n' PBCatcher PBCatcher.ReplayNegFixture > "$OUT/forged.list"
+printf '%s\n' PBCatcher PBCatcher.ReplayNegFixture > "$OUT/planted.list"
+printf '%s\n' PBCatcher PBCatcher.ReplayPosFixture > "$OUT/honest.list"
+
+# leanchecker DIR MODULE LOG: run leanchecker as replay.sh runs it.
+leanchecker_in() {
+  timeout "$TIMEOUT" lake env sh -c 'LEAN_PATH="$1" exec leanchecker -v "$2"' replay "$1" "$2" \
+    < /dev/null > "$3" 2>&1
+}
+
+# Direct check: leanchecker exits exactly 1 on the forged module, naming it.
+leanchecker_in "$OUT/forged" PBCatcher.ReplayNegFixture "$OUT/check_forged.out"
+e=$?
+echo "leanchecker on (a) forged exit=$e"
+sed 's/^/    /' "$OUT/check_forged.out"
+if [ "$e" -ne 1 ]; then
+  fail "leanchecker exited with $e on the forged module, expected exactly 1"
+fi
+if ! grep -q "while replaying declaration '$FORGED'" "$OUT/check_forged.out" ||
+   ! grep -q "(kernel) declaration type mismatch, '$FORGED'" "$OUT/check_forged.out"; then
+  fail "no kernel type mismatch reported for $FORGED"
+fi
+
+# What leanchecker alone says on the planted directory (information only).
+leanchecker_in "$OUT/planted" PBCatcher.ReplayNegFixture "$OUT/check_planted.out"
+echo "leanchecker on (b) planted exit=$? (replays the part file; replay.sh rejects the directory)"
+sed 's/^/    /' "$OUT/check_planted.out"
+
+# run_replay CASE EXPECTED-EXIT REQUIRED-LINE: scripts/replay.sh on a fixture directory.
+run_replay() {
+  REPLAY_LIBDIR="$OUT/$1" REPLAY_LOGDIR="$OUT/log_$1" REPLAY_TIMEOUT="$TIMEOUT" \
+    sh scripts/replay.sh "$OUT/$1.list" \
+    > "$OUT/replay_$1.out" 2>&1
+  r=$?
+  echo "replay.sh on ($1) exit=$r, expected $2"
+  sed 's/^/    /' "$OUT/replay_$1.out"
+  if [ "$r" -ne "$2" ]; then
+    fail "replay.sh exited with $r on $1, expected $2"
+  fi
+  if [ -n "$3" ] && ! grep -q "$3" "$OUT/replay_$1.out"; then
+    fail "replay.sh on $1 does not report: $3"
+  fi
+}
+
+run_replay forged 1 "FAIL: leanchecker PBCatcher.ReplayNegFixture exited with 1"
+run_replay planted 1 "FAIL: module-system part files"
+run_replay honest 0 "replay: OK"
+
+if [ "$status" -eq 0 ]; then
+  echo "replay_neg: OK (replay.sh rejects the forged and the planted directory with exit 1 and accepts the honest one; leanchecker exits 1 on the forged module)"
+else
+  echo "replay_neg: FAILED"
+fi
+exit "$status"

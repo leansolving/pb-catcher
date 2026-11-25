@@ -19,6 +19,11 @@ theorems, and the `@[csimp]` rules that the compiler applies to the checker code
 recursive definitions such as `Reflect.mkDBRec_eq_tr`) must not use native
 evaluation either:
 they may depend only on `propext`, `Classical.choice` and `Quot.sound`.
+Each of them must be a theorem (`ConstantInfo.thmInfo`,
+`PBCatcher.AxiomAudit.strictDefects`): an `unsafe def` may refer to itself, so
+`collectAxioms` finds no axiom in it although nothing proves its type;
+definitions and `opaque` constants are rejected as well, since the list names
+theorems.
 
 Every `@[csimp]` candidate of the project must be in `strictTheorems`, so a
 compiler replacement rule cannot rest on native evaluation: every constant of
@@ -26,6 +31,9 @@ the form `@f = @g` (the only form Lean accepts for `@[csimp]`; Lean accepts it
 on a theorem, an axiom, a definition, an `unsafe` definition or an `opaque`) and
 every constant recorded in the `csimp` extension, global or scoped. The shape
 test covers `local` attributes, which leave no trace in an importing module.
+Every such candidate must also be a theorem; the exemption by name applies only
+after that (`PBCatcher.AxiomAudit.csimpUnlisted`). The run fails on every
+theorem-kind failure that `PBCatcher.AxiomAudit.kindFailures` reports.
 
 Every native axiom is classified by `PBCatcher.AxiomAudit.classifyNative`:
 its type must be syntactically `@Eq Bool e true`, and either `e` is an
@@ -48,7 +56,16 @@ each decision function of this audit on positive and negative controls.
 No project constant may carry `@[implemented_by]` other than constructor-index
 functions `T.ctorIdx` of the form that Lean generates for inductive types (the
 audit checks each against the generator's terms), and none may carry `@[extern]`
-(the two attributes are tested independently).
+(the attributes are tested independently). For `@[init]` and `@[builtin_init]` the
+audit reads every entry that a project module stores (the root included, both
+attributes, `.olean` and IR data, `PBCatcher.AxiomAudit.moduleInitEntries`), since a
+constant may carry both attributes and a module may store an entry for a constant of
+another module. Each entry must be for a constant of the module that stores it and
+have the form that `register_option` generates: an `opaque` of type `Lean.Option α`,
+which the kernel does not unfold, initialized by `Lean.Option.register`
+(`PBCatcher.AxiomAudit.initEntryDefect?`). An initializer of type `IO Unit` is
+rejected. With `@[init f]` on a definition, compiled code in an importing module
+reads the value that `f` returns instead of the definition's value.
 Lean 4.36 gives every inductive type `T` whose number of constructors is not 1 a
 safe `T.ctorIdx` (a `casesOn` returning the constructor index) implemented by an
 `unsafe` `T.ctorIdx._impl` that reads the runtime constructor tag; the audit
@@ -73,7 +90,49 @@ The audit scans the modules of the project, including the tests that the build
 imports, but not the audit scripts themselves and not files outside the package:
 `PBCatcher.AxiomAudit.isProjectModule` selects a module `m` by
 ``m.getRoot == `PBCatcher || m == `PBCatcherKernel``. Each check fails if it scans
-no project module or no declaration.
+no project module or no declaration. Since the other modules are not scanned,
+every imported module must be a project module or the audit library `AxiomAudit`
+whose `.olean` file lies in `.lake/build/lib/lean`, or a module whose `.olean`
+file lies in the toolchain's `lib/lean` (recognized by the location of the file,
+not by a name prefix), and no project module may import `AxiomAudit`
+(`PBCatcher.AxiomAudit.moduleOriginDefects`); a module of another library root or
+of a required package fails the run.
+
+The audit reads the declarations as they are stored in the `.olean` files. It
+does not check that the kernel accepted them: a theorem added with
+`set_option debug.skipKernelTC true` or `addDeclWithoutChecking` is stored as a
+theorem and can pass the checks here (a forged theorem of the form `@f = @g`
+fails the `@[csimp]` shape check). That the kernel accepts each stored
+declaration of the project other than `unsafe` and `partial` ones is checked by
+`scripts/replay.sh`, which replays the declarations of each project `.olean`
+file with `leanchecker` and fails if the build directory contains module-system
+part files (`.olean.server`, `.olean.private`), which `leanchecker` would replay
+in place of the `.olean`; the toolchain modules are taken as given, and the
+replay runs the same kernel, so it is not an independent verifier. The replay
+says nothing about compiler state or the shared library. The audit deletes
+`.lake/build/audit_project_modules.txt` when it starts and, after its checks
+pass, writes the names of the project modules to it (one per line), the list
+that `scripts/replay.sh` replays and compares with the `.olean` files. The root
+module `PBCatcher` is not replayed (`leanchecker` reads an argument as a name
+prefix, and the prefix `PBCatcher` selects every `PBCatcher.*` module), so the
+audit fails unless it declares no constants
+(`PBCatcher.AxiomAudit.importOnlyDefect?`).
+
+Scope: for the project as CI builds it from the tracked sources, this audit,
+`scripts/replay.sh` and their controls detect disallowed axioms (including
+native axioms of another form or whose evaluation is not true when rerun), a
+strict-list name or `@[csimp]` rule that is not a theorem, a theorem stored
+without a kernel check, `@[implemented_by]` or `@[extern]` outside the
+generated `T.ctorIdx` pairs, `@[init]` and `@[builtin_init]` entries other than
+the `register_option` form, imported modules from outside the project build and
+the toolchain, and module-system part files. Strict-list theorems are
+identified by name and kind, not by statement. Not covered: arbitrary code that
+a project module runs at elaboration time (meta code can change the
+environment, compiler state or files; `scripts/tripwire.sh` detects only a
+first use of the constructs it lists), the toolchain itself (kernel, compiler
+and shipped modules), the correspondence of the shared library to the sources
+beyond what the checks above test, and theorems that users produce in their own
+files.
 -/
 import PBCatcher
 import AxiomAudit
@@ -88,6 +147,9 @@ def isAllowed (ax : Name) : Bool :=
   allowed.contains ax || isNative ax
 
 run_cmd do
+  -- a failed run leaves no module list for the kernel replay (scripts/replay.sh)
+  if ← System.FilePath.pathExists ".lake/build/audit_project_modules.txt" then
+    IO.FS.removeFile ".lake/build/audit_project_modules.txt"
   let env ← getEnv
   let missing := missingNames env
   unless missing.isEmpty do
@@ -123,10 +185,18 @@ run_cmd do
     for ax in ← collectAxioms c do
       unless allowed.contains ax do strictBad := strictBad.push (c, ax)
   logInfo m!"refinement audit: {strictTheorems.length} theorems, {strictBad.size} axioms outside propext, Classical.choice, Quot.sound"
+  let strictKind := strictDefects env
+  logInfo m!"strict list kind audit: {strictTheorems.length} names, {strictTheorems.length - strictKind.size} theorems, {strictKind.size} not theorems"
   let csimpUnlistedAttr := csimpThms.filter (!strictTheorems.contains ·)
   logInfo m!"csimp audit: {csimpThms.size} project @[csimp] theorems, {csimpUnlistedAttr.size} not in the strict list"
-  let (csimpCands, csimpUnlistedShape) := csimpUnlisted env (csimpRecorded env) consts
-  logInfo m!"csimp shape audit: {mods.size} project modules, {consts.size} constants scanned, {csimpCands.size} of the form @f = @g or recorded as csimp, {csimpUnlistedShape.size} not in the strict list"
+  let recorded := csimpRecorded env
+  let (csimpCands, csimpUnlistedShape) := csimpUnlisted env recorded consts
+  let csimpKind := csimpCands.filterMap fun c => (theoremDefect? env c).map (c, ·)
+  logInfo m!"csimp shape audit: {mods.size} project modules, {consts.size} constants scanned, {csimpCands.size} of the form @f = @g or recorded as csimp, {csimpKind.size} not theorems, {csimpUnlistedShape.size} not theorems or not in the strict list"
+  let kindFails := kindFailures env recorded consts
+  logInfo m!"theorem-kind audit: {kindFails.size} failures (strict-list names and @[csimp] candidates that are not theorems)"
+  let rootDefect := importOnlyDefect? env rootModule
+  logInfo m!"root module audit: {rootModule}: {rootDefect.getD "declares no constants"} (scripts/replay.sh does not replay it)"
   let tally := tallyNative env nativeAxs.toList
   logInfo m!"native axiom audit: {nativeAxs.size} distinct native axioms, {tally.fast} about the fast checker, {tally.decide.size} native_decide checks that do not reach the checker, {tally.rejected.size} rejected"
   logInfo m!"native_decide audit: {tally.decide.size} native_decide axioms (0 allowed)"
@@ -155,10 +225,28 @@ run_cmd do
         | some why => implBy := implBy.push (c, t, why)
       | .extern => externs := externs.push c
   logInfo m!"implemented_by/extern audit: {mods.size} project modules, {consts.size} constants scanned, {genCtorIdx.size} ctorIdx pairs of the generated form (each checked against the generator's terms), {implBy.size} other @[implemented_by], {externs.size} @[extern]"
+  -- every @[init]/@[builtin_init] entry of every project module, the root included
+  let mut optionInits : Array Name := #[]
+  let mut inits : Array (Name × Name × Name × String) := #[]
+  for (m, idx) in mods do
+    for (decl, fn) in moduleInitEntries env idx do
+      match initEntryDefect? env (some idx) decl fn with
+      | none => optionInits := optionInits.push decl
+      | some why => inits := inits.push (m, decl, fn, why)
+  logInfo m!"init audit: {mods.size} project modules scanned, {optionInits.size} @[init] entries of the register_option form {optionInits.toList}, {inits.size} other @[init]/@[builtin_init] entries"
+  let projectLib : System.FilePath := ".lake/build/lib/lean"
+  -- the toolchain of the running `lean` binary (parent of its `bin` directory)
+  let toolchainLib ← getLibDir (← getBuildDir)
+  let (originChecked, originToolchain, originBad) ← moduleOriginDefects env projectLib toolchainLib
+  logInfo m!"module origin audit: {originChecked} imported modules checked ({mods.size} project modules and AxiomAudit in {projectLib}, {originToolchain} in {toolchainLib}), {originBad.size} defects"
   unless bad.isEmpty do
     throwError m!"disallowed axioms: {bad.toList}"
   unless strictBad.isEmpty do
     throwError m!"disallowed axioms in refinement theorems: {strictBad.toList}"
+  unless kindFails.isEmpty do
+    throwError m!"strict-list names or @[csimp] candidates (form @f = @g, or recorded local/scoped/global) that are not theorems: {kindFails.toList}"
+  if let some why := rootDefect then
+    throwError m!"the root module is not import-only, and scripts/replay.sh does not replay it: {why}"
   unless csimpUnlistedAttr.isEmpty do
     throwError m!"@[csimp] theorems missing from the strict list: {csimpUnlistedAttr.toList}"
   if csimpThms.isEmpty then
@@ -185,5 +273,15 @@ run_cmd do
     throwError "no compiled declaration calls normalizeConstrFast (normalizer audit sees no data)"
   unless implBy.isEmpty && externs.isEmpty do
     throwError m!"project constants with @[implemented_by] other than a generated ctorIdx pair (constant, target, reason): {implBy.toList}; with @[extern]: {externs.toList}"
+  unless inits.isEmpty do
+    throwError m!"@[init] or @[builtin_init] entries of project modules other than the register_option form for a constant of the same module (module, constant, initialization function, reason): {inits.toList}"
   if consts.isEmpty then
     throwError "no constant in the project modules (implemented_by/extern audit sees no data)"
+  unless originBad.isEmpty do
+    throwError m!"imported modules outside the project build and the toolchain, or project modules that import AxiomAudit: {originBad.toList}"
+  if originToolchain == 0 then
+    throwError "the module origin audit sees no toolchain module (audit sees no data)"
+  -- every check passed: the module list for the kernel replay (scripts/replay.sh)
+  let replayList := ".lake/build/audit_project_modules.txt"
+  IO.FS.writeFile replayList (String.join (mods.toList.map fun (m, _) => s!"{m}\n"))
+  logInfo m!"replay list: {mods.size} project modules written to {replayList}; scripts/replay.sh replays {mods.size - 1} of them (all but the import-only root {rootModule})"

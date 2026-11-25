@@ -1,0 +1,19 @@
+POSITIVE CONTROL of scripts/tripwire.sh (not Lean code, not part of the project).
+Every pattern of the tripwire occurs in a line below; the script fails if one of
+them is not found here.
+
+run_meta do pure ()
+run_cmd do pure ()
+run_elab do pure ()
+modifyEnv fun env => env
+setEnv env
+initialize ref : IO.Ref Nat ← IO.mkRef 0
+builtin_initialize ref : IO.Ref Nat ← IO.mkRef 0
+@[init initFn] opaque flag : Bool
+attribute [init initFn] flag
+@[builtin_init regFn] opaque opt : Lean.Option Nat
+@[builtin_init regFn, init evilFn] opaque dualOpt : Lean.Option Nat
+@[export lean_tripwire_fixture] def exported : Nat := 0
+set_option debug.skipKernelTC true
+addDeclWithoutChecking decl
+unsafe def loop : Nat := loop

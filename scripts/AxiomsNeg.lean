@@ -39,6 +39,40 @@ Further controls cover the other decision functions of the audit
   function is rejected by `reevaluates` once the section is closed; E3: a
   native axiom of the project (`PaleyShowcase.paley13_no_is4`) re-evaluates
   to `true`.
+* T1-T6 (every strict-list name and every `@[csimp]` candidate must be a
+  theorem): T1 the forgery of `proflogs/review/g9/`, a `@[csimp] unsafe def`
+  of the form `@f = @g` that refers to itself, T2 a definition, T3 an
+  `opaque`, T4 an axiom, each passed as a strict-list name, are rejected by
+  `strictDefects` and flagged by `csimpUnlisted` despite the name, and
+  `kindFailures`, on which `scripts/Axioms.lean` fails, reports each of them
+  as a strict-list name and as a `@[csimp]` candidate; T5 a theorem is
+  accepted by all three; T6 every name of `strictTheorems` is a theorem, and
+  `kindFailures` reports nothing for the project constants.
+* M1-M3 (the root module, which `scripts/replay.sh` does not replay, must
+  declare no constants): `importOnlyDefect?` accepts M1 the root `PBCatcher`
+  and rejects M2 `PBCatcher.Reflect`, which declares constants, and M3 a
+  module that is not imported.
+* I3-I10 (initialization entries): `initEntryDefect?`, applied to every entry of
+  this module (`currentInitEntries`), rejects I3 `@[init f]` on a definition, I4 an
+  initializer of type `IO Unit`, I6 an `opaque` of type `Lean.Option Nat`
+  initialized otherwise than by `Lean.Option.register`, I7 an `initialize` of an
+  `IO.Ref`, I8b the `@[init]` entry of a constant that also carries
+  `@[builtin_init]` in the `register_option` form (I8a, accepted), and I9, I9b
+  entries for constants of other modules (I9b with an initialization function of
+  the `register_option` form), each for its expected reason, and accepts I5 a
+  `register_option`; I10 the entries of the project modules (`moduleInitEntries`)
+  include the `register_option` of `PBCatcher.ReflectCmd` and are all accepted.
+* O1-O10, A1, A2 (the origin of imported modules): `moduleOriginDefect?` rejects
+  O1 a module of a package, O2 a package module named `Lean.Evil`, O3 a project
+  module outside the project build, O4 another library root in the project
+  build, O5 a project module in the toolchain directory, O6 a directory that only
+  shares a prefix with the toolchain's, and accepts O7 a project module, O8 a
+  toolchain module and O9 `AxiomAudit` in their directories (given paths);
+  `importsAuditLibrary` flags A1 an import of `AxiomAudit` and not A2 other
+  imports; O10 `moduleOriginDefects` accepts every module of this environment
+  with the `.olean` file that the search path gives for it (the file that the
+  import used, when run with `lake env lean`, without `--setup`) and counts at
+  least one toolchain module.
 * I1: the `@[implemented_by]` fixture `innocent` is flagged by
   `nativeImplAttrs`, and the module filter `isProjectModule` excludes this
   script and the audit library.
@@ -342,6 +376,231 @@ run_meta do
   unless failures.isEmpty do
     throwError m!"re-evaluation self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
   logInfo m!"re-evaluation self-test: 3 controls, {checked} native axioms, 2 forged rejected and 1 genuine accepted as expected"
+
+/-! ### I3-I10: initialization entries; O, A: the origin of imported modules -/
+
+-- I3: `@[init]` on a definition whose body is `false`; compiled code in an importing
+-- module reads `true` (`proflogs/review/g9/scratch_R/r2/`).
+def i3InitFn : IO Bool := pure true
+@[init i3InitFn] def i3Flag : Bool := false
+
+-- I4: an initializer of type `IO Unit`.
+@[init] def i4Init : IO Unit := pure ()
+
+-- I5: the form that `register_option` generates (accepted).
+register_option axiomsNeg.i5Option : Nat := { defValue := 1, descr := "self-test" }
+
+-- I6: an `opaque` of type `Lean.Option Nat` with another initialization function.
+initialize i6Option : Lean.Option Nat ← pure { name := `axiomsNeg.i6, defValue := 0 }
+
+-- I7: an `opaque` of another type (an `IO.Ref`).
+initialize i7Ref : IO.Ref Nat ← IO.mkRef 0
+
+-- I8: both attributes on one constant: `@[builtin_init]` in the register_option form
+-- (accepted) and `@[init]` with another function (rejected), as in
+-- `proflogs/review/g9/scratch_A2/A2Dual.lean`.
+def i8RegFn : IO (Lean.Option Nat) :=
+  Lean.Option.register `axiomsNeg.i8 { defValue := 1, descr := "self-test" }
+def i8EvilFn : IO (Lean.Option Nat) := pure { name := `axiomsNeg.i8, defValue := 42 }
+@[builtin_init i8RegFn, init i8EvilFn] opaque i8Dual : Lean.Option Nat
+
+-- I9, I9b: `@[init]` entries for constants of other modules, added to the extension
+-- directly, as in `proflogs/review/g9/scratch_A2/A2Foreign.lean`: a definition of
+-- `AxiomAudit`, and the project's `register_option` constant with an initialization
+-- function of the `register_option` form (accepted but for the module check).
+run_meta modifyEnv fun env =>
+  regularInitAttr.ext.addEntry env (``PBCatcher.AxiomAudit.missingNames, ``i3InitFn)
+run_meta do
+  let victim := `PBCatcher.Reflect.pbcatcher.veripbReflect.maxOPBBytes
+  modifyEnv fun env => regularInitAttr.ext.addEntry env (victim, ``i8RegFn)
+
+run_meta do
+  let env ← getEnv
+  let mut failures : Array MessageData := #[]
+  let mut lines : Array MessageData := #[]
+  let mut rejected : Nat := 0
+  let mut accepted : Nat := 0
+  -- I3-I9: every entry of this module (`currentInitEntries`), decided by
+  -- `initEntryDefect?` as `scripts/Axioms.lean` decides the entries of a project module
+  -- (expected reason, or `none` for accepted; the function is given where a constant
+  -- has two entries)
+  let entries := currentInitEntries env
+  let initControls : List (String × Name × Option Name × Option String) :=
+    [("I3", ``i3Flag, some ``i3InitFn, some "not an opaque"),
+     ("I4", ``i4Init, some .anonymous, some "IO Unit"),
+     ("I5", ``axiomsNeg.i5Option, none, none),
+     ("I6", ``i6Option, none, some "not an application of Lean.Option.register"),
+     ("I7", ``i7Ref, none, some "type is not Lean.Option"),
+     ("I8a", ``i8Dual, some ``i8RegFn, none),
+     ("I8b", ``i8Dual, some ``i8EvilFn, some "not an application of Lean.Option.register"),
+     ("I9", ``PBCatcher.AxiomAudit.missingNames, some ``i3InitFn, some "does not declare"),
+     ("I9b", `PBCatcher.Reflect.pbcatcher.veripbReflect.maxOPBBytes, some ``i8RegFn,
+       some "does not declare")]
+  for (code, c, expectFn, expect) in initControls do
+    let matching := entries.filter fun (d, fn) => d == c && expectFn.all (· == fn)
+    let some (_, fn) := matching[0]?
+      | failures := failures.push m!"{code}: no @[init]/@[builtin_init] entry for {c} {expectFn}"
+    unless matching.size == 1 do
+      failures := failures.push m!"{code}: {matching.size} entries for {c} {expectFn}, expected 1"
+    let r := initEntryDefect? env none c fn
+    lines := lines.push m!"{code}: entry ({c}, {fn}): {r.getD "accepted"}"
+    match expect, r with
+    | none, none => accepted := accepted + 1
+    | some s, some why =>
+      if (why.splitOn s).length > 1 then rejected := rejected + 1
+      else failures := failures.push m!"{code}: rejected for '{why}', expected a reason containing '{s}'"
+    | _, _ => failures := failures.push m!"{code}: initEntryDefect? = {r}, expected {expect}"
+  unless entries.size == initControls.length do
+    failures := failures.push m!"I3-I9: this module stores {entries.size} entries, the controls name {initControls.length}: {entries.toList}"
+  -- I10: the entries of the project modules (as `scripts/Axioms.lean` reads them): the
+  -- `register_option` of `PBCatcher.ReflectCmd` is seen and accepted, nothing is rejected
+  let mut projAccepted : Array Name := #[]
+  let mut projRejected : Array (Name × String) := #[]
+  for (_, idx) in projectModules env do
+    for (d, fn) in moduleInitEntries env idx do
+      match initEntryDefect? env (some idx) d fn with
+      | none => projAccepted := projAccepted.push d
+      | some why => projRejected := projRejected.push (d, why)
+  lines := lines.push m!"I10: project entries accepted {projAccepted.toList}, rejected {projRejected.toList}"
+  if projRejected.isEmpty &&
+      projAccepted.contains `PBCatcher.Reflect.pbcatcher.veripbReflect.maxOPBBytes then
+    accepted := accepted + 1
+  else failures := failures.push m!"I10: project entries accepted {projAccepted.toList}, rejected {projRejected.toList}"
+  -- O1-O9: `moduleOriginDefect?` on given paths (`/w` the project, `/t` the toolchain)
+  let projLib : System.FilePath := "/w/.lake/build/lib/lean"
+  let tcLib : System.FilePath := "/t/lib/lean"
+  let controls : List (String × Name × System.FilePath × Bool) :=
+    [("O1", `R1Evil, "/w/.lake/packages/evil/.lake/build/lib/lean/R1Evil.olean", true),
+     ("O2", `Lean.Evil, "/w/.lake/packages/evil/.lake/build/lib/lean/Lean/Evil.olean", true),
+     ("O3", `PBCatcher.R1Host, "/x/lib/PBCatcher/R1Host.olean", true),
+     ("O4", `Evil, "/w/.lake/build/lib/lean/Evil.olean", true),
+     ("O5", `PBCatcher.Reflect, "/t/lib/lean/PBCatcher/Reflect.olean", true),
+     ("O6", `Evil, "/t/lib/lean2/Evil.olean", true),
+     ("O7", `PBCatcher.Reflect, "/w/.lake/build/lib/lean/PBCatcher/Reflect.olean", false),
+     ("O8", `Init.Prelude, "/t/lib/lean/Init/Prelude.olean", false),
+     ("O9", `AxiomAudit, "/w/.lake/build/lib/lean/AxiomAudit.olean", false)]
+  for (code, m, olean, expectReject) in controls do
+    let r := moduleOriginDefect? m olean projLib tcLib
+    lines := lines.push m!"{code}: {m} from {olean}: {r.getD "accepted"}"
+    match r, expectReject with
+    | some _, true => rejected := rejected + 1
+    | none, false => accepted := accepted + 1
+    | _, _ => failures := failures.push m!"{code}: moduleOriginDefect? {m} {olean} = {r}, expected rejected = {expectReject}"
+  -- A1: a project module that imports the audit library
+  let a1 := importsAuditLibrary #[{ module := `Init }, { module := `AxiomAudit }]
+  let a2 := importsAuditLibrary #[{ module := `Init }, { module := `PBCatcher.Reflect }]
+  lines := lines.push m!"A1: imports with AxiomAudit flagged {a1}; A2: imports without it flagged {a2}"
+  if a1 then rejected := rejected + 1
+  else failures := failures.push m!"A1: importsAuditLibrary does not flag an import of AxiomAudit"
+  if !a2 then accepted := accepted + 1
+  else failures := failures.push m!"A2: importsAuditLibrary flags imports without AxiomAudit"
+  -- O10: every module of this environment, with the `.olean` file that the search path
+  -- gives for it (the file that the import used, when run with `lake env lean`, without
+  -- `--setup`), and at least one module accepted as a toolchain module
+  let (checked, toolchain, bad) ←
+    moduleOriginDefects env ".lake/build/lib/lean" (← getLibDir (← getBuildDir))
+  lines := lines.push m!"O10: {checked} imported modules checked, {toolchain} toolchain modules, defects {bad.toList}"
+  if bad.isEmpty && toolchain > 0 then accepted := accepted + 1
+  else failures := failures.push m!"O10: {checked} modules checked, {toolchain} toolchain modules, defects {bad.toList}"
+  logInfo (MessageData.joinSep lines.toList "\n")
+  unless failures.isEmpty do
+    throwError m!"init and module origin self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
+  logInfo m!"init and module origin self-test: {rejected + accepted} controls as expected ({rejected} rejected, {accepted} accepted)"
+
+/-! ### T: non-theorems under a strict-list name or of the `@[csimp]` form
+
+The fixtures stand in for strict-list names (passed to `strictDefects` and `csimpUnlisted`
+as the list), since the real names are taken by the imported theorems. -/
+
+-- T1: the forgery of `proflogs/review/g9/`: a global `@[csimp] unsafe def` of the form
+-- `@f = @g` whose value refers to itself, so `collectAxioms` finds no axiom in it.
+def g9F (_ : Unit) : Bool := false
+def g9G (_ : Unit) : Bool := true
+set_option linter.defProp false in
+@[csimp] unsafe def g9Forged : @g9F = @g9G := g9Forged
+
+-- T2-T5: a definition, an `opaque`, an axiom and (positive control) a theorem of the
+-- form `@f = @g`.
+def slowIdT (n : Nat) : Nat := n + 0
+def fastIdT (n : Nat) : Nat := n
+set_option linter.defProp false in
+def defRuleT : @slowIdT = @fastIdT := funext fun _ => rfl
+opaque opaqueRuleT : @slowIdT = @fastIdT := funext fun _ => rfl
+axiom axiomRuleT : @slowIdT = @fastIdT
+theorem thmRuleT : @slowIdT = @fastIdT := funext fun _ => rfl
+
+run_meta do
+  let env ← getEnv
+  let mut failures : Array MessageData := #[]
+  let mut lines : Array MessageData := #[]
+  unless Compiler.hasCSimpAttribute env ``g9Forged do
+    failures := failures.push m!"T1: fixture g9Forged is not a recorded @[csimp] rule"
+  let listed := [``g9Forged, ``defRuleT, ``opaqueRuleT, ``axiomRuleT, ``thmRuleT]
+  let defects := strictDefects env listed
+  let recorded := csimpRecorded env
+  let controls : List (String × Name × Option String) :=
+    [("T1", ``g9Forged, some "unsafe def"), ("T2", ``defRuleT, some "def"),
+     ("T3", ``opaqueRuleT, some "opaque"), ("T4", ``axiomRuleT, some "axiom"),
+     ("T5", ``thmRuleT, none)]
+  let mut rejected : Nat := 0
+  let mut accepted : Nat := 0
+  for (code, c, expect) in controls do
+    let kind := (defects.find? (·.1 == c)).map (·.2)
+    let (cands, flagged) := csimpUnlisted env recorded #[c] (strict := listed)
+    -- the failure decision of `scripts/Axioms.lean`, on `c` as a strict-list name
+    -- and on `c` as a `@[csimp]` candidate
+    let asStrict := kindFailures env recorded #[] (strict := [c])
+    let asCSimp := kindFailures env recorded #[c] (strict := [])
+    lines := lines.push m!"{code}: {c}: strict list {kind.getD "accepted (theorem)"}, csimp candidate {cands.contains c}, csimp flagged {flagged.contains c}, kindFailures {asStrict.toList ++ asCSimp.toList}"
+    unless kind == expect do
+      failures := failures.push m!"{code}: strictDefects reports {kind} for {c}, expected {expect}"
+    unless cands.contains c do
+      failures := failures.push m!"{code}: {c} is not a @[csimp] candidate"
+    unless flagged.contains c == expect.isSome do
+      failures := failures.push m!"{code}: csimpUnlisted flags {c}: {flagged.contains c}, expected {expect.isSome}"
+    unless asStrict.isEmpty == expect.isNone && asCSimp.isEmpty == expect.isNone do
+      failures := failures.push m!"{code}: kindFailures reports {asStrict.size} (strict list) and {asCSimp.size} (@[csimp]) failures for {c}, expected {if expect.isSome then "1 and 1" else "0 and 0"}"
+    if kind.isSome && flagged.contains c && !asStrict.isEmpty && !asCSimp.isEmpty then
+      rejected := rejected + 1
+    if kind.isNone && !flagged.contains c && asStrict.isEmpty && asCSimp.isEmpty then
+      accepted := accepted + 1
+  -- positive control on the real list and the project constants: every strict-list name
+  -- is a theorem, and the failure decision of `scripts/Axioms.lean` accepts the project
+  let real := strictDefects env
+  let mut projConsts : Array Name := #[]
+  for (_, idx) in projectModules env do
+    projConsts := projConsts ++ env.header.moduleData[idx]!.constNames
+  let realFails := kindFailures env recorded projConsts
+  lines := lines.push m!"T6: strictTheorems: {strictTheorems.length} names, not theorems: {real.toList}; kindFailures on {projConsts.size} project constants: {realFails.toList}"
+  unless real.isEmpty && realFails.isEmpty && !projConsts.isEmpty do
+    failures := failures.push m!"T6: strict-list names that are not theorems: {real.toList}; kindFailures: {realFails.toList}; project constants: {projConsts.size}"
+  logInfo (MessageData.joinSep lines.toList "\n")
+  unless failures.isEmpty do
+    throwError m!"theorem-kind self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
+  logInfo m!"theorem-kind self-test: {controls.length + 1} controls as expected ({rejected} non-theorems rejected by strictDefects, csimpUnlisted and kindFailures; {accepted} theorem accepted; the real strict list and the project constants accepted)"
+
+-- M1-M3: the root module must declare no constants (`importOnlyDefect?`, on which
+-- `scripts/Axioms.lean` fails for `rootModule`).
+run_meta do
+  let env ← getEnv
+  let mut failures : Array MessageData := #[]
+  let mut lines : Array MessageData := #[]
+  let mut rejected : Nat := 0
+  let mut accepted : Nat := 0
+  let controls : List (String × Name × Bool) :=
+    [("M1", rootModule, false), ("M2", `PBCatcher.Reflect, true),
+     ("M3", `PBCatcher.NoSuchModule, true)]
+  for (code, m, expectReject) in controls do
+    let r := importOnlyDefect? env m
+    lines := lines.push m!"{code}: {m}: {r.getD "declares no constants"}"
+    match r, expectReject with
+    | some _, true => rejected := rejected + 1
+    | none, false => accepted := accepted + 1
+    | _, _ => failures := failures.push m!"{code}: importOnlyDefect? {m} = {r}, expected rejected = {expectReject}"
+  logInfo (MessageData.joinSep lines.toList "\n")
+  unless failures.isEmpty do
+    throwError m!"root module self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
+  logInfo m!"root module self-test: {controls.length} controls as expected ({rejected} rejected, {accepted} accepted)"
 
 /-! ### K: the rule for constructor-index functions of the form Lean generates
 

@@ -42,13 +42,22 @@ The module also holds the other decision functions of the audit, so that
 
 * `projectModules`: the modules the audit scans (root `PBCatcher` or
   `PBCatcherKernel`; the scripts are not among them);
+* `importOnlyDefect?`: the root module `PBCatcher` (`rootModule`), which
+  `scripts/replay.sh` does not replay, must declare no constants;
+* `moduleOriginDefect?`, `moduleOriginDefects`: every imported module is a
+  project module or `AxiomAudit` loaded from the project's build directory, or a
+  module loaded from the toolchain's `lib/lean`, and no project module imports
+  `AxiomAudit`;
 * `csimpCandidate`, `csimpUnlisted`: every constant (of any kind: theorem,
   axiom, definition, `unsafe` definition, `opaque`) of the form `@f = @g`
   (the only form a `@[csimp]` rule can have) and every constant
   recorded in the `csimp` extension (global, scoped, or local while active)
-  must be in `strictTheorems`, so `local` and `scoped` attributes, which
-  `Compiler.hasCSimpAttribute` does not see from an importing module, are
-  covered;
+  must be a theorem and in `strictTheorems`, so `local` and `scoped`
+  attributes, which `Compiler.hasCSimpAttribute` does not see from an
+  importing module, are covered;
+* `theoremDefect?`, `strictDefects`, `kindFailures`: every name of
+  `strictTheorems` and every `@[csimp]` candidate must be a theorem
+  (`ConstantInfo.thmInfo`); the exemption by name applies only after that;
 * `reevaluates`: the evaluation that a native axiom asserts is rerun and
   must return `true`;
 * `normalizerCallee?`: compiled code other than the list normalizer itself
@@ -57,10 +66,19 @@ The module also holds the other decision functions of the audit, so that
   `@[implemented_by]` other than constructor-index functions `T.ctorIdx` of
   the form that Lean generates for inductive types (the audit checks each
   pair `T.ctorIdx`, `T.ctorIdx._impl` against the generator's terms), and none
-  may carry `@[extern]`; the two attributes are tested independently.
+  may carry `@[extern]`; the attributes are tested independently;
+* `moduleInitEntries`, `initEntryDefect?`, `initDefect?`: every `@[init]` and
+  `@[builtin_init]` entry that a project module stores (the root included, both
+  attributes, `.olean` and IR data) must be for a constant of that module and
+  have the form that `register_option` generates.
 
 The names are written with single backticks so that this module does not
 import the project; `missingNames` reports any that the environment lacks.
+
+The audit reads the declarations as they are stored in the `.olean` files; it
+does not check that the kernel accepted them (a declaration added with
+`debug.skipKernelTC` is stored like any other). `scripts/replay.sh` checks that
+with `leanchecker`.
 -/
 
 namespace PBCatcher.AxiomAudit
@@ -144,6 +162,42 @@ def missingNames (env : Environment) : List Name :=
   (fastCheckers.map (·.1) ++ checkerConsts ++ strictTheorems ++ normalizerConsts ++
     [fastNormalizer]).filter (!env.contains ·)
 
+/-- The kind of a constant, for the audit's messages. -/
+def constKind : ConstantInfo → String
+  | .thmInfo _ => "theorem"
+  | .axiomInfo i => if i.isUnsafe then "unsafe axiom" else "axiom"
+  | .defnInfo i => match i.safety with
+    | .unsafe => "unsafe def"
+    | .partial => "partial def"
+    | .safe => "def"
+  | .opaqueInfo i => if i.isUnsafe then "unsafe opaque" else "opaque"
+  | .quotInfo _ => "quotient primitive"
+  | .inductInfo _ => "inductive type"
+  | .ctorInfo _ => "constructor"
+  | .recInfo _ => "recursor"
+
+/-- `none` if `c` is a theorem of `env` (`ConstantInfo.thmInfo`), else its kind.
+`collectAxioms` and the name lists of the audit say nothing about the kind: an
+`unsafe def` (whose value may refer to itself), a definition or an `opaque`
+under a listed name can have no axioms outside the allowed ones, so the two
+exemptions by name, `strictTheorems` and the `@[csimp]` exemption in
+`csimpUnlisted`, first require a theorem. Whether the kernel accepted the stored
+theorem is not checked here: `scripts/replay.sh` replays the project modules. -/
+def theoremDefect? (env : Environment) (c : Name) : Option String :=
+  match env.find? c with
+  | some (.thmInfo _) => none
+  | some info => some (constKind info)
+  | none => some "missing from the environment"
+
+/-- The names in `names` (by default `strictTheorems`) that are not theorems of
+`env`, with their kind. -/
+def strictDefects (env : Environment) (names : List Name := strictTheorems) :
+    Array (Name × String) :=
+  names.foldl (init := #[]) fun acc c =>
+    match theoremDefect? env c with
+    | some k => acc.push (c, k)
+    | none => acc
+
 /-- The modules the audit scans: the project library (`PBCatcher.*`, the root
 `PBCatcher` and `PBCatcherKernel`). The audit library `AxiomAudit` and the
 scripts are excluded. -/
@@ -156,6 +210,65 @@ def projectModules (env : Environment) : Array (Name × Nat) := Id.run do
   for modName in env.header.moduleNames, idx in [0:env.header.moduleNames.size] do
     if isProjectModule modName then out := out.push (modName, idx)
   return out
+
+/-- The root module of the project. `scripts/replay.sh` does not pass it to
+`leanchecker`, which reads its argument as a name prefix (the prefix `PBCatcher`
+selects every `PBCatcher.*` module), so the audit requires it to declare no constants. -/
+def rootModule : Name := `PBCatcher
+
+/-- `none` if the `.olean` file `olean` of module `m` lies where the audit expects it,
+else the reason: a project module or the audit library `AxiomAudit` in `projectLib`
+(the project's `.lake/build/lib/lean`), any other module in `toolchainLib` (the
+toolchain's `lib/lean`). The audit scans only the project modules, and
+`scripts/replay.sh` replays only the project modules and `AxiomAudit`, so a module of
+another library root or of a required package (the project has none) is rejected. The toolchain is recognized by the location of the
+file, not by a name prefix: a package may name a module `Lean.X`. The caller passes
+paths normalized by `IO.FS.realPath`. -/
+def moduleOriginDefect? (m : Name) (olean projectLib toolchainLib : System.FilePath) :
+    Option String :=
+  let inDir (d : System.FilePath) := (d.toString ++ "/").isPrefixOf olean.toString
+  if isProjectModule m || m == `AxiomAudit then
+    if inDir projectLib then none
+    else some s!"project module {m} is loaded from {olean}, outside {projectLib}"
+  else if inDir toolchainLib then none
+  else some s!"module {m} is neither a project module nor a toolchain module (loaded from {olean})"
+
+/-- `imports` names the audit library `AxiomAudit`, which no project module may import
+(its constants are not scanned). -/
+def importsAuditLibrary (imports : Array Import) : Bool :=
+  imports.any (·.module == `AxiomAudit)
+
+/-- The origin defects of the modules of `env`: `moduleOriginDefect?` for every module,
+with the `.olean` file that the search path gives for it (`findOLean`; when the audit
+runs with `lake env lean`, without `--setup`, this is the lookup of the import), and
+every project module that imports `AxiomAudit`. Also returns the number of modules
+checked and the number of modules accepted as toolchain modules (outside the project
+names and `AxiomAudit`). -/
+def moduleOriginDefects (env : Environment) (projectLib toolchainLib : System.FilePath) :
+    IO (Nat × Nat × Array String) := do
+  let projectLib ← IO.FS.realPath projectLib
+  let toolchainLib ← IO.FS.realPath toolchainLib
+  let mut out := #[]
+  let mut toolchain := 0
+  for m in env.header.moduleNames do
+    let olean ← IO.FS.realPath (← findOLean m)
+    match moduleOriginDefect? m olean projectLib toolchainLib with
+    | some why => out := out.push why
+    | none => if !(isProjectModule m || m == `AxiomAudit) then toolchain := toolchain + 1
+  for (m, idx) in projectModules env do
+    if importsAuditLibrary env.header.moduleData[idx]!.imports then
+      out := out.push s!"project module {m} imports the audit library AxiomAudit"
+  return (env.header.moduleNames.size, toolchain, out)
+
+/-- `none` if module `m` is imported in `env` and declares no constants, else the
+reason. -/
+def importOnlyDefect? (env : Environment) (m : Name) : Option String :=
+  match env.header.moduleNames.idxOf? m with
+  | none => some s!"module {m} is not imported"
+  | some idx =>
+    let cs := env.header.moduleData[idx]!.constNames
+    if cs.isEmpty then none
+    else some s!"module {m} declares {cs.size} constants, among them {cs[0]!}"
 
 /-- `nativeEqTrue` axioms are named `_private.<Module>.0._native.<cmd>.ax_N`
 or `<thm>._native.native_decide.ax_N`. -/
@@ -177,9 +290,10 @@ the compiler finds by name, `Compiler.mkUnsafeRecName`; on Lean 4.36 a
 
 `@[csimp]` replacements (such as `NormRefine.normalizeConstr_eq_fast`, which
 makes compiled code run `normalizeConstrFast` for `normalizeConstr`) are not
-followed: a `@[csimp]` rule is a kernel-checked theorem `@f = @g`, so the
-replacement computes the same function as the definition whose body is
-followed here. -/
+followed: the audit requires every `@[csimp]` rule to be a theorem `@f = @g` in
+`strictTheorems`, and `scripts/replay.sh` checks that the kernel accepts it as
+stored, so the replacement computes the same function as the definition whose
+body is followed here. -/
 def codeDeps (env : Environment) (c : Name) : Array Name :=
   let fromValue := match env.find? c with
     | some (.defnInfo i) => i.value.getUsedConstants
@@ -326,12 +440,27 @@ def csimpCandidate (env : Environment) (recorded : NameSet) (c : Name) : Bool :=
     | some info => constReplacementShape info.type
     | none => false
 
-/-- The `@[csimp]` candidates among `cs`, and those of them missing from
-`strictTheorems` (to be rejected). -/
-def csimpUnlisted (env : Environment) (recorded : NameSet) (cs : Array Name) :
-    Array Name × Array Name :=
+/-- The `@[csimp]` candidates among `cs`, and those of them to be rejected:
+every candidate that is not a theorem (`theoremDefect?`), and every theorem
+missing from `strict` (by default `strictTheorems`). The exemption by name
+applies only to a constant confirmed to be a theorem. -/
+def csimpUnlisted (env : Environment) (recorded : NameSet) (cs : Array Name)
+    (strict : List Name := strictTheorems) : Array Name × Array Name :=
   let cands := cs.filter (csimpCandidate env recorded)
-  (cands, cands.filter (!strictTheorems.contains ·))
+  (cands, cands.filter fun c => (theoremDefect? env c).isSome || !strict.contains c)
+
+/-- The theorem-kind failures of the audit, as messages (empty means accept): every
+name of `strict` (by default `strictTheorems`) that is not a theorem
+(`strictDefects`) and every `@[csimp]` candidate among `cs` that is not a theorem
+(`csimpUnlisted`, `theoremDefect?`). `scripts/Axioms.lean` fails on a nonempty
+result for the project constants, and `scripts/AxiomsNeg.lean` runs the same
+function on its controls. -/
+def kindFailures (env : Environment) (recorded : NameSet) (cs : Array Name)
+    (strict : List Name := strictTheorems) : Array String :=
+  let (cands, _) := csimpUnlisted env recorded cs strict
+  (strictDefects env strict).map (fun (c, k) => s!"strict-list name {c} is not a theorem ({k})") ++
+  cands.filterMap fun c =>
+    (theoremDefect? env c).map fun k => s!"@[csimp] candidate {c} is not a theorem ({k})"
 
 /-- `n` extends `base` by compiler-generated components only (each starts
 with `_`, such as `_redArg`, `_closed_0`, `_lam_1`, or is numeric). -/
@@ -401,12 +530,69 @@ inductive ImplAttr where
   deriving BEq, Repr
 
 /-- The `@[implemented_by]` and `@[extern]` attributes of `c`, each tested on its own (a
-constant may carry both; the audit counts each). -/
+constant may carry both; the audit counts each). `@[init]` and `@[builtin_init]` are
+not looked up per constant, since a constant may carry both and a module may store an
+entry for a constant of another module: the audit reads every entry that a module
+stores (`moduleInitEntries`, `initEntryDefect?`). -/
 def nativeImplAttrs (env : Environment) (c : Name) : Array ImplAttr :=
   (match Compiler.getImplementedBy? env c with
     | some t => #[ImplAttr.implementedBy t]
     | none => #[]) ++
   (if isExtern env c then #[ImplAttr.extern] else #[])
+
+/-- `none` if `@[init fn] c` has the form that `register_option` generates, else the
+reason for rejecting it: `c` is a safe `opaque` constant of type `Lean.Option α` (the
+kernel does not unfold it, so no theorem depends on its value), and `fn` is a safe
+definition whose value is `Lean.Option.register` applied to its five arguments (it
+returns the name and the default value of its arguments, the same value in every
+process). Any other `@[init]` or `@[builtin_init]` is rejected, in particular one on a
+definition (compiled code in an importing module reads the value that `fn` returns,
+the kernel the definition's value) and an initializer of type `IO Unit` (`fn`
+anonymous). -/
+def initDefect? (env : Environment) (c fn : Name) : Option String :=
+  if fn.isAnonymous then some "an initializer of type IO Unit"
+  else match env.find? c, env.find? fn with
+    | some (.opaqueInfo ci), some (.defnInfo fi) =>
+      if ci.isUnsafe then some "the constant is an unsafe opaque"
+      else if !ci.type.isAppOfArity ``Lean.Option 1 then some "the constant's type is not Lean.Option _"
+      else if fi.safety != .safe then some "the initialization function is not safe"
+      else if !fi.value.isAppOfArity ``Lean.Option.register 5 then
+        some "the initialization function is not an application of Lean.Option.register"
+      else none
+    | some (.opaqueInfo _), _ => some "the initialization function is not a definition"
+    | _, _ => some "the constant is not an opaque"
+
+/-- The initialization entries `(decl, fn)` that module `idx` of `env` stores for the
+`init` and the `builtin_init` attribute, from its `.olean` data and its IR data
+(`runInitAttrForMod` in `Lean/Compiler/InitAttr.lean` runs the `init` entries of
+both), without duplicates. A constant may have an entry of each attribute, and a
+module may store an entry for a constant of another module. `fn` is anonymous for an
+initializer of type `IO Unit` (`isIOUnitRegularInitFn`, `isIOUnitBuiltinInitFn`). -/
+def moduleInitEntries (env : Environment) (idx : Nat) : Array (Name × Name) := Id.run do
+  let mut out := #[]
+  for attr in [regularInitAttr, builtinInitAttr] do
+    for e in attr.ext.getModuleEntries env idx ++ attr.ext.getModuleIREntries env idx do
+      unless out.contains e do out := out.push e
+  return out
+
+/-- The initialization entries `(decl, fn)` of the current module of `env`, for the
+`init` and the `builtin_init` attribute (for the self-test). -/
+def currentInitEntries (env : Environment) : Array (Name × Name) := Id.run do
+  let mut out := #[]
+  for attr in [regularInitAttr, builtinInitAttr] do
+    for e in (attr.ext.getState env).2.toList do
+      unless out.contains e do out := out.push e
+  return out
+
+/-- `none` if the initialization entry `(decl, fn)` that module `owner` stores (`none`:
+the current module) is accepted, else the reason: `decl` is declared in `owner`, and
+`initDefect? env decl fn` accepts the pair. `scripts/Axioms.lean` applies it to every
+entry of every project module, the root included. -/
+def initEntryDefect? (env : Environment) (owner : Option Nat) (decl fn : Name) :
+    Option String :=
+  if (env.getModuleIdxFor? decl).map ModuleIdx.toNat != owner then
+    some s!"an entry for {decl}, which the module that stores the entry does not declare"
+  else initDefect? env decl fn
 
 /-! ### Constructor-index functions generated by Lean
 
