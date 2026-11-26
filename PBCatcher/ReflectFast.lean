@@ -1066,6 +1066,30 @@ def insertAllF : Std.HashMap Nat FConstr → Nat → List Constr → Std.HashMap
   | db, _, [] => db
   | db, i, c :: cs => insertAllF (db.insert i (toFConstr c)) (i + 1) cs
 
+/-! ### Subproofs on the live database
+
+The verified checker runs a subproof (`pbc`, a `proofgoal` of `red`/`dom`)
+on a copy of the database and continues with the database it had before.
+The fast checker runs it on the database itself and erases afterwards the
+ids the subproof used (`eraseIds`), which restores the database: every id of
+the database is below the id counter (`IndexRefine.IdxInvC.db_lt`), and the
+subproof leaves the constraints with smaller ids unchanged when each of its
+steps passes `frameStep` (`IndexRefine.execFStepsFuel_frame`). A subproof
+whose `deld` names an older id runs on a copy as before. -/
+
+/-- Erases the `k` ids `lo, lo + 1, …, lo + k - 1` from `db`. -/
+def eraseIds : Std.HashMap Nat FConstr → Nat → Nat → Std.HashMap Nat FConstr
+  | db, _, 0 => db
+  | db, lo, k + 1 => eraseIds (db.erase lo) (lo + 1) k
+
+/-- A subproof step that leaves every constraint with an id below `b`
+unchanged: a derivation (`pol`, `rup`, `ia`, or a `pbc`, which restores the
+database itself) or a `deld` of ids from `b` on. -/
+def frameStep (b : Nat) : PBCatcher.ProofStep → Bool
+  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ => true
+  | .deld ids => ids.all fun id => decide (b ≤ id)
+  | _ => false
+
 /-- Mirrors `processGoalItems`. -/
 def processFGoalItems
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1532,8 +1556,31 @@ def execFStepsFuel (fuel : Nat) (state : FBoolCheckState)
             let cs := fc.coeffSum
             if fc.degree > cs then none
             else
-              let savedDb := state.db
               let negId := state.nextId
+              if innerSteps.all (frameStep negId) then
+                -- on the database itself: `state` gives up its reference first, so
+                -- that the insertions below work in place
+                let db := state.db
+                let state := { state with db := {} }
+                let subState : FBoolCheckState :=
+                  { state with
+                    db := db.insert negId (normalizeFConstr (fc.negateWith cs))
+                    nextId := negId + 1 }
+                match execFStepsFuel n subState innerSteps.toList with
+                | some finalSub =>
+                  match finalSub.db[resultId]? with
+                  | some c =>
+                    if !c.isContra then none
+                    else
+                      let fin := finalSub.nextId
+                      some { state with
+                        db := (eraseIds finalSub.db negId (fin - negId)).insert fin
+                          (normalizeFConstr fc)
+                        nextId := fin + 1 }
+                  | none => none
+                | none => none
+              else
+              let savedDb := state.db
               let dbWithNeg := state.db.insert negId
                 (normalizeFConstr (fc.negateWith cs))
               let subState : FBoolCheckState :=

@@ -1790,6 +1790,215 @@ theorem condExt_nextId (st : FBoolCheckState) (b : Bool) :
     (if b = true then st.extendIdx else st).nextId = st.nextId := by
   cases b <;> simp
 
+/-! ### Subproofs on the live database
+
+A subproof that runs on the database itself (`frameStep`, `eraseIds`) leaves
+the constraints with older ids unchanged (`execFStepsFuel_frame`); erasing the
+ids it used restores the database (`eraseIds_restore`). -/
+
+theorem eraseIds_getElem? : ∀ (k lo : Nat) (db : Std.HashMap Nat FConstr) (id : Nat),
+    (eraseIds db lo k)[id]? = if lo ≤ id ∧ id < lo + k then none else db[id]?
+  | 0, lo, db, id => by
+    have h : ¬ (lo ≤ id ∧ id < lo + 0) := by omega
+    simp only [eraseIds, h, ite_false]
+  | k + 1, lo, db, id => by
+    rw [eraseIds, eraseIds_getElem? k (lo + 1) (db.erase lo) id, Std.HashMap.getElem?_erase]
+    by_cases h1 : lo + 1 ≤ id ∧ id < lo + 1 + k
+    · have h1' : lo ≤ id ∧ id < lo + (k + 1) := by omega
+      simp only [h1, h1', and_self, ↓reduceIte]
+    · by_cases h2 : lo = id
+      · subst h2
+        have h1' : lo ≤ lo ∧ lo < lo + (k + 1) := by omega
+        simp only [h1, h1', and_self, ↓reduceIte, beq_self_eq_true]
+      · have h1' : ¬ (lo ≤ id ∧ id < lo + (k + 1)) := by omega
+        have h2' : (lo == id) = false := beq_eq_false_iff_ne.mpr h2
+        simp only [h1, h1', h2', ite_false, Bool.false_eq_true]
+
+/-- **Restoring the database.** After a subproof that started at id `n0` on
+`st` (every id of `st` below `n0`), left the ids below `n0` unchanged and
+ended at id `f` (every id of `fin` below `f`), erasing the ids `n0 … f - 1`
+gives back `st`, id by id. -/
+theorem eraseIds_restore {st fin : Std.HashMap Nat FConstr} {n0 f : Nat}
+    (hfr : ∀ id, id < n0 → fin[id]? = st[id]?)
+    (hst : ∀ (id : Nat) c, st[id]? = some c → id < n0)
+    (hfin : ∀ (id : Nat) c, fin[id]? = some c → id < f) (id : Nat) :
+    (eraseIds fin n0 (f - n0))[id]? = st[id]? := by
+  rw [eraseIds_getElem?]
+  have hnone : st[id]? = none ∨ id < n0 := by
+    cases hs : st[id]? with
+    | none => exact Or.inl rfl
+    | some c => exact Or.inr (hst id c hs)
+  by_cases h1 : n0 ≤ id ∧ id < n0 + (f - n0)
+  · simp only [h1, and_self, ↓reduceIte]
+    rcases hnone with h | h
+    · exact h.symm
+    · omega
+  · simp only [h1, ite_false]
+    by_cases h2 : id < n0
+    · exact hfr id h2
+    · cases hf : fin[id]? with
+      | none =>
+        rcases hnone with h | h
+        · exact h.symm
+        · omega
+      | some c => have := hfin id c hf; omega
+
+theorem insert_getElem?_lt {db : Std.HashMap Nat FConstr} {k id : Nat} (c : FConstr)
+    (h : id < k) : (db.insert k c)[id]? = db[id]? := by
+  rw [Std.HashMap.getElem?_insert]
+  have : (k == id) = false := beq_eq_false_iff_ne.mpr (by omega)
+  simp only [this, Bool.false_eq_true, ite_false]
+
+theorem foldl_erase_getElem?_lt {b id : Nat} (hid : id < b) :
+    ∀ (ids : List Nat) (db : Std.HashMap Nat FConstr), (ids.all fun x => decide (b ≤ x)) = true →
+      (ids.foldl (fun db i => db.erase i) db)[id]? = db[id]?
+  | [], _, _ => rfl
+  | i :: is, db, h => by
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [List.foldl_cons, foldl_erase_getElem?_lt hid is _ h.2, Std.HashMap.getElem?_erase]
+    have : (i == id) = false := beq_eq_false_iff_ne.mpr (by omega)
+    simp only [this, Bool.false_eq_true, ite_false]
+
+theorem all_isLStep_of_forbidden {steps : Array PBCatcher.ProofStep}
+    (h : ¬ steps.any innerStepForbidden = true) : steps.toList.all isLStep = true := by
+  rw [← Array.any_toList] at h
+  rw [List.all_eq_true]
+  intro x hx
+  cases hl : isLStep x with
+  | true => rfl
+  | false =>
+    exact absurd (List.any_eq_true.mpr ⟨x, hx, by simp only [innerStepForbidden, hl,
+      Bool.not_false]⟩) h
+
+theorem all_toList_of_all {steps : Array PBCatcher.ProofStep} {p : PBCatcher.ProofStep → Bool}
+    (h : steps.all p = true) : steps.toList.all p = true := by
+  rw [Array.all_toList]; exact h
+
+/-- **Frame of a subproof.** A run of the fast step loop on subproof steps
+(`isLStep`) does not lower the id counter; when every step passes
+`frameStep b` for some `b` not above the counter, the run leaves the
+constraints with ids below `b` unchanged. -/
+theorem execFStepsFuel_frame : ∀ (fuel : Nat) (s : FBoolCheckState)
+    (steps : List PBCatcher.ProofStep) (s' : FBoolCheckState),
+    steps.all isLStep = true → execFStepsFuel fuel s steps = some s' →
+    s.nextId ≤ s'.nextId ∧ ∀ b, b ≤ s.nextId → steps.all (frameStep b) = true →
+      ∀ id, id < b → s'.db[id]? = s.db[id]? := by
+  intro fuel
+  induction fuel using Nat.strongRecOn with
+  | _ fuel ihf =>
+  intro s steps
+  induction steps generalizing s with
+  | nil =>
+    intro s' _ h
+    rw [execFStepsFuel.eq_def] at h
+    simp only [Option.some.injEq] at h
+    subst h
+    exact ⟨Nat.le_refl _, fun _ _ _ _ _ => rfl⟩
+  | cons step rest ih =>
+    intro s' hl h
+    simp only [List.all_cons, Bool.and_eq_true] at hl
+    rw [execFStepsFuel.eq_def] at h
+    dsimp only at h
+    split at h
+    · rename_i s1 hs1
+      have hstep : s.nextId ≤ s1.nextId ∧ ∀ b, b ≤ s.nextId → frameStep b step = true →
+          ∀ id, id < b → s1.db[id]? = s.db[id]? := by
+        clear h ih
+        have hls := hl.1
+        cases step
+        all_goals first
+          | (simp only [isLStep, Bool.false_eq_true] at hls; done)
+          | skip
+        case pol ops =>
+          dsimp only at hs1
+          split at hs1
+          · simp only [Option.some.injEq] at hs1
+            subst hs1
+            exact ⟨Nat.le_succ _, fun b hb _ id hid => insert_getElem?_lt _ (by omega)⟩
+          · simp at hs1
+        case rup constr hints =>
+          dsimp only at hs1
+          split at hs1
+          · split at hs1
+            · simp at hs1
+            · simp only [Option.some.injEq] at hs1
+              subst hs1
+              exact ⟨Nat.le_succ _, fun b hb _ id hid => insert_getElem?_lt _ (by omega)⟩
+          · simp at hs1
+        case ia constr premise =>
+          dsimp only at hs1
+          repeat' (first | (split at hs1) | (dsimp only at hs1))
+          all_goals first
+            | (simp at hs1; done)
+            | (simp only [Option.some.injEq] at hs1
+               subst hs1
+               exact ⟨Nat.le_succ _, fun b hb _ id hid => insert_getElem?_lt _ (by omega)⟩)
+        case deld ids =>
+          dsimp only at hs1
+          split at hs1
+          · simp at hs1
+          · simp only [Option.some.injEq] at hs1
+            subst hs1
+            refine ⟨Nat.le_refl _, fun b _ hfs id hid => ?_⟩
+            simp only [frameStep] at hfs
+            exact foldl_erase_getElem?_lt hid ids _ hfs
+        case pbc constr innerSteps resultId =>
+          dsimp only at hs1
+          split at hs1
+          · simp at hs1
+          rename_i hforb
+          have hinner := all_isLStep_of_forbidden hforb
+          split at hs1
+          · simp at hs1
+          rename_i n
+          split at hs1
+          · rename_i pbConstr _
+            split at hs1
+            · simp at hs1
+            split at hs1
+            · -- the subproof on the database itself
+              rename_i hall
+              split at hs1
+              · rename_i finalSub hfin
+                obtain ⟨hm, hfr⟩ := ihf n (Nat.lt_succ_self n) _ _ _ hinner hfin
+                simp only at hm
+                split at hs1
+                · split at hs1
+                  · simp at hs1
+                  · simp only [Option.some.injEq] at hs1
+                    subst hs1
+                    refine ⟨by simp only; omega, fun b hb _ id hid => ?_⟩
+                    simp only
+                    rw [insert_getElem?_lt _ (by omega), eraseIds_getElem?]
+                    have hn : ¬ (s.nextId ≤ id ∧ id < s.nextId + (finalSub.nextId - s.nextId)) := by
+                      omega
+                    simp only [hn, ite_false]
+                    rw [hfr s.nextId (by simp only; omega) (all_toList_of_all hall) id (by omega)]
+                    simp only
+                    exact insert_getElem?_lt _ (by omega)
+                · simp at hs1
+              · simp at hs1
+            · -- the subproof on a copy
+              split at hs1
+              · rename_i finalSub hfin
+                obtain ⟨hm, _⟩ := ihf n (Nat.lt_succ_self n) _ _ _ hinner hfin
+                simp only at hm
+                split at hs1
+                · split at hs1
+                  · simp at hs1
+                  · simp only [Option.some.injEq] at hs1
+                    subst hs1
+                    exact ⟨by simp only; omega, fun b hb _ id hid =>
+                      insert_getElem?_lt _ (by omega)⟩
+                · simp at hs1
+              · simp at hs1
+          · simp at hs1
+      obtain ⟨hr1, hr2⟩ := ih s1 s' hl.2 h
+      refine ⟨Nat.le_trans hstep.1 hr1, fun b hb hall id hid => ?_⟩
+      simp only [List.all_cons, Bool.and_eq_true] at hall
+      rw [hr2 b (Nat.le_trans hb hstep.1) hall.2 id hid, hstep.2 b hb hall.1 id hid]
+    · simp at h
+
 /-- Spec of a fast step: the id counter does not decrease and the index
 invariant is preserved. -/
 def StepSpec (s s' : FBoolCheckState) : Prop := s.nextId ≤ s'.nextId ∧ (IdxInv s → IdxInv s')
@@ -1807,6 +2016,37 @@ theorem StepSpec.insert_after {st : FBoolCheckState} {fid : Nat} (hlt : st.nextI
     (h5 : s'.idxUpTo = st.idxUpTo) : StepSpec st s' :=
   ⟨by omega, fun h => IdxInv.of_fields (IdxInvC.insert h c (Nat.le_of_lt hlt) (Nat.lt_succ_self _))
     s' h1 h2 h3 h4 h5⟩
+
+/-- A database that agrees id by id with the database of a state satisfying
+the invariant can replace it. -/
+theorem SubMap.of_eq {m1 m2 : Std.HashMap Nat FConstr} (h : ∀ id : Nat, m1[id]? = m2[id]?) :
+    SubMap m1 m2 := fun id c hc => by rw [← h id]; exact hc
+
+/-- The `pbc` step whose subproof ran on the database itself (`frameStep`):
+after the erasure of the subproof's ids the database is the old one plus
+the derived constraint. -/
+theorem StepSpec.pbc_live {s sub fin : FBoolCheckState} {n : Nat}
+    {innerSteps : Array PBCatcher.ProofStep} (c c' : FConstr)
+    (hsub : sub = { s with db := s.db.insert s.nextId c', nextId := s.nextId + 1 })
+    (hforb : ¬ innerSteps.any innerStepForbidden = true)
+    (hall : innerSteps.all (frameStep s.nextId) = true)
+    (hfin : execFStepsFuel n sub innerSteps.toList = some fin)
+    (hspec : StepSpec sub fin) (s' : FBoolCheckState)
+    (h1 : s'.db = (eraseIds fin.db s.nextId (fin.nextId - s.nextId)).insert fin.nextId c)
+    (h2 : s'.nextId = fin.nextId + 1) (h3 : s'.occIdx = s.occIdx) (h4 : s'.normIdx = s.normIdx)
+    (h5 : s'.idxUpTo = s.idxUpTo) : StepSpec s s' := by
+  have hm : s.nextId + 1 ≤ fin.nextId := by have := hspec.1; rw [hsub] at this; exact this
+  refine ⟨by omega, fun hi => ?_⟩
+  have hisub : IdxInv sub := by
+    rw [hsub]; exact IdxInvC.insert hi c' (Nat.le_refl _) (Nat.lt_succ_self _)
+  have hifin : IdxInv fin := hspec.2 hisub
+  have hfr := (execFStepsFuel_frame n sub innerSteps.toList fin (all_isLStep_of_forbidden hforb)
+    hfin).2 s.nextId (by rw [hsub]; exact Nat.le_succ _) (all_toList_of_all hall)
+  have hX : ∀ id, (eraseIds fin.db s.nextId (fin.nextId - s.nextId))[id]? = s.db[id]? :=
+    eraseIds_restore (fun id hid => by rw [hfr id hid, hsub]; exact insert_getElem?_lt _ hid)
+      hi.db_lt hifin.db_lt
+  exact IdxInv.of_fields (IdxInvC.insert (IdxInvC.submap hi (SubMap.of_eq hX)) c (by omega)
+    (Nat.lt_succ_self _)) s' h1 h2 h3 h4 h5
 
 theorem StepSpec.of_cond {state st s' : FBoolCheckState} (h1 : st.nextId = state.nextId)
     (h2 : IdxInv state → IdxInv st) (h : StepSpec st s') : StepSpec state s' :=
@@ -1983,6 +2223,46 @@ theorem execFStepsFuel_spec : ∀ (fuel : Nat) (s : FBoolCheckState)
       refine StepSpec.trans ?_ (ih s1 s' h)
       clear h
       cases step
+      case pbc constr innerSteps resultId =>
+        dsimp only at hs1
+        split at hs1
+        · simp at hs1
+        rename_i hforb
+        split at hs1
+        · simp at hs1
+        rename_i n
+        split at hs1
+        · split at hs1
+          · simp at hs1
+          split at hs1
+          · -- the subproof on the database itself
+            rename_i hall
+            split at hs1
+            · rename_i finalSub hfin
+              split at hs1
+              · split at hs1
+                · simp at hs1
+                · simp only [Option.some.injEq] at hs1
+                  subst hs1
+                  exact StepSpec.pbc_live _ _ rfl hforb hall hfin
+                    (ihf n (Nat.lt_succ_self n) _ _ _ hfin) _ rfl rfl rfl rfl rfl
+              · simp at hs1
+            · simp at hs1
+          · -- the subproof on a copy
+            split at hs1
+            · rename_i finalSub hfin
+              split at hs1
+              · split at hs1
+                · simp at hs1
+                · simp only [Option.some.injEq] at hs1
+                  subst hs1
+                  exact StepSpec.insert_after (by
+                    have := (ihf n (Nat.lt_succ_self n) _ _ _ hfin).1
+                    simp only at this
+                    omega) _ _ rfl rfl rfl rfl rfl
+              · simp at hs1
+            · simp at hs1
+        · simp at hs1
       all_goals (try dsimp only at hs1)
       all_goals repeat' (first | (split at hs1) | (dsimp only at hs1))
       all_goals first

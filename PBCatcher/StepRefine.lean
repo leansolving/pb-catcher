@@ -114,8 +114,31 @@ def stepF (fuel : Nat) (state : FBoolCheckState) (step : PBCatcher.ProofStep) :
             let cs := fc.coeffSum
             if fc.degree > cs then none
             else
-              let savedDb := state.db
               let negId := state.nextId
+              if innerSteps.all (frameStep negId) then
+                -- on the database itself: `state` gives up its reference first, so
+                -- that the insertions below work in place
+                let db := state.db
+                let state := { state with db := {} }
+                let subState : FBoolCheckState :=
+                  { state with
+                    db := db.insert negId (normalizeFConstr (fc.negateWith cs))
+                    nextId := negId + 1 }
+                match execFStepsFuel n subState innerSteps.toList with
+                | some finalSub =>
+                  match finalSub.db[resultId]? with
+                  | some c =>
+                    if !c.isContra then none
+                    else
+                      let fin := finalSub.nextId
+                      some { state with
+                        db := (eraseIds finalSub.db negId (fin - negId)).insert fin
+                          (normalizeFConstr fc)
+                        nextId := fin + 1 }
+                  | none => none
+                | none => none
+              else
+              let savedDb := state.db
               let dbWithNeg := state.db.insert negId
                 (normalizeFConstr (fc.negateWith cs))
               let subState : FBoolCheckState :=
@@ -487,6 +510,15 @@ theorem DBRel_insert' {fdb : Std.HashMap Nat FConstr} {db : Std.HashMap Nat Cons
     (h : DBRel fdb db) (k : Nat) {fc : FConstr} {c : Constr} (hc : fromFConstr fc = c) :
     DBRel (fdb.insert k fc) (db.insert k c) := by
   rw [← hc]; exact DBRel_insert h k fc
+
+/-- A fast database that agrees id by id with a related one is related. -/
+theorem DBRel_congr {X fdb : Std.HashMap Nat FConstr} {db : Std.HashMap Nat Constr}
+    (h : DBRel fdb db) (hX : ∀ id : Nat, X[id]? = fdb[id]?) : DBRel X db := by
+  intro id; rw [hX id]; exact h id
+
+theorem DBInv_congr {X fdb : Std.HashMap Nat FConstr} (h : DBInv fdb)
+    (hX : ∀ id : Nat, X[id]? = fdb[id]?) : DBInv X :=
+  fun id c hc => h id c (by rw [← hX id]; exact hc)
 
 /-- Two core sets with the same members. -/
 def CoreEq (A B : Std.HashSet Nat) : Prop := ∀ id, A.contains id = B.contains id
@@ -1805,7 +1837,7 @@ theorem stepF_rel (fuel : Nat)
   | scope _ _ => trivial
   | pbc constr innerSteps resultId =>
     simp only [stepF, stepV]
-    cases innerSteps.any innerStepForbidden <;>
+    cases hforb : innerSteps.any innerStepForbidden <;>
       simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
     cases fuel with
     | zero => trivial
@@ -1822,6 +1854,41 @@ theorem stepF_rel (fuel : Nat)
             rw [pbc_test_eq c]; exact ht
           rw [ite_eq_right htF, ite_eq_right ht]
           have hsub := h.insert_next _ _ (pbc_neg_eq c) (pbc_neg_inv c)
+          by_cases hall : innerSteps.all (frameStep fs.nextId) = true
+          · -- the subproof ran on the database itself
+            rw [ite_eq_left hall]
+            rcases (ihf n (Nat.lt_succ_self n) _ _ innerSteps.toList hsub).cases with
+              ⟨hF, hV⟩ | ⟨finF, finV, hF, hV, hr⟩
+            · rw [hF, hV]; trivial
+            · rw [hF, hV]
+              simp only
+              have hmono := IndexRefine.execFStepsFuel_mono n _ _ _ hF
+              simp only at hmono
+              rcases DBRel.cases hr.db resultId with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+              · rw [hf, hv]; trivial
+              · rw [hf, hv]
+                simp only
+                rw [isContra_eq]
+                cases (fromFConstr d).isContra <;>
+                  simp only [Bool.false_eq_true, ite_false, ite_true, Bool.not_false,
+                    Bool.not_true]
+                have hfr := (IndexRefine.execFStepsFuel_frame n _ innerSteps.toList finF
+                  (IndexRefine.all_isLStep_of_forbidden (by rw [hforb]; exact Bool.false_ne_true))
+                  hF).2 fs.nextId (Nat.le_succ _) (IndexRefine.all_toList_of_all hall)
+                have hX : ∀ id : Nat,
+                    (eraseIds finF.db fs.nextId (finF.nextId - fs.nextId))[id]? = fs.db[id]? :=
+                  IndexRefine.eraseIds_restore
+                    (fun id hid => by rw [hfr id hid]; exact IndexRefine.insert_getElem?_lt _ hid)
+                    h.idx.db_lt hr.idx.db_lt
+                exact { h with
+                  db := DBRel_insert2 (DBRel_congr h.db hX) hr.nextId (normalizeFConstr_toFConstr c)
+                  inv := DBInv_insert (DBInv_congr h.inv hX) _ _
+                    (normalizeFConstr_inv _ (toFConstr_inv c))
+                  idx := IndexRefine.IdxInv.insert_at
+                    (IndexRefine.IdxInv.restrict h.idx (IndexRefine.SubMap.of_eq hX))
+                    (show fs.nextId ≤ finF.nextId by omega) _
+                  nextId := by simp only [hr.nextId] }
+          rw [ite_eq_right hall]
           rcases (ihf n (Nat.lt_succ_self n) _ _ innerSteps.toList hsub).cases with
             ⟨hF, hV⟩ | ⟨finF, finV, hF, hV, hr⟩
           · rw [hF, hV]; trivial
