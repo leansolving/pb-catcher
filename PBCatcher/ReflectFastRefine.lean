@@ -238,24 +238,24 @@ theorem mod2_toUInt8 (l : Nat) :
     (l % 2).toUInt8 = if l % 2 = 0 then 0 else 1 := by
   rcases Nat.mod_two_eq_zero_or_one l with h | h <;> simp [h]
 
-theorem rel_false {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a) (l : Nat) :
-    (asgnGet asgn (l / 2) == 2 - (l % 2).toUInt8) = decide (litValP a (decLit l) = some false) := by
-  rw [h.2, litValP_decLit, mod2_toUInt8]
+theorem rel_false {g : Nat → UInt8} {a : PAsgn} (h : ∀ v, g v = enc (a.get v)) (l : Nat) :
+    (g (l / 2) == 2 - (l % 2).toUInt8) = decide (litValP a (decLit l) = some false) := by
+  rw [h, litValP_decLit, mod2_toUInt8]
   rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;>
     simp only [hl] <;> cases a.get (l / 2) with
     | none => decide
     | some b => cases b <;> decide
 
-theorem rel_zero {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a) (l : Nat) :
-    (asgnGet asgn (l / 2) == 0) = decide (litValP a (decLit l) = none) := by
-  rw [h.2, litValP_decLit]
+theorem rel_zero {g : Nat → UInt8} {a : PAsgn} (h : ∀ v, g v = enc (a.get v)) (l : Nat) :
+    (g (l / 2) == 0) = decide (litValP a (decLit l) = none) := by
+  rw [h, litValP_decLit]
   rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;>
     simp only [hl] <;> cases a.get (l / 2) with
     | none => decide
     | some b => cases b <;> decide
 
-theorem rel_ne_false {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a) (l : Nat) :
-    (asgnGet asgn (l / 2) != 2 - (l % 2).toUInt8) = !decide (litValP a (decLit l) = some false) := by
+theorem rel_ne_false {g : Nat → UInt8} {a : PAsgn} (h : ∀ v, g v = enc (a.get v)) (l : Nat) :
+    (g (l / 2) != 2 - (l % 2).toUInt8) = !decide (litValP a (decLit l) = some false) := by
   rw [← rel_false h l]
   rfl
 
@@ -302,18 +302,19 @@ theorem rel_set {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a) (l : Nat) :
 
 /-! ### Unit propagation -/
 
-/-- Step of pass 1 of `rupConflictF` (as elaborated). -/
-abbrev p1Step (c : FConstr) (asgn : ByteArray) : Nat × Nat → Nat → Nat × Nat :=
+/-- Step of pass 1 of `rupConflictF` and `rupConflictH` (as elaborated), for
+the value function `g` of the assignment. -/
+abbrev p1Step (c : FConstr) (g : Nat → UInt8) : Nat × Nat → Nat → Nat × Nat :=
   fun r_1 i =>
-    if (asgnGet asgn (c.lits[i]! / 2) != 2 - (c.lits[i]! % 2).toUInt8) = true then
-      if (asgnGet asgn (c.lits[i]! / 2) == 0 && decide (c.coeffs[i]! > r_1.snd)) = true then
+    if (g (c.lits[i]! / 2) != 2 - (c.lits[i]! % 2).toUInt8) = true then
+      if (g (c.lits[i]! / 2) == 0 && decide (c.coeffs[i]! > r_1.snd)) = true then
         ⟨r_1.fst + c.coeffs[i]!, c.coeffs[i]!⟩
       else ⟨r_1.fst + c.coeffs[i]!, r_1.snd⟩
     else ⟨r_1.fst, r_1.snd⟩
 
-theorem p1Step_eq (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a)
+theorem p1Step_eq (c : FConstr) {g : Nat → UInt8} {a : PAsgn} (h : ∀ v, g v = enc (a.get v))
     (r : Nat × Nat) (i : Nat) :
-    p1Step c asgn r i =
+    p1Step c g r i =
       if litValP a (decLit c.lits[i]!) = some false then ⟨r.fst, r.snd⟩
       else if litValP a (decLit c.lits[i]!) = none ∧ c.coeffs[i]! > r.snd then
         ⟨r.fst + c.coeffs[i]!, c.coeffs[i]!⟩
@@ -323,10 +324,10 @@ theorem p1Step_eq (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn
   · simp [hf]
   · by_cases hn : litValP a (decLit c.lits[i]!) = none <;> simp [hf, hn]
 
-theorem pass1_spec (c : FConstr) {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a)
+theorem pass1_spec (c : FConstr) {g : Nat → UInt8} {a : PAsgn} (h : ∀ v, g v = enc (a.get v))
     (L : List Nat) (act0 m0 : Nat) :
-    (L.foldl (p1Step c asgn) ⟨act0, m0⟩).fst = act0 + activeSum a (L.map (termAt c)) ∧
-    ∀ s, s < (L.foldl (p1Step c asgn) ⟨act0, m0⟩).snd ↔
+    (L.foldl (p1Step c g) ⟨act0, m0⟩).fst = act0 + activeSum a (L.map (termAt c)) ∧
+    ∀ s, s < (L.foldl (p1Step c g) ⟨act0, m0⟩).snd ↔
       (s < m0 ∨ forcedLits a s (L.map (termAt c)) ≠ []) := by
   induction L generalizing act0 m0 with
   | nil => simp [activeSum, forcedLits]
@@ -429,11 +430,13 @@ theorem PAsgn.lt_of_get_ne_none {a : PAsgn} {v : Nat} (h : a.get v ≠ none) : v
   rw [PAsgn.get_eq, Array.getElem?_eq_none (Nat.le_of_not_lt hv)]
   rfl
 
-theorem p2_zero {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat} (hI : P2Inv a0 a asgn sv)
-    (l : Nat) : (asgnGet asgn (l / 2) == 0) = decide (litValP a (decLit l) = none) := by
-  rw [hI.2.2.1, litValP_decLit]
+theorem mark_zero {a0 a : PAsgn} {g : Nat → UInt8} {sv : List Nat}
+    (hg : ∀ v, g v = enc (a.get v) + (if v ∈ sv then 2 else 0))
+    (hsv : ∀ v, v ∈ sv ↔ (a.get v ≠ none ∧ a0.get v = none))
+    (l : Nat) : (g (l / 2) == 0) = decide (litValP a (decLit l) = none) := by
+  rw [hg, litValP_decLit]
   by_cases hm : l / 2 ∈ sv
-  · have hne := ((hI.2.2.2.2 _).1 hm).1
+  · have hne := ((hsv _).1 hm).1
     simp only [hm, ite_true]
     rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;> simp only [hl] <;>
       cases h : a.get (l / 2) with
@@ -445,12 +448,14 @@ theorem p2_zero {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat} (hI : P2Inv a0
       | none => decide
       | some b => cases b <;> decide
 
-theorem p2_false {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat} (hI : P2Inv a0 a asgn sv)
-    (l : Nat) : (asgnGet asgn (l / 2) == 4 - (l % 2).toUInt8) =
+theorem mark_false {a0 a : PAsgn} {g : Nat → UInt8} {sv : List Nat}
+    (hg : ∀ v, g v = enc (a.get v) + (if v ∈ sv then 2 else 0))
+    (hsv : ∀ v, v ∈ sv ↔ (a.get v ≠ none ∧ a0.get v = none))
+    (l : Nat) : (g (l / 2) == 4 - (l % 2).toUInt8) =
       decide (litValP a (decLit l) = some false ∧ l / 2 ∈ sv) := by
-  rw [hI.2.2.1, litValP_decLit, mod2_toUInt8]
+  rw [hg, litValP_decLit, mod2_toUInt8]
   by_cases hm : l / 2 ∈ sv
-  · have hne := ((hI.2.2.2.2 _).1 hm).1
+  · have hne := ((hsv _).1 hm).1
     simp only [hm, ite_true, and_true]
     rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;> simp only [hl] <;>
       cases h : a.get (l / 2) with
@@ -461,6 +466,15 @@ theorem p2_false {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat} (hI : P2Inv a
       cases a.get (l / 2) with
       | none => decide
       | some b => cases b <;> decide
+
+theorem p2_zero {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat} (hI : P2Inv a0 a asgn sv)
+    (l : Nat) : (asgnGet asgn (l / 2) == 0) = decide (litValP a (decLit l) = none) :=
+  mark_zero hI.2.2.1 hI.2.2.2.2 l
+
+theorem p2_false {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat} (hI : P2Inv a0 a asgn sv)
+    (l : Nat) : (asgnGet asgn (l / 2) == 4 - (l % 2).toUInt8) =
+      decide (litValP a (decLit l) = some false ∧ l / 2 ∈ sv) :=
+  mark_false hI.2.2.1 hI.2.2.2.2 l
 
 theorem mark_val (l : Nat) :
     (l % 2).toUInt8 + 3 = enc (some (litPol (decLit l))) + 2 := by
@@ -675,8 +689,9 @@ theorem rupConflictF_eq (hs : Array FConstr) (n : Nat) (hwf : ∀ c ∈ hs.toLis
     have hcs : ∀ x ∈ cs, FWF x := fun x hx => hwf x (List.mem_cons_of_mem _ hx)
     simp only [List.forIn_cons, Id.run_bind, List.map_cons, propagateRound, propagateConstr,
       fromFConstr_terms, fromFConstr_degree]
-    have h1 := pass1_spec c hR (List.range' 0 c.lits.size) 0 0
-    generalize List.foldl (p1Step c asgn0) ⟨0, 0⟩ (List.range' 0 c.lits.size) = p at h1 ⊢
+    have h1 := pass1_spec c hR.2 (List.range' 0 c.lits.size) 0 0
+    generalize List.foldl (p1Step c (asgnGet asgn0)) ⟨0, 0⟩ (List.range' 0 c.lits.size) = p
+      at h1 ⊢
     have hc' : c.coeffs.size = c.lits.size := hc
     rw [hc']
     generalize hT : List.map (termAt c) (List.range' 0 c.lits.size) = T at h1 ⊢
@@ -718,6 +733,252 @@ theorem rupConflictF_eq (hs : Array FConstr) (n : Nat) (hwf : ∀ c ∈ hs.toLis
         simp only [hgt, ite_false, hfl, Id.run_pure]
         exact ih _ _ hR hcs
 
+/-! ### Hash-map assignment (`rupConflictH`) -/
+
+theorem hGet_insert (m : Std.HashMap Nat UInt8) (v w : Nat) (b : UInt8) :
+    hGet (m.insert v b) w = if v = w then b else hGet m w := by
+  simp only [hGet, Std.HashMap.getD_insert]
+  by_cases h : v = w <;> simp [h]
+
+theorem hGet_empty (w : Nat) : hGet ({} : Std.HashMap Nat UInt8) w = 0 := by
+  simp [hGet]
+
+/-- Loop state of pass 2 of `rupConflictH`. -/
+abbrev P2StateH := Option Bool × Std.HashMap Nat UInt8 × List Nat
+
+/-- Body of pass 2 of `rupConflictH` (as elaborated). -/
+abbrev p2BodyH (c : FConstr) (n slack : Nat) : Nat → P2StateH → Id (ForInStep P2StateH) :=
+  fun i r =>
+    if c.coeffs[i]! > slack then
+      if (hGet r.snd.fst (c.lits[i]! / 2) == 0) = true then
+        pure (ForInStep.yield
+          (if c.lits[i]! / 2 < n then
+            ⟨none, r.snd.fst.insert (c.lits[i]! / 2) ((c.lits[i]! % 2).toUInt8 + 3),
+              c.lits[i]! / 2 :: r.snd.snd⟩
+          else ⟨none, r.snd.fst, r.snd.snd⟩))
+      else if (hGet r.snd.fst (c.lits[i]! / 2) == 4 - (c.lits[i]! % 2).toUInt8) = true then
+        pure (ForInStep.done ⟨some true, r.snd.fst, r.snd.snd⟩)
+      else pure (ForInStep.yield ⟨none, r.snd.fst, r.snd.snd⟩)
+    else pure (ForInStep.yield ⟨none, r.snd.fst, r.snd.snd⟩)
+
+/-- Invariant of pass 2 of `rupConflictH` (as `P2Inv`, with the size `n`). -/
+def P2InvH (n : Nat) (a0 a : PAsgn) (m : Std.HashMap Nat UInt8) (sv : List Nat) : Prop :=
+  a.size = n ∧ sv.Nodup ∧
+    (∀ v, hGet m v = enc (a.get v) + (if v ∈ sv then 2 else 0)) ∧
+    (∀ v, a0.get v ≠ none → a.get v = a0.get v) ∧
+    (∀ v, v ∈ sv ↔ (a.get v ≠ none ∧ a0.get v = none))
+
+theorem p2InvH_set {n : Nat} {a0 a : PAsgn} {m : Std.HashMap Nat UInt8} {sv : List Nat}
+    (hI : P2InvH n a0 a m sv) (l : Nat) (hn : a.get (l / 2) = none) (hv : l / 2 < n) :
+    P2InvH n a0 (a.setLit (decLit l)) (m.insert (l / 2) ((l % 2).toUInt8 + 3))
+      (l / 2 :: sv) := by
+  have hnm : l / 2 ∉ sv := fun hm => ((hI.2.2.2.2 _).1 hm).1 hn
+  have h0 : a0.get (l / 2) = none := by
+    apply Classical.byContradiction
+    intro h'
+    exact h' ((hI.2.2.2.1 _ h') ▸ hn)
+  have hva : l / 2 < a.size := hI.1 ▸ hv
+  refine ⟨?_, List.nodup_cons.2 ⟨hnm, hI.2.1⟩, ?_, ?_, ?_⟩
+  · rw [setLit_size, hI.1]
+  · intro w
+    rw [hGet_insert, setLit_get, decLit_var]
+    by_cases hw : l / 2 = w
+    · subst hw
+      simp only [hva, and_self, ite_true, List.mem_cons_self]
+      exact mark_val l
+    · simp only [hw, false_and, ite_false, List.mem_cons, Ne.symm hw, false_or]
+      exact hI.2.2.1 w
+  · intro w hw
+    rw [setLit_get, decLit_var]
+    have : l / 2 ≠ w := by intro he; subst he; exact hw h0
+    simp only [this, false_and, ite_false]
+    exact hI.2.2.2.1 w hw
+  · intro w
+    rw [setLit_get, decLit_var]
+    by_cases hw : l / 2 = w
+    · subst hw
+      simp [hva, h0]
+    · simp only [hw, false_and, ite_false, List.mem_cons, Ne.symm hw, false_or]
+      exact hI.2.2.2.2 w
+
+theorem p2InvH_set_out {n : Nat} {a0 a : PAsgn} {m : Std.HashMap Nat UInt8} {sv : List Nat}
+    (hI : P2InvH n a0 a m sv) (l : Nat) (hv : ¬ l / 2 < n) :
+    P2InvH n a0 (a.setLit (decLit l)) m sv := by
+  have hg : ∀ w, (a.setLit (decLit l)).get w = a.get w := by
+    intro w
+    rw [setLit_get, decLit_var]
+    have : ¬ (l / 2 = w ∧ l / 2 < a.size) := by rw [hI.1]; omega
+    simp only [this, ite_false]
+  refine ⟨by rw [setLit_size]; exact hI.1, hI.2.1, ?_, ?_, ?_⟩
+  · intro w; rw [hg]; exact hI.2.2.1 w
+  · intro w hw; rw [hg]; exact hI.2.2.2.1 w hw
+  · intro w; rw [hg]; exact hI.2.2.2.2 w
+
+theorem p2BodyH_eq {c : FConstr} {n slack : Nat} {a0 a : PAsgn} {m : Std.HashMap Nat UInt8}
+    {sv : List Nat} (hI : P2InvH n a0 a m sv) (i : Nat) :
+    p2BodyH c n slack i ⟨none, m, sv⟩ =
+      if slack < c.coeffs[i]! then
+        if litValP a (decLit c.lits[i]!) = none then
+          pure (ForInStep.yield
+            (if c.lits[i]! / 2 < n then
+              ⟨none, m.insert (c.lits[i]! / 2) ((c.lits[i]! % 2).toUInt8 + 3),
+                c.lits[i]! / 2 :: sv⟩
+            else ⟨none, m, sv⟩))
+        else if litValP a (decLit c.lits[i]!) = some false ∧ c.lits[i]! / 2 ∈ sv then
+          pure (ForInStep.done ⟨some true, m, sv⟩)
+        else pure (ForInStep.yield ⟨none, m, sv⟩)
+      else pure (ForInStep.yield ⟨none, m, sv⟩) := by
+  simp only [p2BodyH]
+  rw [mark_zero hI.2.2.1 hI.2.2.2.2, mark_false hI.2.2.1 hI.2.2.2.2]
+  by_cases hs : slack < c.coeffs[i]!
+  · simp only [gt_iff_lt, hs, ite_true]
+    by_cases hn : litValP a (decLit c.lits[i]!) = none
+    · simp only [hn, decide_true, ite_true]
+    · simp only [hn, decide_false, Bool.false_eq_true, ite_false]
+      by_cases hm : c.lits[i]! / 2 ∈ sv <;>
+      by_cases hf : litValP a (decLit c.lits[i]!) = some false <;> simp [hm, hf]
+  · simp only [gt_iff_lt, hs, ite_false]
+
+theorem pass2H_spec (c : FConstr) (n slack : Nat) (a0 : PAsgn) :
+    ∀ (L : List Nat) (a : PAsgn) (m : Std.HashMap Nat UInt8) (sv : List Nat),
+    P2InvH n a0 a m sv →
+    match assignLits a (forcedLits a0 slack (L.map (termAt c))) with
+    | none => (Id.run (forIn L (⟨none, m, sv⟩ : P2StateH) (p2BodyH c n slack))).fst = some true
+    | some a' => (Id.run (forIn L (⟨none, m, sv⟩ : P2StateH) (p2BodyH c n slack))).fst = none ∧
+        P2InvH n a0 a' (Id.run (forIn L (⟨none, m, sv⟩ : P2StateH) (p2BodyH c n slack))).snd.fst
+          (Id.run (forIn L (⟨none, m, sv⟩ : P2StateH) (p2BodyH c n slack))).snd.snd := by
+  intro L
+  induction L with
+  | nil =>
+    intro a m sv hI
+    simp only [List.map_nil, forcedLits, assignLits, List.forIn_nil]
+    exact ⟨rfl, hI⟩
+  | cons i is ih =>
+    intro a m sv hI
+    simp only [List.map_cons, termAt, forcedLits, List.forIn_cons, Id.run_bind]
+    rw [p2BodyH_eq hI]
+    by_cases hs : slack < c.coeffs[i]!
+    · by_cases hn : litValP a (decLit c.lits[i]!) = none
+      · have hn' : a.get (c.lits[i]! / 2) = none := (litValP_none_iff _ _).1 hn
+        have h0 : a0.get (c.lits[i]! / 2) = none := by
+          apply Classical.byContradiction
+          intro h'
+          exact h' (hI.2.2.2.1 _ h' ▸ hn')
+        have h0' : litValP a0 (decLit c.lits[i]!) = none := (litValP_none_iff _ _).2 h0
+        simp only [hs, hn, h0', and_self, ite_true, assignLits]
+        by_cases hv : c.lits[i]! / 2 < n
+        · simp only [hv, ite_true, Id.run_pure]
+          exact ih _ _ _ (p2InvH_set hI _ hn' hv)
+        · simp only [hv, ite_false, Id.run_pure]
+          exact ih _ _ _ (p2InvH_set_out hI _ hv)
+      · have hget : a.get (c.lits[i]! / 2) ≠ none := by rwa [litValP_none_iff] at hn
+        by_cases h0 : litValP a0 (decLit c.lits[i]!) = none
+        · have hmem : c.lits[i]! / 2 ∈ sv :=
+            (hI.2.2.2.2 _).2 ⟨hget, (litValP_none_iff _ _).1 h0⟩
+          simp only [hs, h0, hn, hmem, and_self, and_true, ite_true, ite_false, assignLits]
+          cases hv : litValP a (decLit c.lits[i]!) with
+          | none => exact absurd hv hn
+          | some b =>
+            cases b with
+            | false => simp
+            | true =>
+              exact ih a m sv hI
+        · have hmem : c.lits[i]! / 2 ∉ sv := by
+            intro hm
+            exact h0 ((litValP_none_iff _ _).2 ((hI.2.2.2.2 _).1 hm).2)
+          simp only [hs, h0, hn, hmem, and_false, ite_true, ite_false, Id.run_pure]
+          exact ih a m sv hI
+    · simp only [hs, false_and, ite_false, Id.run_pure]
+      exact ih a m sv hI
+
+/-- Removing the marks of pass 2 of `rupConflictH`. -/
+theorem unmarkVarsH_rel : ∀ (sv : List Nat) (m : Std.HashMap Nat UInt8) (a : PAsgn),
+    sv.Nodup → (∀ v, hGet m v = enc (a.get v) + (if v ∈ sv then 2 else 0)) →
+    ∀ v, hGet (unmarkVarsH m sv) v = enc (a.get v)
+  | [], m, a, _, hv => fun v => by rw [unmarkVarsH, hv v]; simp
+  | v :: vs, m, a, hnd, hv => by
+    rw [unmarkVarsH]
+    have hnv : v ∉ vs := (List.nodup_cons.1 hnd).1
+    apply unmarkVarsH_rel vs _ a (List.nodup_cons.1 hnd).2
+    intro w
+    rw [hGet_insert]
+    by_cases hw : v = w
+    · subst hw
+      simp only [ite_true, hnv, ite_false]
+      rw [hv v]
+      simp
+    · simp only [hw, ite_false]
+      rw [hv w]
+      simp [List.mem_cons, Ne.symm hw]
+
+theorem rupConflictH_eq (hs : Array FConstr) (n : Nat) (hwf : ∀ c ∈ hs.toList, FWF c) :
+    rupConflictH hs n =
+      (propagateRound (Array.replicate n none) false (hs.toList.map fromFConstr)).isNone := by
+  simp only [rupConflictH, ← Array.forIn_toList, Std.Legacy.Range.forIn_eq_forIn_range',
+    Std.Legacy.Range.size, ite_pure_yield, pure_bind, Nat.sub_zero, Nat.add_sub_cancel,
+    Nat.div_one, List.forIn_pure_yield_eq_foldl]
+  have hR : (Array.replicate n none : PAsgn).size = n ∧
+      ∀ v, hGet ({} : Std.HashMap Nat UInt8) v =
+        enc (PAsgn.get (Array.replicate n none) v) := by
+    refine ⟨by simp, fun v => ?_⟩
+    rw [hGet_empty, PAsgn.get_eq]
+    simp only [Array.getElem?_replicate]
+    split <;> rfl
+  generalize ({} : Std.HashMap Nat UInt8) = m0 at hR ⊢
+  generalize Array.replicate n none = a0 at hR ⊢
+  generalize hs.toList = L at hwf ⊢
+  simp only [Id.run_bind]
+  induction L generalizing m0 a0 with
+  | nil => simp [propagateRound]
+  | cons c cs ih =>
+    have hc : FWF c := hwf c (List.mem_cons_self ..)
+    have hcs : ∀ x ∈ cs, FWF x := fun x hx => hwf x (List.mem_cons_of_mem _ hx)
+    simp only [List.forIn_cons, Id.run_bind, List.map_cons, propagateRound, propagateConstr,
+      fromFConstr_terms, fromFConstr_degree]
+    have h1 := pass1_spec c hR.2 (List.range' 0 c.lits.size) 0 0
+    generalize List.foldl (p1Step c (hGet m0)) ⟨0, 0⟩ (List.range' 0 c.lits.size) = p
+      at h1 ⊢
+    have hc' : c.coeffs.size = c.lits.size := hc
+    rw [hc']
+    generalize hT : List.map (termAt c) (List.range' 0 c.lits.size) = T at h1 ⊢
+    have hpf : p.fst = activeSum a0 T := by rw [h1.1]; omega
+    rw [hpf]
+    by_cases hlt : activeSum a0 T < c.degree
+    · simp [hlt]
+    · simp only [hlt, ite_false]
+      generalize activeSum a0 T - c.degree = s at h1 ⊢
+      by_cases hgt : p.snd > s
+      · have hne : forcedLits a0 s T ≠ [] := by
+          rcases (h1.2 s).1 hgt with h | h
+          · omega
+          · exact h
+        have h2 := pass2H_spec c n s a0 (List.range' 0 c.lits.size) a0 m0 []
+          ⟨hR.1, List.nodup_nil, fun v => by rw [hR.2 v]; simp, fun _ _ => rfl,
+            fun v => ⟨fun h => by simp at h, fun h => absurd h.2 h.1⟩⟩
+        rw [hT] at h2
+        generalize forIn (List.range' 0 c.lits.size) (⟨none, m0, []⟩ : P2StateH)
+          (p2BodyH c n s) = q at h2 ⊢
+        simp only [hgt, ite_true]
+        cases hfl : forcedLits a0 s T with
+        | nil => exact absurd hfl hne
+        | cons l ls =>
+          rw [hfl] at h2
+          cases hal : assignLits a0 (l :: ls) with
+          | none =>
+            rw [hal] at h2
+            simp [h2]
+          | some a' =>
+            rw [hal] at h2
+            simp only [Id.run_bind, h2.1, Id.run_pure]
+            rw [propagateRound_isNone_ch a' true false]
+            exact ih _ _ ⟨h2.2.1, unmarkVarsH_rel _ _ _ h2.2.2.1 h2.2.2.2.1⟩ hcs
+      · have hfl : forcedLits a0 s T = [] := by
+          apply Classical.byContradiction
+          intro h
+          exact hgt ((h1.2 s).2 (Or.inr h))
+        simp only [hgt, ite_false, hfl, Id.run_pure]
+        exact ih _ _ hR hcs
+
 /-! ### Main theorem -/
 
 /-- The fast RUP check computes the verified one on the decoded constraints. -/
@@ -732,7 +993,9 @@ theorem verifyFRupBool_eq (nf : FConstr) (hints : List PBCatcher.RupHint)
   | some l =>
     have hwf : ∀ c ∈ l.toArray.toList, FWF c := resolveF_wf hnf hdb hints l h
     simp only [Option.map_some]
-    rw [varBoundF_eq _ hwf, rupConflictF_eq _ _ hwf]
+    split
+    · rw [rupConflictF_eq _ _ hwf, varBoundF_eq _ hwf]
+    · rw [rupConflictH_eq _ _ hwf, varBoundF_eq _ hwf]
 
 /-- Refinement: a RUP step accepted by the fast check is accepted by the
 verified check. -/

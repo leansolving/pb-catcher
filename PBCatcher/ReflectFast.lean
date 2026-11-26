@@ -680,6 +680,58 @@ def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
       asgn := unmarkVars asgn setVars
   return false
 
+/-- Value of variable `v` in a hash-map assignment (`0` unassigned). -/
+@[inline] def hGet (asgn : Std.HashMap Nat UInt8) (v : Nat) : UInt8 := asgn.getD v 0
+
+/-- `unmarkVars` for a hash-map assignment. -/
+def unmarkVarsH (asgn : Std.HashMap Nat UInt8) : List Nat → Std.HashMap Nat UInt8
+  | [] => asgn
+  | v :: vs => unmarkVarsH (asgn.insert v (hGet asgn v - 2)) vs
+
+/-- `rupConflictF` with the assignment in a hash map, whose size is the
+number of assigned variables, not the largest variable `n`. -/
+def rupConflictH (hs : Array FConstr) (n : Nat) : Bool := Id.run do
+  let mut asgn : Std.HashMap Nat UInt8 := {}
+  for c in hs do
+    let k := c.lits.size
+    let mut act := 0
+    let mut maxUn := 0
+    for i in [:k] do
+      let l := c.lits[i]!
+      let x := hGet asgn (l / 2)
+      let p := (l % 2).toUInt8
+      if x != 2 - p then
+        let a := c.coeffs[i]!
+        act := act + a
+        if x == 0 && a > maxUn then maxUn := a
+    if act < c.degree then return true
+    let slack := act - c.degree
+    if maxUn > slack then
+      let mut setVars : List Nat := []
+      for i in [:k] do
+        if c.coeffs[i]! > slack then
+          let l := c.lits[i]!
+          let v := l / 2
+          let p := (l % 2).toUInt8
+          let x := hGet asgn v
+          if x == 0 then
+            if v < n then
+              asgn := asgn.insert v (p + 3)
+              setVars := v :: setVars
+          else if x == 4 - p then return true
+      asgn := unmarkVarsH asgn setVars
+  return false
+
+/-- Number of terms of the constraints. -/
+def litCountF (hs : Array FConstr) : Nat := hs.foldl (fun s c => s + c.lits.size) 0
+
+/-- The byte-array assignment of `rupConflictF` is used when the largest
+variable `n` is at most `2^20` or at most `64` times the number of terms;
+otherwise the hash-map assignment of `rupConflictH`, so that a step does not
+allocate and clear `n` bytes for a few far-apart variables. -/
+@[inline] def rupDense (hs : Array FConstr) (n : Nat) : Bool :=
+  n ≤ 1048576 || n ≤ 64 * litCountF hs
+
 /-- Mirrors `resolveHints`: `none` if an id is not in the database. -/
 def rupFHintConstrs (negConstr : FConstr) (hints : List PBCatcher.RupHint)
     (db : Std.HashMap Nat FConstr) : Option (Array FConstr) := Id.run do
@@ -698,7 +750,9 @@ def verifyFRupBool (negConstr : FConstr)
     (_numVars : Nat) : Bool :=
   match rupFHintConstrs negConstr hints db with
   | none => false
-  | some hs => rupConflictF hs (varBoundF hs)
+  | some hs =>
+    let n := varBoundF hs
+    if rupDense hs n then rupConflictF hs n else rupConflictH hs n
 
 /-! ### Step execution -/
 
