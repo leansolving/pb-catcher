@@ -254,18 +254,16 @@ veripb_reflect vc6_php21_cert_bad
 
 -- The size limit on the OPB text of a statement.
 /--
-error: veripb_reflect: the OPB file has 98 bytes, above the limit of 90 bytes for a text in a theorem statement; raise it with `set_option pbcatcher.veripbReflect.maxOPBBytes 98 in`, or use `veripb_reflect_array` (theorem about the parsed constraint array)
+error: veripb_reflect: the OPB file has 98 bytes, above the limit of 90 bytes for a text in a theorem statement; raise it with the argument `(maxOPBBytes := 98)` after the file names, or use `veripb_reflect_array` (theorem about the parsed constraint array)
 -/
 #guard_msgs in
-set_option pbcatcher.veripbReflect.maxOPBBytes 90 in
 veripb_reflect php21_limit_bad
   "PBCatcher/Tests/data/php21.opb"
-  "PBCatcher/Tests/data/php21_kernel.pbp"
+  "PBCatcher/Tests/data/php21_kernel.pbp" (maxOPBBytes := 90)
 
-set_option pbcatcher.veripbReflect.maxOPBBytes 98 in
 veripb_reflect php21_limit_reflect
   "PBCatcher/Tests/data/php21.opb"
-  "PBCatcher/Tests/data/php21_kernel.pbp"
+  "PBCatcher/Tests/data/php21_kernel.pbp" (maxOPBBytes := 98)
 
 -- SAT: a listed solution, and a logged solution.
 veripb_reflect sat3_hint_reflect

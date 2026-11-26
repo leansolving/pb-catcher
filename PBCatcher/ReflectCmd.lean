@@ -250,20 +250,21 @@ elab "veripb_reflect_array " n:ident
 
 /-! ## `veripb_reflect`: theorems about the OPB text -/
 
-/-- The default limit (16 MB) of `veripb_reflect` on the OPB text. The cost of
-the text form grows linearly and stays small (measured on a laptop, against
-0.5 s for the import alone: 1 MB 0.5 s, 10 MB 1.0 s, 100 MB 7.7 s and 3.5 GB of
-memory; the kernel check of the theorem takes milliseconds), but the `.olean`
-of the module grows by the size of the text, and the statement carries it.
-The limit covers the OPB files of this repository (at most 163 kB) and 776
-of the 875 linear PB24 competition instances. -/
-register_option pbcatcher.veripbReflect.maxOPBBytes : Nat := {
-  defValue := 16000000
-  descr := "veripb_reflect: the largest OPB file, in bytes, whose text is put \
-    into a theorem statement; a larger file is refused (raise this option, or \
-    use veripb_reflect_array, which states the theorem about the parsed \
-    constraint array)"
-}
+/-- The default limit (16 MB) of `veripb_reflect` on the OPB text: the largest OPB
+file, in bytes, whose text is put into a theorem statement; a larger file is
+refused (pass a larger limit with the argument `(maxOPBBytes := n)`, or use
+`veripb_reflect_array`, which states the theorem about the parsed constraint
+array). The cost of the text form grows linearly and stays small (measured on a
+laptop, against 0.5 s for the import alone: 1 MB 0.5 s, 10 MB 1.0 s, 100 MB
+7.7 s and 3.5 GB of memory; the kernel check of the theorem takes milliseconds),
+but the `.olean` of the module grows by the size of the text, and the statement
+carries it. The limit covers the OPB files of this repository (at most 163 kB)
+and 776 of the 875 linear PB24 competition instances. -/
+def defaultMaxOPBBytes : Nat := 16000000
+
+/-- The optional trailing argument of `veripb_reflect` that sets the size limit on
+the OPB text in bytes (default `defaultMaxOPBBytes`). -/
+syntax maxOPBBytesArg := "(" &"maxOPBBytes" " := " num ")"
 
 /-- `Expr` of a text claim. -/
 def mkTextClaimExpr : TextClaim → Expr
@@ -335,22 +336,28 @@ which parse the text and run the fast checker, and the kernel-checked
 soundness theorem `Fast.checkOPBBoolFast_sound` or
 `Fast.checkOPBClaimBoolFast_sound` (`PBCatcher/ReflectText.lean`) applied to
 that axiom. The certificate text appears only in the proof term. Files above
-`pbcatcher.veripbReflect.maxOPBBytes` bytes (default 16,000,000) are
-refused, since the text becomes part of the statement and of the `.olean`;
-the command does not fall back to `veripb_reflect_array`, because that would
-change the statement without the user asking for it. -/
+`defaultMaxOPBBytes` bytes (16,000,000) are refused, since the text becomes part
+of the statement and of the `.olean`; the optional trailing argument
+`(maxOPBBytes := n)` sets another limit:
+`veripb_reflect name "file.opb" "proof.pbp" (maxOPBBytes := 20000000)`. The
+command does not fall back to `veripb_reflect_array`, because that would change
+the statement without the user asking for it. -/
 elab "veripb_reflect " n:ident
-    ppSpace opbFile:str ppSpace proofFile:str : command => do
+    ppSpace opbFile:str ppSpace proofFile:str lim:(maxOPBBytesArg)? : command => do
   let name := (← getCurrNamespace) ++ n.getId
   let opbPath := opbFile.getString
   let proofPath := proofFile.getString
-  let limit := pbcatcher.veripbReflect.maxOPBBytes.get (← getOptions)
+  let limit ← match lim with
+    | none => pure defaultMaxOPBBytes
+    | some arg => match arg with
+      | `(maxOPBBytesArg| (maxOPBBytes := $k:num)) => pure k.getNat
+      | _ => throwUnsupportedSyntax
   liftTermElabM do
     let opbStr ← IO.FS.readFile (System.FilePath.mk opbPath)
     if opbStr.utf8ByteSize > limit then
       throwError "veripb_reflect: the OPB file has {opbStr.utf8ByteSize} bytes, above the \
-        limit of {limit} bytes for a text in a theorem statement; raise it with \
-        `set_option pbcatcher.veripbReflect.maxOPBBytes {opbStr.utf8ByteSize} in`, or use \
+        limit of {limit} bytes for a text in a theorem statement; raise it with the \
+        argument `(maxOPBBytes := {opbStr.utf8ByteSize})` after the file names, or use \
         `veripb_reflect_array` (theorem about the parsed constraint array)"
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let inst ← match PBCatcher.parseOPBNamed opbStr with

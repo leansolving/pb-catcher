@@ -16,9 +16,9 @@
 # The axiom audit reads the declarations of the project as they are stored in
 # the .olean files; it does not check that the kernel accepted them (a theorem
 # added with `set_option debug.skipKernelTC true` or `addDeclWithoutChecking` is
-# stored like any other). This script checks that the Lean kernel accepts each
-# stored declaration of the project other than `unsafe` and `partial` ones,
-# which leanchecker skips: for each module it runs `leanchecker -v MODULE` in its
+# stored like any other). This script rejects stored declarations of the
+# project that the Lean kernel does not accept (other than `unsafe` and `partial`
+# ones, which leanchecker skips): for each module it runs `leanchecker -v MODULE` in its
 # own process, one module after the other, with LEAN_PATH set to the directory
 # of .olean files (leanchecker adds the toolchain's lib/lean). leanchecker loads
 # the imports of the module from their .olean files and sends every declaration
@@ -69,6 +69,7 @@ cd "$(dirname "$0")/.." || exit 2
 LIST=${LIST:-$PWD/.lake/build/audit_project_modules.txt}
 LIBDIR=${LIBDIR:-$PWD/.lake/build/lib/lean}
 LOGDIR=${LOGDIR:-$PWD/.lake/replay}
+LIBDIR=${LIBDIR%/}
 TIMEOUT=${REPLAY_TIMEOUT:-1800}
 ROOT=PBCatcher
 
@@ -91,23 +92,30 @@ fail() {
   echo "replay: FAIL: $*"
   status=1
 }
-
-# The modules of the .olean files under LIBDIR.
-if ! find "$LIBDIR" -name '*.olean' > "$LOGDIR/oleans_raw.txt"; then
-  echo "replay: find failed on $LIBDIR" >&2
+fatal() {
+  echo "replay: $*" >&2
   exit 2
-fi
-sed -e "s|^$LIBDIR/||" -e 's|\.olean$||' -e 's|/|.|g' "$LOGDIR/oleans_raw.txt" |
-  LC_ALL=C sort > "$LOGDIR/oleans.txt"
+}
+# grep_ok STATUS: grep's exit status 0 (match) or 1 (no match) is fine, any other is fatal.
+grep_ok() {
+  [ "$1" -le 1 ] || fatal "grep failed (status $1)"
+}
+
+# The modules of the .olean files under LIBDIR, enumerated relative to LIBDIR
+# (no directory name enters a pattern), one status-checked stage at a time.
+(cd "$LIBDIR" && find . -name '*.olean') > "$LOGDIR/oleans_raw.txt" || fatal "find failed on $LIBDIR"
+sed -e 's|^\./||' -e 's|\.olean$||' -e 's|/|.|g' "$LOGDIR/oleans_raw.txt" > "$LOGDIR/oleans_names.txt" ||
+  fatal "sed failed"
+LC_ALL=C sort "$LOGDIR/oleans_names.txt" > "$LOGDIR/oleans.txt" || fatal "sort failed"
 grep -E '^(PBCatcher|PBCatcher\..+|PBCatcherKernel)$' "$LOGDIR/oleans.txt" > "$LOGDIR/oleans_project.txt"
+grep_ok $?
 grep -v -E '^(PBCatcher|PBCatcher\..+|PBCatcherKernel|AxiomAudit)$' "$LOGDIR/oleans.txt" > "$LOGDIR/oleans_other.txt"
-LC_ALL=C sort -u "$LIST" > "$LOGDIR/listed.txt"
+grep_ok $?
+LC_ALL=C sort -u "$LIST" > "$LOGDIR/listed.txt" || fatal "sort failed on $LIST"
 
 # Module-system part files, which leanchecker replays in place of the .olean.
-if ! find "$LIBDIR" \( -name '*.olean.server' -o -name '*.olean.private' \) > "$LOGDIR/parts.txt"; then
-  echo "replay: find failed on $LIBDIR" >&2
-  exit 2
-fi
+(cd "$LIBDIR" && find . \( -name '*.olean.server' -o -name '*.olean.private' \)) > "$LOGDIR/parts.txt" ||
+  fatal "find failed on $LIBDIR"
 if [ -s "$LOGDIR/parts.txt" ]; then
   fail "module-system part files, which leanchecker would replay in place of the .olean (the project has none):"
   sed 's/^/    /' "$LOGDIR/parts.txt"
@@ -119,10 +127,16 @@ if ! diff "$LOGDIR/listed.txt" "$LOGDIR/oleans_project.txt" > "$LOGDIR/listed_vs
   fail "the modules listed by the audit (<) differ from the project .olean files (>):"
   sed 's/^/    /' "$LOGDIR/listed_vs_oleans.diff"
 fi
-if ! grep -qx "$ROOT" "$LOGDIR/listed.txt"; then
+grep -Fqx "$ROOT" "$LOGDIR/listed.txt"
+gs=$?
+grep_ok "$gs"
+if [ "$gs" -ne 0 ]; then
   fail "the root module $ROOT is not in $LIST"
 fi
-if ! grep -qx AxiomAudit "$LOGDIR/oleans.txt"; then
+grep -Fqx AxiomAudit "$LOGDIR/oleans.txt"
+gs=$?
+grep_ok "$gs"
+if [ "$gs" -ne 0 ]; then
   fail "no .olean of AxiomAudit under $LIBDIR"
 fi
 
@@ -138,7 +152,9 @@ replay_one() {
   t1=$(date +%s)
   echo "$m exit=$code $((t1 - t0))s"
   sel=$(grep -c '^replaying ' "$LOGDIR/$m.out")
-  own=$(grep -cx "replaying $m" "$LOGDIR/$m.out")
+  grep_ok $?
+  own=$(grep -Fxc "replaying $m" "$LOGDIR/$m.out")
+  grep_ok $?
   if [ "$code" -eq 124 ]; then
     fail "leanchecker $m timed out after ${TIMEOUT}s"
   elif [ "$code" -ne 0 ]; then

@@ -67,10 +67,9 @@ The module also holds the other decision functions of the audit, so that
   the form that Lean generates for inductive types (the audit checks each
   pair `T.ctorIdx`, `T.ctorIdx._impl` against the generator's terms), and none
   may carry `@[extern]`; the attributes are tested independently;
-* `moduleInitEntries`, `initEntryDefect?`, `initDefect?`: every `@[init]` and
-  `@[builtin_init]` entry that a project module stores (the root included, both
-  attributes, `.olean` and IR data) must be for a constant of that module and
-  have the form that `register_option` generates.
+* `moduleInitEntries`, `initEntryDefect?`: no project module (the root
+  included) may store an `@[init]` or `@[builtin_init]` entry (both attributes,
+  `.olean` and IR data).
 
 The names are written with single backticks so that this module does not
 import the project; `missingNames` reports any that the environment lacks.
@@ -84,6 +83,9 @@ with `leanchecker`.
 namespace PBCatcher.AxiomAudit
 
 open Lean
+
+/-- The standard axioms that every project constant may depend on. -/
+def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 /-- The fast checker entry points with their arity. A native axiom
 `f a₁ … aₙ = true` with `(f, n)` in this list is accepted. -/
@@ -147,8 +149,10 @@ def strictTheorems : List Name :=
    `PBCatcher.Reflect.impCostSum_eq_tr]
 
 /-- The list normalizer and the proof-side definition that calls it. Compiled
-code may call them only from themselves and their compiler-generated
-auxiliaries (`normExempt`). -/
+code may call them only from themselves and from constants whose names extend
+theirs by components that start with `_` (`normExempt`; a naming rule, the form
+of the names the compiler gives auxiliaries, not a proof that the compiler
+generated them). -/
 def normalizerConsts : List Name :=
   [`PBCatcher.normalizeConstr, `PBCatcher.normalizeConstr.go, `PBCatcher.NormRefine.R]
 
@@ -275,6 +279,11 @@ or `<thm>._native.native_decide.ax_N`. -/
 def isNative (ax : Name) : Bool :=
   ax.components.contains `_native
 
+/-- `ax` is a standard axiom or has the name form of a native axiom (`isNative`; the
+classification of native axioms is separate). -/
+def isAllowedAxiom (ax : Name) : Bool :=
+  standardAxioms.contains ax || isNative ax
+
 /-- `some e` if `ty` is syntactically `@Eq Bool e true`. -/
 def eqBoolTrue? (ty : Expr) : Option Expr :=
   if ty.isAppOfArity ``Eq 3 && ty.appFn!.appFn!.appArg!.isConstOf ``Bool &&
@@ -336,7 +345,9 @@ def reachesChecker (env : Environment) (roots : Array Name) : Option (List Name)
 
 /-- The two accepted forms of a native axiom. -/
 inductive NativeKind where
-  /-- `Fast.checkProofBoolFast … = true` or `Fast.checkProofClaimBoolFast … = true`. -/
+  /-- `f … = true` for a fast checker entry point `f` (`fastCheckers`):
+  `Fast.checkProofBoolFast`, `Fast.checkProofClaimBoolFast`, or on the OPB text
+  `Fast.checkOPBBoolFast` and `Fast.checkOPBClaimBoolFast`. -/
   | fast
   /-- `decide p = true` whose term does not reach the checker. -/
   | decide
@@ -365,11 +376,11 @@ def nativeAxiomsOf (c : Name) : CoreM (Array Name) := do
 
 /-- Rerun the evaluation that a native axiom of type `ty` asserts: `true` if
 `ty` is `@Eq Bool e true` and `Lean.Meta.nativeEqTrue` evaluates `e` to
-`true` now. The evaluation runs the same compiled code as the command that
-recorded the axiom (the precompiled checker library must be loaded with
-`--load-dynlib`), so it adds evidence that the evaluation took place, and it
-does not remove the compiler from the trusted base. The axiom that the rerun
-records is discarded. -/
+`true` now. The evaluation uses the currently loaded checker code (the
+precompiled checker library must be loaded with `--load-dynlib`); it does not
+remove the compiler from the trusted base, and a hand-written axiom of an
+accepted type whose evaluation is true is not told apart from one that
+`nativeEqTrue` recorded. The axiom that the rerun records is discarded. -/
 def reevaluates (ty : Expr) : MetaM Bool := do
   let some e := eqBoolTrue? ty | return false
   withoutModifyingEnv do
@@ -449,6 +460,27 @@ def csimpUnlisted (env : Environment) (recorded : NameSet) (cs : Array Name)
   let cands := cs.filter (csimpCandidate env recorded)
   (cands, cands.filter fun c => (theoremDefect? env c).isSome || !strict.contains c)
 
+/-- The theorem names of the `@[csimp]` entries (global and scoped) that module `idx`
+of `env` stores, whichever module declares the theorem: a module may add `@[csimp]` to a
+theorem of another module, for example of the toolchain. -/
+def moduleCSimpEntries (env : Environment) (idx : Nat) : Array Name :=
+  (Compiler.CSimp.ext.ext.getModuleEntries env idx).map fun
+    | .global e => e.thmName
+    | .scoped _ e => e.thmName
+
+/-- The theorem names of the `@[csimp]` entries (global and scoped) that the current
+module of `env` adds (for the self-test). -/
+def currentCSimpEntries (env : Environment) : Array Name :=
+  ((Compiler.CSimp.ext.ext.getState env).newEntries.map fun
+    | .global e => e.thmName
+    | .scoped _ e => e.thmName).toArray
+
+/-- `none` if the `@[csimp]` entry for theorem `thm` that a project module stores is
+accepted: `thm` is in `strict` (by default `strictTheorems`); else the reason. -/
+def csimpEntryDefect? (thm : Name) (strict : List Name := strictTheorems) : Option String :=
+  if strict.contains thm then none
+  else some s!"a @[csimp] entry for {thm}, which is not in the strict list"
+
 /-- The theorem-kind failures of the audit, as messages (empty means accept): every
 name of `strict` (by default `strictTheorems`) that is not a theorem
 (`strictDefects`) and every `@[csimp]` candidate among `cs` that is not a theorem
@@ -462,15 +494,17 @@ def kindFailures (env : Environment) (recorded : NameSet) (cs : Array Name)
   cands.filterMap fun c =>
     (theoremDefect? env c).map fun k => s!"@[csimp] candidate {c} is not a theorem ({k})"
 
-/-- `n` extends `base` by compiler-generated components only (each starts
-with `_`, such as `_redArg`, `_closed_0`, `_lam_1`, or is numeric). -/
+/-- `n` extends `base` by components that each start with `_` (such as `_redArg`,
+`_closed_0`, `_lam_1`, the form of the names the compiler gives auxiliaries) or are
+numeric. A naming rule: it does not show that the compiler generated `n`. -/
 def internalSuffix (base n : Name) : Bool :=
   base.isPrefixOf n && n != base &&
     (n.components.drop base.components.length).all fun
       | .str _ s => s.startsWith "_"
       | _ => true
 
-/-- `n` is one of `normalizerConsts` or a compiler-generated auxiliary of one. -/
+/-- `n` is one of `normalizerConsts` or extends one of them by such components
+(`internalSuffix`; name-based). -/
 def normExempt (n : Name) : Bool :=
   normalizerConsts.any fun b => n == b || internalSuffix b n
 
@@ -527,10 +561,13 @@ def scanNormalizer (env : Environment) : NormScan := Id.run do
 inductive ImplAttr where
   | implementedBy (target : Name)
   | extern
+  /-- `@[export sym]`: the constant's compiled code is also available under the C symbol
+  `sym`. -/
+  | export (sym : Name)
   deriving BEq, Repr
 
-/-- The `@[implemented_by]` and `@[extern]` attributes of `c`, each tested on its own (a
-constant may carry both; the audit counts each). `@[init]` and `@[builtin_init]` are
+/-- The `@[implemented_by]`, `@[extern]` and `@[export]` attributes of `c`, each tested on
+its own (a constant may carry several; the audit counts each). `@[init]` and `@[builtin_init]` are
 not looked up per constant, since a constant may carry both and a module may store an
 entry for a constant of another module: the audit reads every entry that a module
 stores (`moduleInitEntries`, `initEntryDefect?`). -/
@@ -538,29 +575,31 @@ def nativeImplAttrs (env : Environment) (c : Name) : Array ImplAttr :=
   (match Compiler.getImplementedBy? env c with
     | some t => #[ImplAttr.implementedBy t]
     | none => #[]) ++
-  (if isExtern env c then #[ImplAttr.extern] else #[])
+  (if isExtern env c then #[ImplAttr.extern] else #[]) ++
+  (match getExportNameFor? env c with
+    | some sym => #[ImplAttr.export sym]
+    | none => #[])
 
-/-- `none` if `@[init fn] c` has the form that `register_option` generates, else the
-reason for rejecting it: `c` is a safe `opaque` constant of type `Lean.Option α` (the
-kernel does not unfold it, so no theorem depends on its value), and `fn` is a safe
-definition whose value is `Lean.Option.register` applied to its five arguments (it
-returns the name and the default value of its arguments, the same value in every
-process). Any other `@[init]` or `@[builtin_init]` is rejected, in particular one on a
-definition (compiled code in an importing module reads the value that `fn` returns,
-the kernel the definition's value) and an initializer of type `IO Unit` (`fn`
-anonymous). -/
-def initDefect? (env : Environment) (c fn : Name) : Option String :=
-  if fn.isAnonymous then some "an initializer of type IO Unit"
-  else match env.find? c, env.find? fn with
-    | some (.opaqueInfo ci), some (.defnInfo fi) =>
-      if ci.isUnsafe then some "the constant is an unsafe opaque"
-      else if !ci.type.isAppOfArity ``Lean.Option 1 then some "the constant's type is not Lean.Option _"
-      else if fi.safety != .safe then some "the initialization function is not safe"
-      else if !fi.value.isAppOfArity ``Lean.Option.register 5 then
-        some "the initialization function is not an application of Lean.Option.register"
-      else none
-    | some (.opaqueInfo _), _ => some "the initialization function is not a definition"
-    | _, _ => some "the constant is not an opaque"
+/-- `none` unless `c` is named `base._unsafe_rec` (`Compiler.isUnsafeRecName?`), the name
+under which the compiler looks for the code of `base` before it uses `base` itself
+(`getDeclInfo?` in `Lean/Compiler/LCNF/ToDecl.lean`); then the reason for rejecting it,
+unless `c` is a definition with safety `partial` and `base` exists, the kind that Lean
+4.36 generates for recursive and `partial` definitions. A hand-written `unsafe def` or a
+non-recursive `partial def` under that name (which Lean adds as a safe definition)
+replaces the compiled code of a total `base` without `@[implemented_by]`
+(`proflogs/review/g9/scratch_R4/`). The rule is by name and kind; it does not compare
+the code of `c` with `base`. -/
+def unsafeRecDefect? (env : Environment) (c : Name) : Option String :=
+  match Compiler.isUnsafeRecName? c with
+  | none => none
+  | some base =>
+    if !env.contains base then some s!"{c} has no base constant {base}"
+    else match env.find? c with
+      | some (.defnInfo i) =>
+        if i.safety == .partial then none
+        else some s!"{c} is a {constKind (.defnInfo i)}, not a partial definition"
+      | some info => some s!"{c} is a {constKind info}, not a partial definition"
+      | none => some s!"{c} is missing from the environment"
 
 /-- The initialization entries `(decl, fn)` that module `idx` of `env` stores for the
 `init` and the `builtin_init` attribute, from its `.olean` data and its IR data
@@ -568,31 +607,60 @@ def initDefect? (env : Environment) (c fn : Name) : Option String :=
 both), without duplicates. A constant may have an entry of each attribute, and a
 module may store an entry for a constant of another module. `fn` is anonymous for an
 initializer of type `IO Unit` (`isIOUnitRegularInitFn`, `isIOUnitBuiltinInitFn`). -/
-def moduleInitEntries (env : Environment) (idx : Nat) : Array (Name × Name) := Id.run do
+def moduleInitEntries (env : Environment) (idx : Nat) : Array (Name × Name × Bool) := Id.run do
   let mut out := #[]
-  for attr in [regularInitAttr, builtinInitAttr] do
-    for e in attr.ext.getModuleEntries env idx ++ attr.ext.getModuleIREntries env idx do
-      unless out.contains e do out := out.push e
+  for (attr, builtin) in [(regularInitAttr, false), (builtinInitAttr, true)] do
+    for (d, fn) in attr.ext.getModuleEntries env idx ++ attr.ext.getModuleIREntries env idx do
+      unless out.contains (d, fn, builtin) do out := out.push (d, fn, builtin)
   return out
 
-/-- The initialization entries `(decl, fn)` of the current module of `env`, for the
-`init` and the `builtin_init` attribute (for the self-test). -/
-def currentInitEntries (env : Environment) : Array (Name × Name) := Id.run do
+/-- The initialization entries `(decl, fn, builtin)` of the current module of `env`, for
+the `init` and the `builtin_init` attribute (for the self-test). -/
+def currentInitEntries (env : Environment) : Array (Name × Name × Bool) := Id.run do
   let mut out := #[]
-  for attr in [regularInitAttr, builtinInitAttr] do
-    for e in (attr.ext.getState env).2.toList do
-      unless out.contains e do out := out.push e
+  for (attr, builtin) in [(regularInitAttr, false), (builtinInitAttr, true)] do
+    for (d, fn) in (attr.ext.getState env).2.toList do
+      unless out.contains (d, fn, builtin) do out := out.push (d, fn, builtin)
   return out
 
-/-- `none` if the initialization entry `(decl, fn)` that module `owner` stores (`none`:
-the current module) is accepted, else the reason: `decl` is declared in `owner`, and
-`initDefect? env decl fn` accepts the pair. `scripts/Axioms.lean` applies it to every
-entry of every project module, the root included. -/
-def initEntryDefect? (env : Environment) (owner : Option Nat) (decl fn : Name) :
-    Option String :=
-  if (env.getModuleIdxFor? decl).map ModuleIdx.toNat != owner then
-    some s!"an entry for {decl}, which the module that stores the entry does not declare"
-  else initDefect? env decl fn
+/-- The reason for rejecting the initialization entry `(decl, fn)` of a project module
+(`builtin`: an `@[builtin_init]` entry). Every `@[init]` and `@[builtin_init]` entry is
+rejected, those of type `IO Unit` (`fn` anonymous) included: with `@[init f]` on a
+definition, compiled code in an importing module reads the value that `f` returns
+instead of the definition's value, and an initializer runs arbitrary code at import.
+`scripts/Axioms.lean` applies it to every entry of every project module, the root
+included. The result is an `Option` so that a scratch copy can disable the check. -/
+def initEntryDefect? (decl fn : Name) (builtin : Bool) : Option String :=
+  let attr := if builtin then "@[builtin_init]" else "@[init]"
+  some (if fn.isAnonymous then s!"{attr} entry for {decl}, an initializer of type IO Unit"
+    else s!"{attr} entry for {decl} with the initialization function {fn}")
+
+/-- `none` if the project axiom `c` may stay: its name has the form of a native axiom
+(`isNative`); `scripts/Axioms.lean` then adds it to the native axioms that are
+classified (`classifyNative`) and re-evaluated, used by a theorem or not. Else the
+reason. -/
+def projectAxiomDefect? (c : Name) : Option String :=
+  if isNative c then none else some s!"{c} is a project axiom that is not a native axiom"
+
+/-- For the safe definitions and safe `opaque` constants among `cs`, the pairs
+(constant, axiom) of `collectAxioms` with an axiom that `isAllowed` rejects, and the
+native axioms they depend on. -/
+def defAxiomDefects (cs : Array Name) (isAllowed : Name → Bool) :
+    CoreM (Array (Name × Name) × Array Name) := do
+  let env ← getEnv
+  let mut bad := #[]
+  let mut natives := #[]
+  for c in cs do
+    let scan : Bool := match env.find? c with
+      | some (.defnInfo i) => i.safety == .safe
+      | some (.opaqueInfo i) => !i.isUnsafe
+      | _ => false
+    if scan then
+      for ax in ← collectAxioms c do
+        if isNative ax then
+          unless natives.contains ax do natives := natives.push ax
+        unless isAllowed ax do bad := bad.push (c, ax)
+  return (bad, natives)
 
 /-! ### Constructor-index functions generated by Lean
 

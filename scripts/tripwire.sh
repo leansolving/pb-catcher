@@ -2,23 +2,29 @@
 # Grep tripwire over the project sources for meta code that can change the
 # environment, compiler state or kernel checking: run_meta, run_cmd, run_elab,
 # modifyEnv, setEnv, initialize, builtin_initialize, @[init, [init,
-# builtin_init, ", init ", @[export, skipKernelTC, addDeclWithoutChecking, and
-# "unsafe " (with a space).
+# builtin_init, ", init ", @[export, [export, ", export ", "[implemented_by ",
+# ", implemented_by ", "[extern ", ", extern ", register_option,
+# register_builtin_option, skipKernelTC, addDeclWithoutChecking, and "unsafe "
+# (with a space). The implemented_by and
+# extern patterns end with a space, since the doc comments of the project name
+# `@[implemented_by]` and `@[extern]`; `@[extern]` without arguments is not seen.
 #
 #     scripts/tripwire.sh
 #
 # Scans the .lean files under PBCatcher/ and the root files PBCatcher.lean and
 # PBCatcherKernel.lean (not scripts/). It detects a first use of a pattern,
 # written out in the source; it is not a guarantee: it does not see macros that
-# expand to one (register_option expands to initialize), spellings that the
-# patterns miss, or code built at elaboration time. The checks are the
+# expand to one (other than register_option and register_builtin_option, which
+# are patterns), spellings that the patterns miss, or code built at elaboration
+# time. The checks are the
 # axiom audit scripts/Axioms.lean and the kernel replay scripts/replay.sh; a hit
 # here asks for a review of the new code (and an update of this script).
 #
 # Positive controls: every pattern must hit scripts/fixtures/tripwire_positive.txt
 # through the same scan, and the scan must see the project sources (the word
-# "theorem" occurs in them). Exit 1 on a hit, a missed positive control or a
-# grep error. Output files: .lake/tripwire/ (overwritten on each run).
+# "theorem" occurs in them). Exit 1 on a hit or a missed positive control;
+# exit 2 if find or grep fails. Output files: .lake/tripwire/ (overwritten on
+# each run).
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -27,12 +33,18 @@ OUT=.lake/tripwire
 FIXTURE=scripts/fixtures/tripwire_positive.txt
 mkdir -p "$OUT" || exit 2
 
-find PBCatcher -name '*.lean' -type f > "$OUT/files.txt"
-printf '%s\n' PBCatcher.lean PBCatcherKernel.lean >> "$OUT/files.txt"
-printf '%s\n' "$FIXTURE" > "$OUT/fixture.txt"
+# NUL-delimited file lists
+if ! find PBCatcher -name '*.lean' -type f -print0 > "$OUT/files0"; then
+  echo "tripwire: find failed" >&2
+  exit 2
+fi
+printf '%s\0' PBCatcher.lean PBCatcherKernel.lean >> "$OUT/files0"
+printf '%s\0' "$FIXTURE" > "$OUT/fixture0"
 printf '%s\n' run_meta run_cmd run_elab modifyEnv setEnv initialize \
   builtin_initialize '@[init' '[init' builtin_init ', init ' '@[export' \
-  skipKernelTC addDeclWithoutChecking 'unsafe ' > "$OUT/patterns.txt"
+  '[export' ', export ' '[implemented_by ' ', implemented_by ' '[extern ' \
+  ', extern ' register_option register_builtin_option skipKernelTC \
+  addDeclWithoutChecking 'unsafe ' > "$OUT/patterns.txt"
 
 status=0
 fail() {
@@ -40,15 +52,23 @@ fail() {
   status=1
 }
 
-# scan LIST PATTERN HITS: the lines of the files named in LIST that contain the
-# fixed string PATTERN; grep errors go to $OUT/errors.txt.
+# scan LIST PATTERN HITS: the lines of the files named in the NUL-delimited LIST
+# that contain the fixed string PATTERN. grep exits 0 (match) or 1 (no match) on
+# success; any other status of a grep call, or of xargs, ends the run with exit 2.
 scan() {
-  xargs grep -H -n -F -e "$2" -- < "$1" > "$3" 2>> "$OUT/errors.txt"
+  xargs -0 sh -c 'p=$1; shift; grep -H -n -F -e "$p" -- "$@"; s=$?; [ "$s" -le 1 ] || exit 2' \
+    tripwire "$2" < "$1" > "$3" 2>> "$OUT/errors.txt"
+  st=$?
+  if [ "$st" -ne 0 ]; then
+    echo "tripwire: grep failed on '$2' (xargs status $st):" >&2
+    sed 's/^/    /' "$OUT/errors.txt" >&2
+    exit 2
+  fi
 }
 
 : > "$OUT/errors.txt"
-nfiles=$(wc -l < "$OUT/files.txt" | tr -d ' ')
-scan "$OUT/files.txt" 'theorem' "$OUT/theorem_hits.txt"
+nfiles=$(tr -cd '\000' < "$OUT/files0" | wc -c | tr -d ' ')
+scan "$OUT/files0" 'theorem' "$OUT/theorem_hits.txt"
 ntheorem=$(wc -l < "$OUT/theorem_hits.txt" | tr -d ' ')
 echo "tripwire: $nfiles project files, $ntheorem lines with 'theorem' (data control)"
 if [ "$ntheorem" -eq 0 ]; then
@@ -56,8 +76,8 @@ if [ "$ntheorem" -eq 0 ]; then
 fi
 
 while IFS= read -r p; do
-  scan "$OUT/files.txt" "$p" "$OUT/hits.txt"
-  scan "$OUT/fixture.txt" "$p" "$OUT/fixture_hits.txt"
+  scan "$OUT/files0" "$p" "$OUT/hits.txt"
+  scan "$OUT/fixture0" "$p" "$OUT/fixture_hits.txt"
   n=$(wc -l < "$OUT/hits.txt" | tr -d ' ')
   f=$(wc -l < "$OUT/fixture_hits.txt" | tr -d ' ')
   echo "tripwire: '$p': $n hits in the project, $f in the positive control"

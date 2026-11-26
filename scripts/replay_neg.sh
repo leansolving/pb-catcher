@@ -24,15 +24,15 @@
 # and requires exit exactly 1 with a kernel type mismatch for the forged
 # declaration (exit 139 or any other code fails the control), and reports what
 # leanchecker alone says on the planted directory. Exit 0: every control as
-# expected; exit 1 otherwise; exit 2: setup error. The files in
-# .lake/replay_neg are overwritten on each run; replay.sh writes its output for
+# expected; exit 1 otherwise; exit 2: setup error. The output directory is
+# .lake/replay_neg, deleted and created anew on each run (or a fresh subdirectory
+# of $REPLAY_NEG_OUT, which is not deleted); replay.sh writes its output for
 # the fixture directories to .lake/replay_neg/log_<case>/ (REPLAY_LOGDIR), so
 # .lake/replay/ keeps the output of the project replay.
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
 
-OUT=.lake/replay_neg
 NEG=scripts/fixtures/ReplayNegFixture.lean
 POS=scripts/fixtures/ReplayPosFixture.lean
 FORGED=ReplayNegFixture.forged
@@ -42,6 +42,16 @@ if ! command -v timeout > /dev/null 2>&1; then
   echo "replay_neg: the command 'timeout' is missing (GNU coreutils)" >&2
   exit 2
 fi
+# Start from an empty output directory. The default is deleted and created anew; a
+# directory given by the caller (REPLAY_NEG_OUT) is not deleted: the run uses a fresh
+# subdirectory of it.
+if [ -n "${REPLAY_NEG_OUT:-}" ]; then
+  mkdir -p "$REPLAY_NEG_OUT" || exit 2
+  OUT=$(mktemp -d "$REPLAY_NEG_OUT/run.XXXXXX") || exit 2
+else
+  OUT=.lake/replay_neg
+  rm -rf .lake/replay_neg || exit 2
+fi
 for d in forged planted honest; do
   mkdir -p "$OUT/$d/PBCatcher" || exit 2
 done
@@ -50,6 +60,16 @@ status=0
 fail() {
   echo "replay_neg: FAIL: $*"
   status=1
+}
+# has FILE STRING: FILE contains the fixed string STRING; a grep error is fatal.
+has() {
+  grep -Fq -e "$2" "$1"
+  gs=$?
+  if [ "$gs" -gt 1 ]; then
+    echo "replay_neg: grep failed on $1 (status $gs)" >&2
+    exit 2
+  fi
+  return "$gs"
 }
 
 # compile SOURCE OLEAN LOG: compile a fixture to an .olean file.
@@ -65,8 +85,8 @@ compile() {
 }
 
 compile "$NEG" "$OUT/forged/PBCatcher/ReplayNegFixture.olean" "$OUT/compile_neg.out"
-if ! grep -q "fixture: $FORGED is a theorem, axioms \[\]" "$OUT/compile_neg.out" ||
-   ! grep -q "fixture: ReplayNegFixture.usesForged is a theorem, axioms \[\]" "$OUT/compile_neg.out"; then
+if ! has "$OUT/compile_neg.out" "fixture: $FORGED is a theorem, axioms []" ||
+   ! has "$OUT/compile_neg.out" "fixture: ReplayNegFixture.usesForged is a theorem, axioms []"; then
   fail "the forged fixture does not report two theorems without axioms"
 fi
 compile "$POS" "$OUT/honest/PBCatcher/ReplayPosFixture.olean" "$OUT/compile_pos.out"
@@ -98,8 +118,8 @@ sed 's/^/    /' "$OUT/check_forged.out"
 if [ "$e" -ne 1 ]; then
   fail "leanchecker exited with $e on the forged module, expected exactly 1"
 fi
-if ! grep -q "while replaying declaration '$FORGED'" "$OUT/check_forged.out" ||
-   ! grep -q "(kernel) declaration type mismatch, '$FORGED'" "$OUT/check_forged.out"; then
+if ! has "$OUT/check_forged.out" "while replaying declaration '$FORGED'" ||
+   ! has "$OUT/check_forged.out" "(kernel) declaration type mismatch, '$FORGED'"; then
   fail "no kernel type mismatch reported for $FORGED"
 fi
 
@@ -119,7 +139,7 @@ run_replay() {
   if [ "$r" -ne "$2" ]; then
     fail "replay.sh exited with $r on $1, expected $2"
   fi
-  if [ -n "$3" ] && ! grep -q "$3" "$OUT/replay_$1.out"; then
+  if [ -n "$3" ] && ! has "$OUT/replay_$1.out" "$3"; then
     fail "replay.sh on $1 does not report: $3"
   fi
 }
