@@ -892,8 +892,8 @@ subproofs derive and use constraints but delete none (the live path of
 `execFStepsFuel` and `checkFRedundance`, restored by `eraseIds`); both
 checkers, VeriPB 3.0.2 and CakePB accept. The copy fallbacks run only for a
 `deld` of an id older than the subproof, which VeriPB 3.0.2 rejects in any
-subproof and CakePB rejects below the subproof's first id, so there is no
-fixture for them here. On `h3.opb` (2,000,000 variables, hints over
+subproof and CakePB rejects below the subproof's first id; their fixtures
+follow in the next block. On `h3.opb` (2,000,000 variables, hints over
 `x1048577` and `x2000000`) every `rup` step takes the hash-map assignment
 (`rupDense` false, `rupConflictH`): `hu3` and `hu3c` are accepted (also by
 VeriPB and CakePB); `hu3r` (hints reversed, accepted by VeriPB, rejected by
@@ -908,3 +908,31 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
     runExpect n (fd ++ "h3.opb") (fd ++ n ++ ".pbp") (some .unsat)
   for n in ["hu3r", "hu3_neg"] do
     runOne n (fd ++ "h3.opb") (fd ++ n ++ ".pbp") (expectReject := some 1)
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  -- These certificates contain a `deld` of an older id inside a subproof.
+  -- VeriPB 3.0.2 refuses `deld` in a subproof at parse time, and cake_pb
+  -- rejects a deletion below the subproof's first id. pb-catcher accepts
+  -- them (both of its checkers agree). They are here because they are the
+  -- only inputs that reach the copying fallbacks of the fast checker: `pbc`
+  -- (u_pbc_old_deld), `checkFRedundance` (u_red_old_deld), a proof goal of
+  -- `processFRedItems` (u_red_pg_old_deld), a strict proof goal of
+  -- `processFGoalItems` (dom_pg_old_deld), a proof goal of `processFGoalItems`
+  -- under an order (red_ord_pg_old_deld), `processFScopedItems`
+  -- (dom_scope_old_deld), `checkFDominance` (dom_top_old_deld) and
+  -- `checkFRedOrder` (red_ord_old_deld). Each `_neg` twin uses the deleted
+  -- or a subproof-derived id where it is absent and is rejected.
+  -- u_pbc_own_deld deletes an id of its own subproof (live path).
+  let fd := "PBCatcher/Tests/data/frame/"
+  let d := "PBCatcher/Tests/data/"
+  for n in ["u_pbc_old_deld", "u_red_old_deld", "u_red_pg_old_deld", "u_pbc_own_deld"] do
+    runExpect n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (some .unsat)
+  for n in ["u_pbc_old_deld_neg", "u_red_old_deld_neg"] do
+    runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 3)
+  -- conclusion NONE: every step accepted, identical databases after every step
+  for (o, n) in [("dom/sym4", "dom_pg_old_deld"), ("dom/sym4", "dom_scope_old_deld"),
+      ("dom/sym4", "dom_top_old_deld"), ("order/ord4", "red_ord_old_deld"),
+      ("order/red3", "red_ord_pg_old_deld")] do
+    runOne n (d ++ o ++ ".opb") (fd ++ n ++ ".pbp")
+    runOne (n ++ "_neg") (d ++ o ++ ".opb") (fd ++ n ++ "_neg.pbp") (expectReject := some 4)
