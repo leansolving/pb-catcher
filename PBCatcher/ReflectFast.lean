@@ -733,11 +733,11 @@ def litCountF (hs : Array FConstr) : Nat := hs.foldl (fun s c => s + c.lits.size
 
 /-- The byte-array assignment of `rupConflictF` is used when `n`, one more
 than the largest variable index of the hint constraints (`varBoundF`), is at
-most `2^20` or at most `64` times the number of terms;
+most `2^16` or at most `64` times the number of terms;
 otherwise the hash-map assignment of `rupConflictH`, so that a step does not
 allocate and clear `n` bytes for a few far-apart variables. -/
 @[inline] def rupDense (hs : Array FConstr) (n : Nat) : Bool :=
-  n ≤ 1048576 || n ≤ 64 * litCountF hs
+  n ≤ 65536 || n ≤ 64 * litCountF hs
 
 /-- Mirrors `resolveHints`: `none` if an id is not in the database. -/
 def rupFHintConstrs (negConstr : FConstr) (hints : List PBCatcher.RupHint)
