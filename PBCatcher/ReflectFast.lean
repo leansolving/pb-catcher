@@ -225,10 +225,11 @@ def divFConstr (c : FConstr) (k : Nat) : FConstr :=
     if k == 0 then 0 else c.split⟩
 
 /-- Saturation keeps blocks blocks unless the degree is `0`, which zeroes
-every coefficient. -/
+every coefficient. (The degree is bound first, so that the map does not
+capture `c` and can update `c.coeffs` in place.) -/
 def saturateFConstr (c : FConstr) : FConstr :=
-  ⟨c.coeffs.map (min · c.degree), c.lits, c.degree,
-    if c.degree == 0 then 0 else c.split⟩
+  let d := c.degree
+  ⟨c.coeffs.map (min · d), c.lits, d, if d == 0 then 0 else c.split⟩
 
 /-- Remove every term of variable `varIdx` and subtract the removed
 coefficients from the degree, truncated at 0 (mirrors
