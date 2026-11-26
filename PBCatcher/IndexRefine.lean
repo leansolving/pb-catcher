@@ -23,8 +23,8 @@ through two indices kept in the state (`occIdx`, `normIdx`, grown by
 * proves the index-based checks equal to their verified counterparts, as
   Boolean equalities: `inDbIdx` = `constrInDB` (`inDbIdx_eq`), `domFreshF` =
   `domFresh` (`domFreshF_eq`), `dbGoalsCoveredF` = the database-goal conjunct
-  of `checkRedundance` / `checkRedOrder` (`dbGoalsCoveredF_eq`, state forms
-  `dbGoalsCoveredF_red`, `dbGoalsCoveredF_delc`), `dbGoalsCoveredDomF` = the
+  of `checkRedundance` / `checkRedOrder` (`dbGoalsCoveredF_eq`, state form
+  `dbGoalsCoveredF_red`), `dbGoalsCoveredDomF` = the
   core-goal conjunct of `checkDominance` (`dbGoalsCoveredDomF_eq`,
   `dbGoalsCoveredDomF_dom`); the linear goal tests equal the verified ones
   (`trivialByPairF_eq`, `impliesSyntacticL_eq`, `hashGoalsCoveredF_eq`,
@@ -1678,14 +1678,6 @@ theorem processFScopedItems_mono
           (processFGoalItems_mono execFn hm goalOf strictId strictPrem _ _ _ _ _ _ _ _ hst')
           (ih _ _ _ _ _ _ h)
 
-theorem ite_some_eq {b : Bool} {n m : Nat} (h : (if b = true then some n else none) = some m) :
-    n = m := by
-  split at h <;> simp_all
-
-theorem some_of_ite_none {c : Prop} [Decidable c] {x : Option Nat} {m : Nat}
-    (h : (if c then none else x) = some m) : x = some m := by
-  split at h <;> simp_all
-
 /-! ### The fast steps that read the indices preserve the invariant -/
 
 theorem extendIdx_shape (st : FBoolCheckState) :
@@ -3074,28 +3066,6 @@ theorem dbGoalsCoveredF_red (st : FBoolCheckState) (hc : IdxCovers st.occIdx st.
       hrel hinv.wf hc.occ_cov hrel hinv hc.key_cov hc.key_auth
   · exact dbGoalsCoveredF_eq_filter subst nC st.db st.db dbV dbV _ st.occIdx st.normIdx proved
       hrel hinv.wf hc.occ_cov hrel hinv hc.key_cov hc.key_auth
-
-/-- **Checked `delc` (`delcCheckedFStep`), database goals.** The goal and
-lookup database is the remaining core; the indices are those of the state
-before the deletion. -/
-theorem dbGoalsCoveredF_delc (st : FBoolCheckState)
-    (hc : IdxCovers st.occIdx st.normIdx st.db)
-    (dbV : Std.HashMap Nat Constr) (hrel : DBRel st.db dbV) (hinv : DBInv st.db) (did : Nat)
-    (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr) (proved : List (String × Constr)) :
-    dbGoalsCoveredF subst nC
-        ((st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id)
-        ((st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id)
-        (fun _ => true) st.occIdx st.normIdx proved =
-      ((dbV.erase did).filter fun id _ => (st.coreIds.erase did).contains id).toList.all
-        (fun p => dbGoalCovered subst nC
-          ((dbV.erase did).filter fun id _ => (st.coreIds.erase did).contains id) proved p.2) := by
-  have hs : SubMap ((st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id)
-      st.db := (SubMap.filter _ _).trans (SubMap.erase _ _)
-  have hc' := hc.mono hs
-  have hrel' := DBRel_filter_id (DBRel_erase hrel did) (fun id => (st.coreIds.erase did).contains id)
-  have hinv' := DBInv_submap hinv hs
-  exact dbGoalsCoveredF_eq_all subst nC _ _ _ _ st.occIdx st.normIdx proved hrel' hinv'.wf
-    hc'.occ_cov hrel' hinv' hc'.key_cov hc'.key_auth
 
 /-- **`dom` (`checkFDominance`), core goals.** -/
 theorem dbGoalsCoveredDomF_dom (st : FBoolCheckState)

@@ -105,11 +105,6 @@ def isVarName (s : String) : Bool :=
 /-- A nonempty string of decimal digits `[0-9]+`. -/
 def isDecDigits (s : String) : Bool := !s.isEmpty && s.all Char.isDigit
 
-/-- An integer token `[+-]?[0-9]+` (VeriPB's lexers; Lean's `String.toNat?`
-also accepts `_` separators, which VeriPB does not). -/
-def isIntToken (s : String) : Bool :=
-  isDecDigits s || ((s.startsWith "+" || s.startsWith "-") && isDecDigits (s.drop 1).toString)
-
 /-- The bytes of `s` from byte `k` on are a nonempty run of decimal digits:
 their value (one pass over the bytes). -/
 def digitsValAt? (s : String) (k : Nat) : Option Nat := Id.run do

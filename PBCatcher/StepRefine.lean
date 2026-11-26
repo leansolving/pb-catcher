@@ -1319,7 +1319,7 @@ theorem checkRedundance_rel
             exact ⟨hab1.nextId, hX⟩
       | none =>
         simp only [hgoals rfl _ hX, h.curObj, IndexRefine.hashGoalsCoveredF_eq]
-        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial | simp_all
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial
     · rw [ite_eq_right hall]
       simp only [hF, hV]
       cases qedHint with
@@ -1333,7 +1333,7 @@ theorem checkRedundance_rel
             exact ⟨hab1.nextId, fun _ => rfl⟩
       | none =>
         simp only [hgoals rfl fs.db (fun _ => rfl), h.curObj, IndexRefine.hashGoalsCoveredF_eq]
-        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial | simp_all
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial
 
 theorem checkRedOrder_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1417,7 +1417,7 @@ theorem checkRedOrder_rel
         | none =>
           simp only [hgoals rfl _ hX, h.curObj, IndexRefine.domHashCoveredF_eq,
             IndexRefine.domOrderGoalsCoveredF_eq, IndexRefine.domObjCoveredF_eq]
-          split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial | simp_all
+          split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial
       · rw [ite_eq_right hall]
         simp only [hF, hV]
         cases qedHint with
@@ -1432,7 +1432,7 @@ theorem checkRedOrder_rel
         | none =>
           simp only [hgoals rfl fs.db (fun _ => rfl), h.curObj, IndexRefine.domHashCoveredF_eq,
             IndexRefine.domOrderGoalsCoveredF_eq, IndexRefine.domObjCoveredF_eq]
-          split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial | simp_all
+          split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial
 
 theorem checkRedAny_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -2074,7 +2074,7 @@ theorem checkDominance_rel
       | none =>
         simp only [hgoals rfl _ hX, h.curObj, IndexRefine.domOrderGoalsCoveredF_eq,
           IndexRefine.domObjCoveredF_eq]
-        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial | simp_all
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial
     · rw [ite_eq_right hall]
       simp only [hF, hV]
       cases qedHint with
@@ -2089,8 +2089,7 @@ theorem checkDominance_rel
       | none =>
         simp only [hgoals rfl fs.db (fun _ => rfl), h.curObj, IndexRefine.domOrderGoalsCoveredF_eq,
           IndexRefine.domObjCoveredF_eq]
-        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial |
-          simp_all
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial
 
 /-- `dom` (and `strengthening dom`). -/
 theorem domStep_rel

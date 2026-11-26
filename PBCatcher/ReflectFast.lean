@@ -35,11 +35,16 @@ runs as `normalizeConstrFast` in compiled code through the `@[csimp]` rule
 be a theorem in its strict list, which the kernel checks.
 
 The fast path computes the same results as the verified loop (proved, see
-above) and takes the same steps, with three exceptions: a run of consecutive
-weakenings in a pol step is normalized once and done in one pass on a block
-(`weakenRunF`), the solution check at the conclusion uses a hash set
-(`conclusionClaimF`), and the goal tests of `red`, `dom` and `obju` on long
-goals use hash tables (`trivialByPairF`, `impliesSyntacticL`). Otherwise every operation below mirrors its verified
+above) and takes the same steps; it carries some of them out differently: a
+run of consecutive weakenings in a pol step is normalized once and done in one
+pass on a block (`weakenRunF`), the solution check at the conclusion uses a
+hash set (`conclusionClaimF`), the goal tests of `red`, `dom` and `obju` on
+long goals use hash tables (`trivialByPairF`, `impliesSyntacticL`), a subproof
+runs on the database itself and erases its ids afterwards when its steps pass
+the frame tests (section "Subproofs on the live database"), the goals of a
+`red`/`dom` subproof are looked up in a table built before it (`goalTable`),
+and the RUP check keeps its assignment in a byte array or, for a few far-apart
+variables, in a hash map (`rupDense`). Otherwise every operation below mirrors its verified
 counterpart in `ReflectCheck.lean`, including term order: normalization
 happens at the same points and produces the same term order
 (`PBCatcher.normalizeArrays` is an exact simulation of
@@ -726,8 +731,9 @@ def rupConflictH (hs : Array FConstr) (n : Nat) : Bool := Id.run do
 /-- Number of terms of the constraints. -/
 def litCountF (hs : Array FConstr) : Nat := hs.foldl (fun s c => s + c.lits.size) 0
 
-/-- The byte-array assignment of `rupConflictF` is used when the largest
-variable `n` is at most `2^20` or at most `64` times the number of terms;
+/-- The byte-array assignment of `rupConflictF` is used when `n`, one more
+than the largest variable index of the hint constraints (`varBoundF`), is at
+most `2^20` or at most `64` times the number of terms;
 otherwise the hash-map assignment of `rupConflictH`, so that a step does not
 allocate and clear `n` bytes for a few far-apart variables. -/
 @[inline] def rupDense (hs : Array FConstr) (n : Nat) : Bool :=
@@ -1077,7 +1083,8 @@ ids the subproof used (`eraseIds`), which restores the database: every id of
 the database is below the id counter (`IndexRefine.IdxInvC.db_lt`), and the
 subproof leaves the constraints with smaller ids unchanged when each of its
 steps passes `frameStep` (`IndexRefine.execFStepsFuel_frame`). A subproof
-whose `deld` names an older id runs on a copy as before. -/
+with a step that fails `frameStep` (a `deld` of an older id, or any step other
+than `pol`, `rup`, `ia`, `pbc`) runs on a copy as before. -/
 
 /-- Erases the `k` ids `lo, lo + 1, …, lo + k - 1` from `db`. -/
 def eraseIds : Std.HashMap Nat FConstr → Nat → Nat → Std.HashMap Nat FConstr
@@ -1186,9 +1193,10 @@ def processFRedItems
 
 /-- Mirrors `checkRedundance` with goal and lookup database `st0.db` (every
 caller passes the database of the state for both). Returns the id after the
-subproof and the database `st0.db`: when every item passes `frameItem`, the
-subproof runs on `st0.db` itself and the database is restored by `eraseIds`,
-otherwise the subproof runs on a copy. -/
+subproof and a database that agrees with `st0.db` id by id when every id of
+`st0.db` is below `st0.nextId` (`IndexRefine.RedSpec`): when every item passes
+`frameItem`, the subproof runs on `st0.db` itself and the database is restored
+by `eraseIds`, otherwise the subproof runs on a copy. -/
 def checkFRedundance
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (goalOk : Nat → Bool)
@@ -1529,8 +1537,9 @@ def viewHint (core : Std.HashSet Nat) (b : Nat) : PBCatcher.RupHint → Bool
 /-- A checked-deletion subproof that reads only core constraints and its own
 (`rup` steps whose hints pass `viewHint`, closed by `qed : cid` with `cid`
 derived in the subproof, from id `b` on). On the database it gives the same
-result as on the core of the database (`StepRefine.checkFRedAny_view`), so
-the core need not be built. -/
+result as on the core of the database: the same id
+(`StepRefine.checkFRedAny_view`), and the returned database is the database
+restored (`IndexRefine.RedSpec`), so the core need not be built. -/
 def delcViewOk (core : Std.HashSet Nat) (b : Nat) (items : List PBCatcher.ProofStep)
     (qedHint : Option Nat) : Bool :=
   (match qedHint with
@@ -1633,9 +1642,10 @@ def dbGoalsCoveredDomF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if !ok then return false
   return true
 
-/-- Mirrors `checkDominance`. Returns the id after the subproof and the
-database `st0.db`, as `checkFRedundance` (the subproof runs on `st0.db`
-itself when every item passes `frameScoped`). -/
+/-- Mirrors `checkDominance`. Returns the id after the subproof and a
+database that agrees with `st0.db` id by id when every id of `st0.db` is
+below `st0.nextId` (`IndexRefine.RedSpec`), as `checkFRedundance` (the
+subproof runs on `st0.db` itself when every item passes `frameScoped`). -/
 def checkFDominance
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)

@@ -8,8 +8,10 @@ import PBCatcher.ReflectFast
 /-!
 # Refinement of the fast RUP check
 
-Proves that the array-based RUP check `Fast.verifyFRupBool` computes the same
-Boolean as the verified `verifyRupBool` on the decoded constraints, for
+Proves that the RUP check `Fast.verifyFRupBool` computes the same Boolean as
+the verified `verifyRupBool` on the decoded constraints, with either
+assignment it selects (`rupDense`): the byte array of `rupConflictF`
+(`rupConflictF_eq`) and the hash map of `rupConflictH` (`rupConflictH_eq`), for
 well-formed fast constraints (`FWF`: parallel arrays of equal size) and a fast
 database related id by id to the verified one (`DBRel`).
 -/
@@ -271,35 +273,6 @@ theorem setLit_get (a : PAsgn) (l : Sat.PB.Literal) (w : Nat) :
 theorem setLit_size (a : PAsgn) (l : Sat.PB.Literal) : (a.setLit l).size = a.size := by
   simp [PAsgn.setLit]
 
-theorem rel_set {asgn : ByteArray} {a : PAsgn} (h : AsgnRel asgn a) (l : Nat) :
-    AsgnRel (if l / 2 < asgn.size then asgn.set! (l / 2) ((l % 2).toUInt8 + 1) else asgn)
-      (a.setLit (decLit l)) := by
-  refine ⟨?_, ?_⟩
-  · rw [setLit_size, ← h.1]
-    split
-    · show (asgn.data.setIfInBounds _ _).size = asgn.data.size
-      rw [Array.size_setIfInBounds]
-    · rfl
-  · intro w
-    rw [setLit_get, decLit_var]
-    split
-    · rename_i hv
-      rw [asgnGet_eq]
-      simp only [ByteArray.set!, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
-      have hv' : l / 2 < asgn.data.size := hv
-      by_cases hw : l / 2 = w
-      · simp only [hw, ite_true]
-        subst hw
-        simp only [hv', ite_true, Option.getD_some, h.1 ▸ hv, and_self]
-        simp only [decLit, PBCatcher.litOfCode, mod2_toUInt8]
-        rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;> simp [hl, litPol, enc]
-      · simp only [hw, ite_false, false_and]
-        rw [← asgnGet_eq, h.2]
-    · rename_i hv
-      have : ¬ (l / 2 = w ∧ l / 2 < a.size) := by rw [← h.1]; omega
-      simp only [this, ite_false]
-      exact h.2 w
-
 /-! ### Unit propagation -/
 
 /-- Step of pass 1 of `rupConflictF` and `rupConflictH` (as elaborated), for
@@ -479,7 +452,7 @@ theorem p2_false {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat} (hI : P2Inv a
 theorem mark_val (l : Nat) :
     (l % 2).toUInt8 + 3 = enc (some (litPol (decLit l))) + 2 := by
   simp only [decLit, PBCatcher.litOfCode, mod2_toUInt8]
-  rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;> simp [hl, litPol, enc] <;> decide
+  rcases Nat.mod_two_eq_zero_or_one l with hl | hl <;> simp [hl, litPol, enc]
 
 theorem p2Inv_set {a0 a : PAsgn} {asgn : ByteArray} {sv : List Nat}
     (hI : P2Inv a0 a asgn sv) (l : Nat) (hn : a.get (l / 2) = none) (hv : l / 2 < asgn.size) :
