@@ -2832,6 +2832,21 @@ theorem delcCheckedFStep_spec
     have hst1 : st.nextId = state.nextId := by rw [← hst, condExt_nextId]
     have hst2 : IdxInv state → IdxInv st := fun hi => by rw [← hst]; exact hi.condExt _
     split at h
+    · -- the subproof on the database itself
+      split at h
+      · simp at h
+      · rename_i fid X hfid
+        simp only [Option.some.injEq] at h
+        subst h
+        have hr := checkFRedAny_spec execFn hm hfr hdb _ _ _ _ _ _ _ _ _ hfid
+        have hlt := hr.1
+        simp only at hlt
+        apply StepSpec.of_cond hst1 hst2
+        refine ⟨by simp only; omega, fun hi => ?_⟩
+        have hX := hr.2 (fun id c hc => hi.db_lt id c (SubMap.erase _ _ id c hc))
+        exact IdxInv.of_fields ((IdxInvC.submap hi ((SubMap.of_eq hX).trans
+          (SubMap.erase _ _))).bump (Nat.le_of_lt hlt)) _ rfl rfl rfl rfl rfl
+    split at h
     · simp at h
     · rename_i fid X hfid
       simp only [Option.some.injEq] at h

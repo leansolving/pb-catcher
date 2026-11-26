@@ -1455,6 +1455,26 @@ def objuFStep
         some { state with curObj := nw.1, curOffset := nw.2, nextId := fin.nextId }
       else none
 
+/-- A `rup` hint that reads a core constraint (`core`) or one derived in the
+subproof (an id from `b` on). -/
+def viewHint (core : Std.HashSet Nat) (b : Nat) : PBCatcher.RupHint → Bool
+  | .negC => true
+  | .id n => core.contains n || decide (b ≤ n)
+
+/-- A checked-deletion subproof that reads only core constraints and its own
+(`rup` steps whose hints pass `viewHint`, closed by `qed : cid` with `cid`
+derived in the subproof, from id `b` on). On the database it gives the same
+result as on the core of the database (`StepRefine.checkFRedAny_view`), so
+the core need not be built. -/
+def delcViewOk (core : Std.HashSet Nat) (b : Nat) (items : List PBCatcher.ProofStep)
+    (qedHint : Option Nat) : Bool :=
+  (match qedHint with
+    | some cid => decide (b ≤ cid)
+    | none => false) &&
+  items.all fun it => match it with
+    | .rup _ hints => hints.all (viewHint core b)
+    | _ => false
+
 /-- Mirrors `delcCheckedStep`. -/
 def delcCheckedFStep
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1474,12 +1494,24 @@ def delcCheckedFStep
         | some D =>
           let state := if qedHint.isNone then state.extendIdx else state
           -- `state` gives up its database and core set first, so that both
-          -- erasures work in place; the subproof runs on the core (a new map)
+          -- erasures work in place
           let db := state.db
           let core := state.coreIds
           let state := { state with db := {}, coreIds := {} }
           let rest := db.erase did
           let core' := core.erase did
+          if delcViewOk core' state.nextId items.toList qedHint then
+            -- the subproof reads only core constraints and its own: it runs on the
+            -- database itself as on the core (`delcViewOk`)
+            match checkFRedAny execFn
+                { state with db := rest, coreIds := core', coreOnly := true } state.ord
+                none (fun _ => true) subst
+                (fromFConstr D) items.toList qedHint with
+            | none => none
+            | some (fid, X) =>
+              some { state with db := X, coreIds := core', nextId := fid }
+          else
+          -- the subproof runs on the core (a new map)
           let coreDb := rest.filter fun id _ => core'.contains id
           match checkFRedAny execFn
               { state with db := coreDb, coreIds := core', coreOnly := true } state.ord

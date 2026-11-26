@@ -1567,12 +1567,269 @@ theorem redStep_rel
             · exact hst'.core
             · exact hst'.core.insert fid' }
 
+/-! ### Checked deletion on the database itself (`delcViewOk`)
+
+A checked-deletion subproof of `rup` steps whose hints read only core
+constraints and constraints of the subproof gives the same result on the
+database as on its core (`checkFRedAny_view`). -/
+
+/-- The view of a checked-deletion subproof: the core and the ids from `b` on. -/
+def viewOf (core : Std.HashSet Nat) (b : Nat) (id : Nat) : Bool :=
+  core.contains id || decide (b ≤ id)
+
+/-- Two fast states that differ at most in the database, whose databases agree
+on the view `V`. -/
+def ViewRel (V : Nat → Bool) (s1 s2 : FBoolCheckState) : Prop :=
+  ∃ D : Std.HashMap Nat FConstr, s1 = { s2 with db := D } ∧ ∀ id : Nat, V id = true → D[id]? = s2.db[id]?
+
+/-- Items of a checked-deletion subproof that `delcViewOk` accepts. -/
+def viewItem (core : Std.HashSet Nat) (b : Nat) : PBCatcher.ProofStep → Bool
+  | .rup _ hints => hints.all (viewHint core b)
+  | _ => false
+
+theorem resolveF_congr (nf : FConstr) {db1 db2 : Std.HashMap Nat FConstr} :
+    ∀ (hints : List PBCatcher.RupHint),
+      (∀ n, PBCatcher.RupHint.id n ∈ hints → db1[n]? = db2[n]?) →
+      resolveF nf db1 hints = resolveF nf db2 hints
+  | [], _ => rfl
+  | h :: hs, hh => by
+    have ih := resolveF_congr nf hs (fun n hn => hh n (List.mem_cons_of_mem _ hn))
+    cases h with
+    | negC => simp only [resolveF, ih]
+    | id n => simp only [resolveF, hh n List.mem_cons_self, ih]
+
+theorem execFStepsFuel_single (fuel : Nat) (s : FBoolCheckState) (step : PBCatcher.ProofStep) :
+    execFStepsFuel fuel s [step] = stepF fuel s step := by
+  rw [execFStepsFuel_cons]
+  cases stepF fuel s step with
+  | none => rfl
+  | some s' => dsimp only; rw [execFStepsFuel.eq_def]
+
+/-- A `rup` step whose hints are in the view gives related states. -/
+theorem execFStepsFuel_rup_view (fuel : Nat) (core : Std.HashSet Nat) (b : Nat)
+    (s1 s2 : FBoolCheckState) (c : PBCatcher.OPBConstr) (hints : List PBCatcher.RupHint)
+    (_hb : b ≤ s2.nextId) (hh : hints.all (viewHint core b) = true)
+    (hv : ViewRel (viewOf core b) s1 s2) :
+    OptRel (ViewRel (viewOf core b)) (execFStepsFuel fuel s1 [.rup c hints])
+      (execFStepsFuel fuel s2 [.rup c hints]) := by
+  obtain ⟨D, rfl, hD⟩ := hv
+  rw [execFStepsFuel_single, execFStepsFuel_single]
+  simp only [stepF]
+  cases PBCatcher.opbConstrToPB c with
+  | error _ => trivial
+  | ok pc =>
+    simp only
+    have hver : verifyFRupBool (rupNegateF (toFConstr pc)) hints D s2.numVars =
+        verifyFRupBool (rupNegateF (toFConstr pc)) hints s2.db s2.numVars := by
+      unfold verifyFRupBool
+      rw [rupFHintConstrs_eq, rupFHintConstrs_eq, resolveF_congr _ hints (fun n hn => hD n (by
+        have := List.all_eq_true.mp hh _ hn
+        simp only [viewHint] at this
+        simp only [viewOf]; exact this))]
+    rw [hver]
+    cases verifyFRupBool (rupNegateF (toFConstr pc)) hints s2.db s2.numVars <;>
+      simp only [Bool.not_false, Bool.not_true, ite_true, ite_false, Bool.false_eq_true, OptRel]
+    refine ⟨D.insert s2.nextId (normalizeFConstr (toFConstr pc)), rfl, fun id hid => ?_⟩
+    rw [Std.HashMap.getElem?_insert, Std.HashMap.getElem?_insert]
+    split
+    · rfl
+    · exact hD id hid
+
+theorem processFRedItems_view
+    (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : IndexRefine.ExecMono execF) (core : Std.HashSet Nat) (b : Nat)
+    (hv : ∀ s1 s2 c hints, b ≤ s2.nextId → hints.all (viewHint core b) = true →
+      ViewRel (viewOf core b) s1 s2 →
+      OptRel (ViewRel (viewOf core b)) (execF s1 [.rup c hints]) (execF s2 [.rup c hints]))
+    (goalOf : String → Option Constr) :
+    ∀ (items : List PBCatcher.ProofStep) s1 s2 (proved : List (String × Constr)),
+      items.all (viewItem core b) = true → b ≤ s2.nextId → ViewRel (viewOf core b) s1 s2 →
+      OptRel (fun a1 a2 => ViewRel (viewOf core b) a1.1 a2.1 ∧ a1.2 = a2.2)
+        (processFRedItems execF goalOf s1 items proved)
+        (processFRedItems execF goalOf s2 items proved) := by
+  intro items
+  induction items with
+  | nil => intro s1 s2 proved _ _ h; exact ⟨h, rfl⟩
+  | cons item rest ih =>
+    intro s1 s2 proved hall hb h
+    simp only [List.all_cons, Bool.and_eq_true] at hall
+    obtain ⟨hit, hrest⟩ := hall
+    cases item with
+    | rup c hints =>
+      have hnot : ∀ gid steps hh, PBCatcher.ProofStep.rup c hints =
+          .proofgoal gid steps (some hh) → False := fun _ _ _ he => by cases he
+      rw [processFRedItems_cons_otherF execF goalOf s1 _ rest proved hnot,
+        processFRedItems_cons_otherF execF goalOf s2 _ rest proved hnot]
+      simp only [isLStep, ite_true]
+      simp only [viewItem] at hit
+      rcases (hv s1 s2 c hints hb hit h).cases with ⟨hF, hV⟩ | ⟨a, a', hF, hV, hab⟩
+      · rw [hF, hV]; trivial
+      · rw [hF, hV]
+        exact ih a a' proved hrest (Nat.le_trans hb (hm _ _ _ hV)) hab
+    | _ => simp [viewItem] at hit
+
+theorem processFScopedItems_view
+    (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : IndexRefine.ExecMono execF) (core : Std.HashSet Nat) (b : Nat)
+    (hv : ∀ s1 s2 c hints, b ≤ s2.nextId → hints.all (viewHint core b) = true →
+      ViewRel (viewOf core b) s1 s2 →
+      OptRel (ViewRel (viewOf core b)) (execF s1 [.rup c hints]) (execF s2 [.rup c hints]))
+    (goalOf : String → Option Constr) (strictId : String → Bool) (strictPrem : List Constr)
+    (scopePrem : PBCatcher.ScopeKind → Option (List Constr)) :
+    ∀ (items : List PBCatcher.ProofStep) s1 s2 proved contras,
+      items.all (viewItem core b) = true → b ≤ s2.nextId → ViewRel (viewOf core b) s1 s2 →
+      OptRel (fun a1 a2 => ViewRel (viewOf core b) a1.1 a2.1 ∧ a1.2 = a2.2)
+        (processFScopedItems execF goalOf strictId strictPrem scopePrem s1 items proved contras)
+        (processFScopedItems execF goalOf strictId strictPrem scopePrem s2 items proved contras) := by
+  intro items
+  induction items with
+  | nil => intro s1 s2 proved contras _ _ h; exact ⟨h, rfl⟩
+  | cons item rest ih =>
+    intro s1 s2 proved contras hall hb h
+    simp only [List.all_cons, Bool.and_eq_true] at hall
+    obtain ⟨hit, hrest⟩ := hall
+    cases item with
+    | rup c hints =>
+      have hns : ∀ kind its, PBCatcher.ProofStep.rup c hints = .scope kind its → False :=
+        fun _ _ he => by cases he
+      have hnp : ∀ gid steps hh, PBCatcher.ProofStep.rup c hints =
+          .proofgoal gid steps (some hh) → False := fun _ _ _ he => by cases he
+      rw [processFScopedItems_cons_otherF execF goalOf strictId strictPrem scopePrem s1 _ rest
+          proved contras hns,
+        processFScopedItems_cons_otherF execF goalOf strictId strictPrem scopePrem s2 _ rest
+          proved contras hns,
+        processFGoalItems_cons_otherF execF goalOf strictId strictPrem none s1 _ [] proved contras
+          hnp,
+        processFGoalItems_cons_otherF execF goalOf strictId strictPrem none s2 _ [] proved contras
+          hnp]
+      simp only [isLStep, ite_true]
+      simp only [viewItem] at hit
+      rcases (hv s1 s2 c hints hb hit h).cases with ⟨hF, hV⟩ | ⟨a, a', hF, hV, hab⟩
+      · rw [hF, hV]; trivial
+      · rw [hF, hV]
+        simp only [processFGoalItems]
+        exact ih a a' proved contras hrest (Nat.le_trans hb (hm _ _ _ hV)) hab
+    | _ => simp [viewItem] at hit
+
+theorem goalTable_of_nil {goalOf : String → Option Constr} {items : List PBCatcher.ProofStep}
+    (h : items.flatMap scopeGoalIds = []) : goalTable goalOf items = {} := by
+  unfold goalTable; rw [h]; rfl
+
+theorem viewItems_goalIds {core : Std.HashSet Nat} {b : Nat} :
+    ∀ {items : List PBCatcher.ProofStep}, items.all (viewItem core b) = true →
+      items.flatMap scopeGoalIds = []
+  | [], _ => rfl
+  | it :: rest, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    rw [List.flatMap_cons, viewItems_goalIds h.2]
+    cases it <;> simp_all [viewItem, scopeGoalIds]
+
+theorem viewItems_frame {core : Std.HashSet Nat} {b n : Nat} :
+    ∀ {items : List PBCatcher.ProofStep}, items.all (viewItem core b) = true →
+      items.all (frameItem n) = true ∧ items.all (frameScoped n) = true
+  | [], _ => ⟨rfl, rfl⟩
+  | it :: rest, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h ⊢
+    have ih := viewItems_frame (n := n) h.2
+    cases it <;> simp_all [viewItem, frameItem, frameScoped, frameStep]
+
+theorem delcViewOk_iff {core : Std.HashSet Nat} {b : Nat} {items : List PBCatcher.ProofStep}
+    {qedHint : Option Nat} (h : delcViewOk core b items qedHint = true) :
+    ∃ cid, qedHint = some cid ∧ b ≤ cid ∧ items.all (viewItem core b) = true := by
+  unfold delcViewOk at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨h1, h2⟩ := h
+  cases qedHint with
+  | none => simp at h1
+  | some cid =>
+    refine ⟨cid, rfl, by simpa using h1, ?_⟩
+    rw [List.all_eq_true] at h2 ⊢
+    intro it hit
+    have := h2 it hit
+    cases it <;> simp_all [viewItem]
+
+/-- **Checked deletion on the database itself.** On a subproof that
+`delcViewOk` accepts, the check gives the same id on two states that agree
+on the view. -/
+theorem checkFRedAny_view
+    (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : IndexRefine.ExecMono execF) (core : Std.HashSet Nat)
+    (hv : ∀ b s1 s2 c hints, b ≤ s2.nextId → hints.all (viewHint core b) = true →
+      ViewRel (viewOf core b) s1 s2 →
+      OptRel (ViewRel (viewOf core b)) (execF s1 [.rup c hints]) (execF s2 [.rup c hints]))
+    (S1 S2 : FBoolCheckState) (ord : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal))
+    (fr1 fr2 : Option (Std.HashMap Nat FConstr)) (goalOk : Nat → Bool)
+    (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr) (items : List PBCatcher.ProofStep)
+    (qedHint : Option Nat) (hok : delcViewOk core S2.nextId items qedHint = true)
+    (hS : ViewRel (viewOf core S2.nextId) S1 S2) :
+    (checkFRedAny execF S1 ord fr1 goalOk subst C items qedHint).map Prod.fst =
+      (checkFRedAny execF S2 ord fr2 goalOk subst C items qedHint).map Prod.fst := by
+  obtain ⟨cid, rfl, hcid, hitems⟩ := delcViewOk_iff hok
+  obtain ⟨D, rfl, hD⟩ := hS
+  have hids := viewItems_goalIds hitems
+  have hfr := viewItems_frame (n := S2.nextId) hitems
+  have hS1 : ViewRel (viewOf core S2.nextId)
+      { S2 with db := D.insert S2.nextId (rupNegateF (toFConstr C)), nextId := S2.nextId + 1 }
+      { S2 with db := S2.db.insert S2.nextId (rupNegateF (toFConstr C)), nextId := S2.nextId + 1 } :=
+      by
+    refine ⟨D.insert S2.nextId (rupNegateF (toFConstr C)), rfl, fun id hid => ?_⟩
+    simp only
+    rw [Std.HashMap.getElem?_insert, Std.HashMap.getElem?_insert]
+    split
+    · rfl
+    · exact hD id hid
+  have hv' := hv S2.nextId
+  unfold checkFRedAny
+  cases ord with
+  | none =>
+    unfold checkFRedundance
+    simp only [goalTable_of_nil hids, hfr.1, ite_true]
+    rcases (processFRedItems_view execF hm core S2.nextId hv' (tableGoalOf {}) items _ _ []
+      hitems (Nat.le_succ _) hS1).cases with ⟨hF, hV⟩ | ⟨a, a', hF, hV, hab⟩
+    · rw [hF, hV]
+    · rcases a with ⟨fa, pa⟩
+      rcases a' with ⟨fa', pa'⟩
+      rw [hF, hV]
+      obtain ⟨⟨E, he, hE⟩, hp⟩ := hab
+      simp only at he hE hp
+      subst he
+      simp only
+      rw [hE cid (by simp [viewOf, hcid])]
+      split <;> simp
+  | some p =>
+    rcases p with ⟨O, z⟩
+    unfold checkFRedOrder
+    simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false,
+      goalTable_of_nil hids, hfr.2, ite_true]
+    rcases (processFScopedItems_view execF hm core S2.nextId hv' (tableGoalOf {}) _ _ _ items
+      _ _ [] [] hitems (Nat.le_succ _) hS1).cases with ⟨hF, hV⟩ | ⟨a, a', hF, hV, hab⟩
+    · rw [hF, hV]
+    · rcases a with ⟨fa, pa, ca⟩
+      rcases a' with ⟨fa', pa', ca'⟩
+      rw [hF, hV]
+      obtain ⟨⟨E, he, hE⟩, hp⟩ := hab
+      simp only at he hE hp
+      subst he
+      simp only
+      rw [hE cid (by simp [viewOf, hcid])]
+      split <;> simp
+
+theorem execFStepsFuel_view (fuel : Nat) (core : Std.HashSet Nat) :
+    ∀ b s1 s2 c hints, b ≤ s2.nextId → hints.all (viewHint core b) = true →
+      ViewRel (viewOf core b) s1 s2 →
+      OptRel (ViewRel (viewOf core b)) (execFStepsFuel fuel s1 [.rup c hints])
+        (execFStepsFuel fuel s2 [.rup c hints]) :=
+  fun b s1 s2 c hints hb hh hv => execFStepsFuel_rup_view fuel core b s1 s2 c hints hb hh hv
+
 /-- Checked deletion. -/
 theorem delcCheckedStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
     (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
     (hdb : IndexRefine.ExecDbLt execF) (hsim : ExecSim execF execV)
+    (hview : ∀ core b s1 s2 c hints, b ≤ s2.nextId → hints.all (viewHint core b) = true →
+      ViewRel (viewOf core b) s1 s2 →
+      OptRel (ViewRel (viewOf core b)) (execF s1 [.rup c hints]) (execF s2 [.rup c hints]))
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (ids : List Nat) (substPairs : List (String × String))
     (sub : Option (Array PBCatcher.ProofStep × Option Nat)) :
@@ -1624,9 +1881,14 @@ theorem delcCheckedStep_rel
           idx := IndexRefine.IdxInv.restrict hst'.idx hsubF
           core := hst'.core.erase did
           coreOnly := rfl }
-      generalize hFc : checkFRedAny execF _ _ _ _ _ _ _ _ = RF
-      have hR : OptRel (RedRel ((st.db.erase did).filter fun id _ =>
-          (st.coreIds.erase did).contains id)) RF (checkRedAny execV
+      have hR0 : OptRel (RedRel ((st.db.erase did).filter fun id _ =>
+          (st.coreIds.erase did).contains id))
+          (checkFRedAny execF { st with
+            db := (st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id
+            coreIds := st.coreIds.erase did
+            coreOnly := true } st.ord (some (st.db.erase did)) (fun _ => true) subst
+            (fromFConstr D) items.toList qedHint)
+          (checkRedAny execV
           { s with
             db := (s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id
             coreIds := s.coreIds.erase did
@@ -1634,7 +1896,6 @@ theorem delcCheckedStep_rel
           ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
           ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
           (s.db.erase did) subst (fromFConstr D) items.toList qedHint) := by
-        rw [← hFc]
         apply checkRedAny_rel execF execV hm hfr hsim hst0 st.ord s.ord hst'.ord
           (some (st.db.erase did)) (fun _ => true)
           ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
@@ -1647,11 +1908,77 @@ theorem delcCheckedStep_rel
         · intro hq X hX proved
           have hs : IndexRefine.SubMap X st.db := (IndexRefine.SubMap.of_eq hX).trans hsubF
           have hc' := (hcov hq).mono hs
-          have hrel' : DBRel X ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id) :=
+          have hrel' : DBRel X
+              ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id) :=
             DBRel_congr hst0.db hX
           have hinv' := DBInv_congr hst0.inv hX
           exact IndexRefine.dbGoalsCoveredF_eq_all subst _ X X _ _ st.occIdx st.normIdx proved
             hrel' hinv'.wf hc'.occ_cov hrel' hinv' hc'.key_cov hc'.key_auth
+      by_cases hok : delcViewOk (st.coreIds.erase did) st.nextId items.toList qedHint = true
+      · -- the subproof ran on the database itself
+        rw [ite_eq_left hok]
+        generalize hF1 : checkFRedAny execF _ _ _ _ _ _ _ _ = R1
+        have hview : R1.map Prod.fst = (checkFRedAny execF { st with
+            db := (st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id
+            coreIds := st.coreIds.erase did
+            coreOnly := true } st.ord (some (st.db.erase did)) (fun _ => true) subst
+            (fromFConstr D) items.toList qedHint).map Prod.fst := by
+          rw [← hF1]
+          refine checkFRedAny_view execF hm (st.coreIds.erase did) (hview (st.coreIds.erase did))
+            { st with db := st.db.erase did, coreIds := st.coreIds.erase did, coreOnly := true }
+            _ st.ord none (some (st.db.erase did)) (fun _ => true) subst (fromFConstr D)
+            items.toList qedHint hok ⟨st.db.erase did, rfl, fun id hid => ?_⟩
+          simp only
+          rw [IndexRefine.getElem?_filter_id]
+          simp only [viewOf, Bool.or_eq_true, decide_eq_true_eq] at hid
+          split
+          · rfl
+          · rename_i hc
+            rcases hid with hid | hid
+            · exact absurd hid hc
+            · cases he : (st.db.erase did)[id]? with
+              | none => rfl
+              | some c =>
+                exact absurd (hst'.idx.db_lt id c (IndexRefine.SubMap.erase _ _ id c he))
+                  (by omega)
+        rcases hR0.cases with ⟨hF2, hV⟩ | ⟨r, fid, hF2, hV, hrr⟩
+        · rw [hF2] at hview
+          have h1 : R1 = none := by cases R1 <;> simp_all
+          rw [h1, hV]; trivial
+        · rw [hF2] at hview
+          rcases R1 with _ | ⟨fid1, X⟩
+          · simp at hview
+          · simp only [Option.map_some, Option.some.injEq] at hview
+            rw [hV]
+            simp only
+            obtain ⟨hr1, _⟩ := hrr
+            have hspec := IndexRefine.checkFRedAny_spec execF hm hfr hdb _ _ _ _ _ _ _ _ _ hF1
+            have hlt := hspec.1
+            simp only at hlt
+            have hX := hspec.2 (fun id c hc =>
+              hst'.idx.db_lt id c (IndexRefine.SubMap.erase _ _ id c hc))
+            simp only at hX
+            exact { hst' with
+              db := DBRel_congr (DBRel_erase hst'.db did) hX
+              inv := DBInv_congr (DBInv_erase hst'.inv did) hX
+              idx := IndexRefine.IdxInv.of_fields
+                ((IndexRefine.IdxInvC.submap hst'.idx ((IndexRefine.SubMap.of_eq hX).trans
+                  (IndexRefine.SubMap.erase _ _))).bump (Nat.le_of_lt hlt)) _ rfl rfl rfl rfl rfl
+              core := hst'.core.erase did
+              nextId := by simp only; omega }
+      rw [ite_eq_right hok]
+      generalize hFc : checkFRedAny execF _ _ _ _ _ _ _ _ = RF
+      have hR : OptRel (RedRel ((st.db.erase did).filter fun id _ =>
+          (st.coreIds.erase did).contains id)) RF (checkRedAny execV
+          { s with
+            db := (s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id
+            coreIds := s.coreIds.erase did
+            coreOnly := true } s.ord
+          ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
+          ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
+          (s.db.erase did) subst (fromFConstr D) items.toList qedHint) := by
+        rw [← hFc]
+        exact hR0
       rcases hR.cases with ⟨hF, hV⟩ | ⟨r, fid, hF, hV, hrr⟩
       · rw [hF, hV]; trivial
       · rw [hF, hV]
@@ -2378,7 +2705,7 @@ theorem stepF_rel (fuel : Nat)
       exact delcCheckedStep_rel (execFStepsFuel n) (execStepsFuel n)
         (IndexRefine.execFStepsFuel_mono n)
           (IndexRefine.execFStepsFuel_execFrame n) (IndexRefine.execFStepsFuel_execDbLt n)
-          (ihf n (Nat.lt_succ_self n)) h _ _ _
+          (ihf n (Nat.lt_succ_self n)) (execFStepsFuel_view n) h _ _ _
   | defOrder od =>
     cases fuel with
     | zero => trivial
