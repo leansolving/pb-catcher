@@ -1563,17 +1563,20 @@ theorem processFRedItems_mono
       · simp at h
       · (try simp only at h); split at h
         · simp at h
-        · (try simp only at h); split at h
-          · simp at h
-          · rename_i fin0 hfin
+        · (try simp only at h)
+          split at h
+          all_goals
             (try simp only at h); split at h
-            · (try simp only at h); split at h
-              · have h1 := ih _ _ _ _ h
-                have h2 := hm _ _ _ hfin
-                simp only at h1 h2
-                omega
-              · simp at h
             · simp at h
+            · rename_i fin0 hfin
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · have h1 := ih _ _ _ _ h
+                  have h2 := hm _ _ _ hfin
+                  simp only at h1 h2
+                  omega
+                · simp at h
+              · simp at h
     · (try simp only at h); split at h
       · (try simp only at h); split at h
         · rename_i st' hst'
@@ -1601,20 +1604,10 @@ theorem processFGoalItems_mono
     · (try simp only at h); split at h
       · simp at h
       · (try simp only at h); split at h
-        · (try simp only at h); split at h
-          · simp at h
-          · rename_i fin0 hfin
+        · (try simp only at h)
+          split at h
+          all_goals
             (try simp only at h); split at h
-            · (try simp only at h); split at h
-              · have h1 := ih _ _ _ _ _ _ h
-                have h2 := hm _ _ _ hfin
-                simp only at h1 h2
-                omega
-              · simp at h
-            · simp at h
-        · (try simp only at h); split at h
-          · simp at h
-          · (try simp only at h); split at h
             · simp at h
             · rename_i fin0 hfin
               (try simp only at h); split at h
@@ -1625,6 +1618,22 @@ theorem processFGoalItems_mono
                   omega
                 · simp at h
               · simp at h
+        · (try simp only at h); split at h
+          · simp at h
+          · (try simp only at h)
+            split at h
+            all_goals
+              (try simp only at h); split at h
+              · simp at h
+              · rename_i fin0 hfin
+                (try simp only at h); split at h
+                · (try simp only at h); split at h
+                  · have h1 := ih _ _ _ _ _ _ h
+                    have h2 := hm _ _ _ hfin
+                    simp only at h1 h2
+                    omega
+                  · simp at h
+                · simp at h
     · (try simp only at h); split at h
       · (try simp only at h); split at h
         · rename_i st' hst'
@@ -1651,13 +1660,17 @@ theorem processFScopedItems_mono
     (try simp only at h); split at h
     · (try simp only at h); split at h
       · simp at h
-      · (try simp only at h); split at h
-        · simp at h
-        · rename_i fin0 p0 c0 hfin
-          have h1 := ih _ _ _ _ _ _ h
-          have h2 := processFGoalItems_mono execFn hm goalOf strictId strictPrem _ _ _ _ _ _ _ _ hfin
-          simp only at h1 h2
-          omega
+      · (try simp only at h)
+        split at h
+        all_goals
+          (try simp only at h); split at h
+          · simp at h
+          · rename_i fin0 p0 c0 hfin
+            have h1 := ih _ _ _ _ _ _ h
+            have h2 := processFGoalItems_mono execFn hm goalOf strictId strictPrem _ _ _ _ _ _ _ _
+              hfin
+            simp only at h1 h2
+            omega
     · (try simp only at h); split at h
       · simp at h
       · rename_i st' p0 c0 hst'
@@ -1998,6 +2011,135 @@ theorem execFStepsFuel_frame : ∀ (fuel : Nat) (s : FBoolCheckState)
       simp only [List.all_cons, Bool.and_eq_true] at hall
       rw [hr2 b (Nat.le_trans hb hstep.1) hall.2 id hid, hstep.2 b hb hall.1 id hid]
     · simp at h
+
+/-- The step executor leaves the constraints with ids below `b` unchanged on
+subproof steps that pass `frameStep b` (`execFStepsFuel_frame`). -/
+def ExecFrame (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState) :
+    Prop :=
+  ∀ s steps s', steps.all isLStep = true → execFn s steps = some s' →
+    ∀ b, b ≤ s.nextId → steps.all (frameStep b) = true →
+      ∀ id, id < b → s'.db[id]? = s.db[id]?
+
+theorem execFStepsFuel_execFrame (fuel : Nat) : ExecFrame (execFStepsFuel fuel) :=
+  fun s steps s' hl h => (execFStepsFuel_frame fuel s steps s' hl h).2
+
+theorem insertAllF_getElem?_lt : ∀ (cs : List Constr) (db : Std.HashMap Nat FConstr) (i id : Nat),
+    id < i → (insertAllF db i cs)[id]? = db[id]?
+  | [], _, _, _, _ => rfl
+  | c :: cs, db, i, id, h => by
+    rw [insertAllF, insertAllF_getElem?_lt cs _ (i + 1) id (by omega), insert_getElem?_lt _ h]
+
+theorem eraseIds_frame {fin st : Std.HashMap Nat FConstr} {n0 f id : Nat}
+    (hfr : ∀ id, id < n0 → fin[id]? = st[id]?) (hid : id < n0) :
+    (eraseIds fin n0 (f - n0))[id]? = st[id]? := by
+  rw [eraseIds_getElem?]
+  have : ¬ (n0 ≤ id ∧ id < n0 + (f - n0)) := by omega
+  simp only [this, ite_false]
+  exact hfr id hid
+
+/-- **Frame of the items of a scope.** `processFGoalItems` leaves the
+constraints with ids below `b` unchanged when every item passes
+`frameItem b`: a proof goal restores the database (on a copy, or by
+`eraseIds`), a step passes `frameStep b`. -/
+theorem processFGoalItems_frame
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (goalOf : String → Option Constr)
+    (strictId : String → Bool) (strictPrem : List Constr) (cur : Option PBCatcher.ScopeKind) :
+    ∀ (items : List PBCatcher.ProofStep) st proved contras fin proved' contras',
+      processFGoalItems execFn goalOf strictId strictPrem cur st items proved contras =
+        some (fin, proved', contras') →
+      ∀ b, b ≤ st.nextId → items.all (frameItem b) = true →
+        ∀ id, id < b → fin.db[id]? = st.db[id]? := by
+  intro items
+  induction items with
+  | nil =>
+    intro st proved contras fin proved' contras' h _ _ _ _ _
+    simp only [processFGoalItems, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]
+  | cons item rest ih =>
+    intro st proved contras fin proved' contras' h b hb hall id hid
+    simp only [List.all_cons, Bool.and_eq_true] at hall
+    unfold processFGoalItems at h
+    (try simp only at h); split at h
+    · (try simp only at h); split at h
+      · simp at h
+      · rename_i hforb
+        have hls := all_isLStep_of_forbidden hforb
+        (try simp only at h); split at h
+        · (try simp only at h)
+          split at h
+          · -- strict goal on the database itself
+            rename_i hall2
+            (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have h2 := hfr _ _ _ hls hfin st.nextId (by simp only; omega)
+                (all_toList_of_all hall2)
+              have hmo := hm _ _ _ hfin
+              simp only at h2 hmo
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · rw [ih _ _ _ _ _ _ h b (by simp only; omega) hall.2 id hid]
+                  exact eraseIds_frame (fun id hid' => by
+                    rw [h2 id hid']; exact insertAllF_getElem?_lt _ _ _ _ hid') (by omega)
+                · simp at h
+              · simp at h
+          · -- strict goal on a copy
+            (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have hmo := hm _ _ _ hfin
+              simp only at hmo
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · exact ih _ _ _ _ _ _ h b (by simp only; omega) hall.2 id hid
+                · simp at h
+              · simp at h
+        · (try simp only at h); split at h
+          · simp at h
+          · (try simp only at h)
+            split at h
+            · -- goal on the database itself
+              rename_i hall2
+              (try simp only at h); split at h
+              · simp at h
+              · rename_i fin0 hfin
+                have h2 := hfr _ _ _ hls hfin st.nextId (by simp only; omega)
+                  (all_toList_of_all hall2)
+                have hmo := hm _ _ _ hfin
+                simp only at h2 hmo
+                (try simp only at h); split at h
+                · (try simp only at h); split at h
+                  · rw [ih _ _ _ _ _ _ h b (by simp only; omega) hall.2 id hid]
+                    exact eraseIds_frame (fun id hid' => by
+                      rw [h2 id hid']; exact insert_getElem?_lt _ hid') (by omega)
+                  · simp at h
+                · simp at h
+            · -- goal on a copy
+              (try simp only at h); split at h
+              · simp at h
+              · rename_i fin0 hfin
+                have hmo := hm _ _ _ hfin
+                simp only at hmo
+                (try simp only at h); split at h
+                · (try simp only at h); split at h
+                  · exact ih _ _ _ _ _ _ h b (by simp only; omega) hall.2 id hid
+                  · simp at h
+                · simp at h
+    · (try simp only at h); split at h
+      · (try simp only at h); split at h
+        · rename_i hls1 _ st' hst'
+          have hfs : frameStep b item = true := by
+            have := hall.1
+            cases item <;> simp_all [frameItem, isLStep]
+          have hl1 : [item].all isLStep = true := by
+            simp only [List.all_cons, List.all_nil, Bool.and_true]; exact hls1
+          have hf1 : [item].all (frameStep b) = true := by
+            simp only [List.all_cons, List.all_nil, Bool.and_true]; exact hfs
+          have h1 := hfr _ [item] _ hl1 hst' b hb hf1 id hid
+          rw [ih _ _ _ _ _ _ h b (Nat.le_trans hb (hm _ _ _ hst')) hall.2 id hid, h1]
+        · simp at h
+      · simp at h
 
 /-- Spec of a fast step: the id counter does not decrease and the index
 invariant is preserved. -/

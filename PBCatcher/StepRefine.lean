@@ -708,6 +708,19 @@ theorem StateRel.negGoal {fs : FBoolCheckState} {s : BoolCheckState} (h : StateR
       { s with db := s.db.insert s.nextId (negTriv G), nextId := s.nextId + 1 } :=
   h.insert_next _ _ (fromFConstr_toFConstr _) (toFConstr_inv _)
 
+/-- The state after a subproof on the database itself: the restored
+database agrees id by id with the old one. -/
+theorem StateRel.restore {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
+    {X : Std.HashMap Nat FConstr} (hX : ∀ id : Nat, X[id]? = fs.db[id]?) {n m : Nat}
+    (hn : fs.nextId ≤ n) (hnm : n = m) :
+    StateRel { fs with db := X, nextId := n } { s with nextId := m } :=
+  { h with
+    db := DBRel_congr h.db hX
+    inv := DBInv_congr h.inv hX
+    idx := IndexRefine.IdxInv.bump
+      (IndexRefine.IdxInv.restrict h.idx (IndexRefine.SubMap.of_eq hX)) hn
+    nextId := hnm }
+
 /-- The verified `processRedItems` on an item that is not a closed `proofgoal`. -/
 theorem processRedItems_cons_other
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
@@ -831,7 +844,8 @@ theorem processFScopedItems_cons_otherF
 theorem processRedItems_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     (goalOf : String → Option Constr) :
     ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) (s : BoolCheckState)
       (proved : List (String × Constr)), StateRel fs s →
@@ -845,12 +859,38 @@ theorem processRedItems_rel
     by_cases hpg : ∃ gid steps hh, item = .proofgoal gid steps (some hh)
     · obtain ⟨gid, steps, hh, rfl⟩ := hpg
       simp only [processFRedItems, processRedItems]
-      cases steps.any innerStepForbidden <;>
+      cases hforb : steps.any innerStepForbidden <;>
         simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
+      have hls := IndexRefine.all_isLStep_of_forbidden (by rw [hforb]; exact Bool.false_ne_true)
       cases goalOf gid with
       | none => trivial
       | some G =>
         simp only
+        by_cases hall : steps.all (frameStep fs.nextId) = true
+        · -- the goal ran on the database itself
+          rw [ite_eq_left hall]
+          rcases (hsim _ _ steps.toList (h.negGoal G)).cases with
+            ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
+          · rw [hF, hV]; trivial
+          · rw [hF, hV]
+            simp only
+            have hmono := hm _ _ _ hF
+            simp only at hmono
+            have hX : ∀ id : Nat,
+                (eraseIds a.db fs.nextId (a.nextId - fs.nextId))[id]? = fs.db[id]? :=
+              IndexRefine.eraseIds_restore (fun id hid => by
+                rw [hfr _ _ _ hls hF fs.nextId (by simp only; omega)
+                  (IndexRefine.all_toList_of_all hall) id hid]
+                exact IndexRefine.insert_getElem?_lt _ hid) h.idx.db_lt hab.idx.db_lt
+            rcases DBRel.cases hab.db hh with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+            · rw [hf, hv]; trivial
+            · rw [hf, hv]
+              simp only
+              rw [isContra_eq]
+              cases (fromFConstr d).isContra <;>
+                simp only [Bool.false_eq_true, ite_false, ite_true]
+              exact ih _ _ _ (h.restore hX (by omega) hab.nextId)
+        rw [ite_eq_right hall]
         rcases (hsim _ _ steps.toList (h.negGoal G)).cases with
           ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
         · rw [hF, hV]; trivial
@@ -879,7 +919,8 @@ theorem processRedItems_rel
 theorem processGoalItems_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     (goalOf : String → Option Constr) (strictId : String → Bool)
     (strictPrem : List Constr) (cur : Option PBCatcher.ScopeKind) :
     ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) (s : BoolCheckState)
@@ -894,13 +935,39 @@ theorem processGoalItems_rel
     by_cases hpg : ∃ gid steps hh, item = .proofgoal gid steps (some hh)
     · obtain ⟨gid, steps, hh, rfl⟩ := hpg
       simp only [processFGoalItems, processGoalItems]
-      cases steps.any innerStepForbidden <;>
+      cases hforb : steps.any innerStepForbidden <;>
         simp only [ite_true, ite_false, Bool.false_eq_true, OptRel]
+      have hls := IndexRefine.all_isLStep_of_forbidden (by rw [hforb]; exact Bool.false_ne_true)
       cases strictId gid <;> simp only [ite_true, ite_false, Bool.false_eq_true]
       · cases goalOf gid with
         | none => trivial
         | some G =>
           simp only
+          by_cases hall : steps.all (frameStep fs.nextId) = true
+          · -- the goal ran on the database itself
+            rw [ite_eq_left hall]
+            rcases (hsim _ _ steps.toList (h.negGoal G)).cases with
+              ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
+            · rw [hF, hV]; trivial
+            · rw [hF, hV]
+              simp only
+              have hmono := hm _ _ _ hF
+              simp only at hmono
+              have hX : ∀ id : Nat,
+                  (eraseIds a.db fs.nextId (a.nextId - fs.nextId))[id]? = fs.db[id]? :=
+                IndexRefine.eraseIds_restore (fun id hid => by
+                  rw [hfr _ _ _ hls hF fs.nextId (by simp only; omega)
+                    (IndexRefine.all_toList_of_all hall) id hid]
+                  exact IndexRefine.insert_getElem?_lt _ hid) h.idx.db_lt hab.idx.db_lt
+              rcases DBRel.cases hab.db hh with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+              · rw [hf, hv]; trivial
+              · rw [hf, hv]
+                simp only
+                rw [isContra_eq]
+                cases (fromFConstr d).isContra <;>
+                  simp only [Bool.false_eq_true, ite_false, ite_true]
+                exact ih _ _ _ _ (h.restore hX (by omega) hab.nextId)
+          rw [ite_eq_right hall]
           rcases (hsim _ _ steps.toList (h.negGoal G)).cases with
             ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
           · rw [hF, hV]; trivial
@@ -916,7 +983,32 @@ theorem processGoalItems_rel
               cases (fromFConstr d).isContra <;>
                 simp only [Bool.false_eq_true, ite_false, ite_true]
               exact ih _ _ _ _ (h.bump (by omega) hab.nextId)
-      · rcases (hsim _ _ steps.toList (h.insertAll strictPrem)).cases with
+      · by_cases hall : steps.all (frameStep fs.nextId) = true
+        · -- the strict goal ran on the database itself
+          rw [ite_eq_left hall]
+          rcases (hsim _ _ steps.toList (h.insertAll strictPrem)).cases with
+            ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
+          · rw [hF, hV]; trivial
+          · rw [hF, hV]
+            simp only
+            have hmono := hm _ _ _ hF
+            simp only at hmono
+            have hX : ∀ id : Nat,
+                (eraseIds a.db fs.nextId (a.nextId - fs.nextId))[id]? = fs.db[id]? :=
+              IndexRefine.eraseIds_restore (fun id hid => by
+                rw [hfr _ _ _ hls hF fs.nextId (by simp only; omega)
+                  (IndexRefine.all_toList_of_all hall) id hid]
+                exact IndexRefine.insertAllF_getElem?_lt _ _ _ _ hid) h.idx.db_lt hab.idx.db_lt
+            rcases DBRel.cases hab.db hh with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+            · rw [hf, hv]; trivial
+            · rw [hf, hv]
+              simp only
+              rw [isContra_eq]
+              cases (fromFConstr d).isContra <;>
+                simp only [Bool.false_eq_true, ite_false, ite_true]
+              exact ih _ _ _ _ (h.restore hX (by omega) hab.nextId)
+        rw [ite_eq_right hall]
+        rcases (hsim _ _ steps.toList (h.insertAll strictPrem)).cases with
           ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
         · rw [hF, hV]; trivial
         · rw [hF, hV]
@@ -945,7 +1037,8 @@ theorem processGoalItems_rel
 theorem processScopedItems_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     (goalOf : String → Option Constr) (strictId : String → Bool)
     (strictPrem : List Constr) (scopePrem : PBCatcher.ScopeKind → Option (List Constr)) :
     ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) (s : BoolCheckState)
@@ -965,8 +1058,33 @@ theorem processScopedItems_rel
       | none => trivial
       | some prem =>
         simp only
-        have hr := processGoalItems_rel execF execV hm hsim goalOf strictId strictPrem (some kind)
-          its.toList _ _ proved contras (h.insertAll prem)
+        have hr := processGoalItems_rel execF execV hm hfr hsim goalOf strictId strictPrem
+          (some kind) its.toList _ _ proved contras (h.insertAll prem)
+        by_cases hall : its.all (frameItem fs.nextId) = true
+        · -- the scope ran on the database itself
+          rw [ite_eq_left hall]
+          rcases hr.cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
+          · rw [hF, hV]; trivial
+          · rcases a with ⟨fa, pa, ca⟩
+            rcases b with ⟨fb, pb, cb⟩
+            rw [hF, hV]
+            simp only
+            obtain ⟨hab1, hab2⟩ := hab
+            simp only [Prod.mk.injEq] at hab2
+            obtain ⟨rfl, rfl⟩ := hab2
+            have hmono := IndexRefine.processFGoalItems_mono execF hm goalOf strictId strictPrem _
+              _ _ _ _ _ _ _ hF
+            simp only at hmono
+            have hfrm := IndexRefine.processFGoalItems_frame execF hm hfr goalOf strictId strictPrem
+              _ _ _ _ _ _ _ _ hF fs.nextId (by simp only; omega)
+              (IndexRefine.all_toList_of_all hall)
+            have hX : ∀ id : Nat,
+                (eraseIds fa.db fs.nextId (fa.nextId - fs.nextId))[id]? = fs.db[id]? :=
+              IndexRefine.eraseIds_restore (fun id hid => by
+                rw [hfrm id hid]
+                exact IndexRefine.insertAllF_getElem?_lt _ _ _ _ hid) h.idx.db_lt hab1.idx.db_lt
+            exact ih _ _ _ _ (h.restore hX (by omega) hab1.nextId)
+        rw [ite_eq_right hall]
         rcases hr.cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
         · rw [hF, hV]; trivial
         · rcases a with ⟨fa, pa, ca⟩
@@ -985,7 +1103,7 @@ theorem processScopedItems_rel
       rw [processFScopedItems_cons_otherF execF goalOf strictId strictPrem scopePrem fs item rest
         proved contras hnot, processScopedItems_cons_other execV goalOf strictId strictPrem
         scopePrem s item rest proved contras hnot]
-      have hr := processGoalItems_rel execF execV hm hsim goalOf strictId strictPrem none
+      have hr := processGoalItems_rel execF execV hm hfr hsim goalOf strictId strictPrem none
         [item] fs s proved contras h
       rcases hr.cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
       · rw [hF, hV]; trivial
@@ -1003,7 +1121,8 @@ theorem processScopedItems_rel
 theorem checkRedundance_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (goalDb lookupDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
     (goalDbV lookupDbV : Std.HashMap Nat Constr) (hlook : DBRel lookupDb lookupDbV)
@@ -1020,7 +1139,7 @@ theorem checkRedundance_rel
     funext gid; rw [h.curObj]; exact redGoalOfF_eq subst C s.curObj hlook gid
   rw [hg]
   have hst1 := h.insert_next _ _ (rupNegateF_toFConstr C) (rupNegateF_inv _ (toFConstr_inv C))
-  rcases (processRedItems_rel execF execV hm hsim (redGoalOf subst C s.curObj lookupDbV) items
+  rcases (processRedItems_rel execF execV hm hfr hsim (redGoalOf subst C s.curObj lookupDbV) items
     _ _ [] hst1).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
   · rw [hF, hV]
   · rcases a with ⟨fa, pa⟩
@@ -1042,7 +1161,8 @@ theorem checkRedundance_rel
 theorem checkRedOrder_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
     (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
@@ -1058,14 +1178,14 @@ theorem checkRedOrder_rel
     checkFRedOrder execF fs O z goalDb lookupDb freshDb goalOk subst C items qedHint =
       checkRedOrder execV s O z goalDbV lookupDbV freshDbV subst C items qedHint := by
   unfold checkFRedOrder checkRedOrder
-  have hfr : (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
+  have hfsh : (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
       !domFreshF O.aux fs.occIdx freshDb (normalizeConstr C) fs.curObj subst) =
       (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
       !domFresh O.aux freshDbV (normalizeConstr C) s.curObj subst) := by
     cases qedHint with
     | some _ => rfl
     | none => rw [hfresh rfl]
-  rw [hfr]
+  rw [hfsh]
   by_cases hc : (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
       !domFresh O.aux freshDbV (normalizeConstr C) s.curObj subst) = true
   · rw [ite_eq_left hc, ite_eq_left hc]
@@ -1079,7 +1199,7 @@ theorem checkRedOrder_rel
       exact hlook n
     rw [hg]
     have hst1 := h.insert_next _ _ (rupNegateF_toFConstr C) (rupNegateF_inv _ (toFConstr_inv C))
-    rcases (processScopedItems_rel execF execV hm hsim
+    rcases (processScopedItems_rel execF execV hm hfr hsim
       (redOrdGoalOf O z subst C s.curObj (fun n => lookupDbV[n]?)) (fun _ => false) []
       (if hasScope items then redScopePrem O z subst else fun _ => none) items
       _ _ [] [] hst1).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
@@ -1104,7 +1224,8 @@ theorem checkRedOrder_rel
 theorem checkRedAny_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (ord ordV : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal)) (hord : ord = ordV)
     (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
@@ -1123,11 +1244,12 @@ theorem checkRedAny_rel
   unfold checkFRedAny checkRedAny
   cases ord with
   | none =>
-    exact checkRedundance_rel execF execV hm hsim h goalDb lookupDb goalOk goalDbV lookupDbV hlook
+    exact checkRedundance_rel execF execV hm hfr hsim h goalDb lookupDb goalOk goalDbV lookupDbV
+      hlook
       subst C items qedHint hgoals
   | some p =>
     rcases p with ⟨O, z⟩
-    exact checkRedOrder_rel execF execV hm hsim h O z goalDb lookupDb freshDb goalOk goalDbV
+    exact checkRedOrder_rel execF execV hm hfr hsim h O z goalDb lookupDb freshDb goalOk goalDbV
       lookupDbV freshDbV hlook subst C items qedHint (fun hq => hfresh hq O.aux) hgoals
 
 /-! ### Steps with subproofs -/
@@ -1160,7 +1282,8 @@ theorem filter_core_eq {A B : Std.HashSet Nat} (h : CoreEq A B) :
 theorem redStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (constr : PBCatcher.OPBConstr) (substPairs : List (String × String))
     (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
@@ -1192,7 +1315,7 @@ theorem redStep_rel
           checkRedAny execV s s.ord
             (if s.s2c = true then s.db.filter fun id _ => s.coreIds.contains id else s.db)
             s.db s.db subst C items qedHint := by
-        apply checkRedAny_rel execF execV hm hsim hst' _ _ hst'.ord _ _ _ _ _ _ _ hst'.db
+        apply checkRedAny_rel execF execV hm hfr hsim hst' _ _ hst'.ord _ _ _ _ _ _ _ hst'.db
         · intro hq A
           rw [IndexRefine.domFreshF_state st (hcov hq) st.db (IndexRefine.SubMap.refl _) s.db
             hst'.db hst'.inv.wf, hst'.curObj]
@@ -1223,7 +1346,8 @@ theorem redStep_rel
 theorem delcCheckedStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (ids : List Nat) (substPairs : List (String × String))
     (sub : Option (Array PBCatcher.ProofStep × Option Nat)) :
@@ -1275,7 +1399,7 @@ theorem delcCheckedStep_rel
           idx := IndexRefine.IdxInv.restrict hst'.idx hsubF
           core := hst'.core.erase did
           coreOnly := rfl }
-      have heq := checkRedAny_rel execF execV hm hsim hst0 st.ord s.ord hst'.ord
+      have heq := checkRedAny_rel execF execV hm hfr hsim hst0 st.ord s.ord hst'.ord
         ((st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id)
         ((st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id)
         (st.db.erase did) (fun _ => true)
@@ -1317,7 +1441,8 @@ theorem delcCheckedStep_rel
 theorem checkDominance_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr) (items : List PBCatcher.ProofStep)
@@ -1340,7 +1465,7 @@ theorem checkDominance_rel
     exact h.db n
   rw [hg]
   have hst1 := h.insert_next _ _ (rupNegateF_toFConstr C) (rupNegateF_inv _ (toFConstr_inv C))
-  rcases (processScopedItems_rel execF execV hm hsim
+  rcases (processScopedItems_rel execF execV hm hfr hsim
     (domGoalOf O z subst s.curObj (fun n => s.db[n]?)) (domStrictId O.defs.length)
     (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst))) (domScopePrem O z subst) items
     _ _ [] [] hst1).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
@@ -1366,7 +1491,8 @@ theorem checkDominance_rel
 theorem domStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (constr : PBCatcher.OPBConstr) (substPairs : List (String × String))
     (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
@@ -1393,15 +1519,15 @@ theorem domStep_rel
         have hst' := h.extendIdx
         have hord : fs.extendIdx.ord = some (O, z) := hst'.ord.trans hso
         generalize fs.extendIdx = st at hcov hst' hord
-        have hfr : domFreshF O.aux st.occIdx st.db (normalizeConstr C) st.curObj subst =
+        have hfsh : domFreshF O.aux st.occIdx st.db (normalizeConstr C) st.curObj subst =
             domFresh O.aux s.db (normalizeConstr C) s.curObj subst := by
           rw [IndexRefine.domFreshF_state st hcov st.db (IndexRefine.SubMap.refl _) s.db
             hst'.db hst'.inv.wf, hst'.curObj]
-        rw [hfr]
+        rw [hfsh]
         by_cases c1 : (!domFresh O.aux s.db (normalizeConstr C) s.curObj subst) = true
         · rw [ite_eq_left c1, ite_eq_left c1]; trivial
         rw [ite_eq_right c1, ite_eq_right c1]
-        have heq := checkDominance_rel execF execV hm hsim hst' O z subst C items qedHint
+        have heq := checkDominance_rel execF execV hm hfr hsim hst' O z subst C items qedHint
           (fun _ proved => by
             rw [IndexRefine.dbGoalsCoveredDomF_dom st hcov s.db hst'.db hst'.inv,
               filter_core_eq hst'.core])
@@ -1428,7 +1554,8 @@ theorem domStep_rel
 theorem objuStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (kind : PBCatcher.ObjUpdateKind) (pobj : PBCatcher.ProofObjective)
     (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
@@ -1457,7 +1584,7 @@ theorem objuStep_rel
         idx := IndexRefine.IdxInv.restrict h.idx (IndexRefine.SubMap.filter _ _)
         coreOnly := rfl }
     rw [h.curObj, h.curOffset] at hst0 ⊢
-    rcases (processRedItems_rel execF execV hm hsim _ items _ _ [] hst0).cases with
+    rcases (processRedItems_rel execF execV hm hfr hsim _ items _ _ [] hst0).cases with
       ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
     · rw [hF, hV]; trivial
     · rcases a with ⟨fa, pa⟩
@@ -1517,14 +1644,16 @@ theorem StateRel.withLocalDb {fs : FBoolCheckState} {s : BoolCheckState} (h : St
 theorem checkOrderProof_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (start : Nat) (prem goals : List Constr) (items : List PBCatcher.ProofStep) :
     checkOrderProofF execF fs start prem goals items = checkOrderProof execV s start prem goals items := by
   unfold checkOrderProofF checkOrderProof
   have hloc := h.withLocalDb (mkFDBRec prem start) (mkDBRec prem start) (start + prem.length)
     (mkFDBRec_rel prem start).1 (mkFDBRec_rel prem start).2 (IndexRefine.mkFDBRec_lt prem start)
-  rcases (processRedItems_rel execF execV hm hsim (hashGoalOf goals) items _ _ [] hloc).cases with
+  rcases (processRedItems_rel execF execV hm hfr hsim (hashGoalOf goals) items _ _ []
+    hloc).cases with
     ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
   · rw [hF, hV]
   · rcases a with ⟨fa, pa⟩
@@ -1539,7 +1668,8 @@ theorem checkOrderProof_rel
 theorem checkSpecChain_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV) (aux : List Nat) :
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV) (aux : List Nat) :
     ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) (s : BoolCheckState),
       StateRel fs s → checkSpecChainF execF aux fs items = checkSpecChain execV aux s items := by
   intro items
@@ -1575,7 +1705,7 @@ theorem checkSpecChain_rel
             exact IndexRefine.extendIdx_covers fs h.idx
           have hst' := h.condExt qedHint.isNone
           generalize (if qedHint.isNone = true then fs.extendIdx else fs) = st at hcov hst'
-          have heq := checkRedundance_rel execF execV hm hsim hst' st.db st.db (fun _ => true)
+          have heq := checkRedundance_rel execF execV hm hfr hsim hst' st.db st.db (fun _ => true)
             s.db s.db hst'.db subst C its qedHint
             (fun hq proved => IndexRefine.dbGoalsCoveredF_eq_all subst _ st.db st.db s.db s.db
               st.occIdx st.normIdx proved hst'.db hst'.inv.wf (hcov hq).occ_cov hst'.db
@@ -1601,7 +1731,8 @@ theorem checkSpecChain_rel
 theorem defOrderStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
-    (hm : IndexRefine.ExecMono execF) (hsim : ExecSim execF execV)
+    (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
+    (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (od : PBCatcher.OrderDef PBCatcher.ProofStep) :
     OptRel StateRel (defOrderFStep execF fs od) (defOrderStep execV s od) := by
@@ -1619,19 +1750,19 @@ theorem defOrderStep_rel
         simp only
         have hloc := h.withLocalDb {} {} 1 (fun id => by simp) (fun id c hc => by simp at hc)
           (fun id c hc => by simp at hc)
-        rw [checkSpecChain_rel execF execV hm hsim od.aux _ _ _ hloc]
+        rw [checkSpecChain_rel execF execV hm hfr hsim od.aux _ _ _ hloc]
         cases checkSpecChain execV od.aux (s.withLocalDb {} 1) (od.spec.getD #[]).toList with
         | none => trivial
         | some steps =>
           simp only
           split
           · trivial
-          · rw [checkOrderProof_rel execF execV hm hsim h]
+          · rw [checkOrderProof_rel execF execV hm hfr hsim h]
             cases checkOrderProof execV s 1 _ _ t.proof.toList with
             | none => trivial
             | some tid =>
               simp only
-              rw [checkOrderProof_rel execF execV hm hsim h]
+              rw [checkOrderProof_rel execF execV hm hfr hsim h]
               cases checkOrderProof execV s tid _ _ refl.toList with
               | none => trivial
               | some _ =>
@@ -1827,6 +1958,7 @@ theorem stepF_rel (fuel : Nat)
       | zero => trivial
       | succ n =>
         exact objuStep_rel (execFStepsFuel n) (execStepsFuel n) (IndexRefine.execFStepsFuel_mono n)
+          (IndexRefine.execFStepsFuel_execFrame n)
           (ihf n (Nat.lt_succ_self n)) h _ _ _ _
   | output => exact h
   | conclusionNone => exact h
@@ -1914,31 +2046,37 @@ theorem stepF_rel (fuel : Nat)
     | zero => trivial
     | succ n =>
       exact redStep_rel (execFStepsFuel n) (execStepsFuel n) (IndexRefine.execFStepsFuel_mono n)
+        (IndexRefine.execFStepsFuel_execFrame n)
         (ihf n (Nat.lt_succ_self n)) h _ _ _ _
   | dom constr substPairs goals =>
     cases fuel with
     | zero => trivial
     | succ n =>
       exact domStep_rel (execFStepsFuel n) (execStepsFuel n) (IndexRefine.execFStepsFuel_mono n)
+        (IndexRefine.execFStepsFuel_execFrame n)
         (ihf n (Nat.lt_succ_self n)) h _ _ _ _
   | strengthening rule constr substPairs items qedHint =>
     cases rule <;> cases fuel <;> try trivial
     · exact redStep_rel (execFStepsFuel _) (execStepsFuel _) (IndexRefine.execFStepsFuel_mono _)
+        (IndexRefine.execFStepsFuel_execFrame _)
         (ihf _ (Nat.lt_succ_self _)) h _ _ _ _
     · exact domStep_rel (execFStepsFuel _) (execStepsFuel _) (IndexRefine.execFStepsFuel_mono _)
+        (IndexRefine.execFStepsFuel_execFrame _)
         (ihf _ (Nat.lt_succ_self _)) h _ _ _ _
   | delcChecked ids substPairs sub =>
     cases fuel with
     | zero => trivial
     | succ n =>
       exact delcCheckedStep_rel (execFStepsFuel n) (execStepsFuel n)
-        (IndexRefine.execFStepsFuel_mono n) (ihf n (Nat.lt_succ_self n)) h _ _ _
+        (IndexRefine.execFStepsFuel_mono n)
+          (IndexRefine.execFStepsFuel_execFrame n) (ihf n (Nat.lt_succ_self n)) h _ _ _
   | defOrder od =>
     cases fuel with
     | zero => trivial
     | succ n =>
       exact defOrderStep_rel (execFStepsFuel n) (execStepsFuel n)
-        (IndexRefine.execFStepsFuel_mono n) (ihf n (Nat.lt_succ_self n)) h od
+        (IndexRefine.execFStepsFuel_mono n)
+          (IndexRefine.execFStepsFuel_execFrame n) (ihf n (Nat.lt_succ_self n)) h od
 
 /-! ### The loop -/
 

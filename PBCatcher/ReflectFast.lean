@@ -1003,6 +1003,37 @@ def dbGoalsCoveredF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if !ok then return false
   return true
 
+/-! ### Subproofs on the live database
+
+The verified checker runs a subproof (`pbc`, a `proofgoal` of `red`/`dom`)
+on a copy of the database and continues with the database it had before.
+The fast checker runs it on the database itself and erases afterwards the
+ids the subproof used (`eraseIds`), which restores the database: every id of
+the database is below the id counter (`IndexRefine.IdxInvC.db_lt`), and the
+subproof leaves the constraints with smaller ids unchanged when each of its
+steps passes `frameStep` (`IndexRefine.execFStepsFuel_frame`). A subproof
+whose `deld` names an older id runs on a copy as before. -/
+
+/-- Erases the `k` ids `lo, lo + 1, …, lo + k - 1` from `db`. -/
+def eraseIds : Std.HashMap Nat FConstr → Nat → Nat → Std.HashMap Nat FConstr
+  | db, _, 0 => db
+  | db, lo, k + 1 => eraseIds (db.erase lo) (lo + 1) k
+
+/-- A subproof step that leaves every constraint with an id below `b`
+unchanged: a derivation (`pol`, `rup`, `ia`, or a `pbc`, which restores the
+database itself) or a `deld` of ids from `b` on. -/
+def frameStep (b : Nat) : PBCatcher.ProofStep → Bool
+  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ => true
+  | .deld ids => ids.all fun id => decide (b ≤ id)
+  | _ => false
+
+/-- An item of a subproof scope that leaves every constraint with an id
+below `b` unchanged: a `proofgoal` (which restores the database itself) or a
+step that passes `frameStep b`. -/
+def frameItem (b : Nat) : PBCatcher.ProofStep → Bool
+  | .proofgoal _ _ _ => true
+  | s => frameStep b s
+
 /-- Mirrors `processRedItems`. -/
 def processFRedItems
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1017,6 +1048,25 @@ def processFRedItems
       match goalOf gid with
       | none => none
       | some G =>
+        let n0 := st.nextId
+        if steps.all (frameStep n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match execFn { st with db := db.insert n0 (toFConstr (negTriv G)), nextId := n0 + 1 }
+              steps.toList with
+          | none => none
+          | some fin =>
+            match fin.db[h]? with
+            | some c =>
+              if c.isContra then
+                let f := fin.nextId
+                processFRedItems execFn goalOf
+                  { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest
+                  ((gid, G) :: proved)
+              else none
+            | none => none
+        else
         let sub := { st with
           db := st.db.insert st.nextId (toFConstr (negTriv G))
           nextId := st.nextId + 1 }
@@ -1066,30 +1116,6 @@ def insertAllF : Std.HashMap Nat FConstr → Nat → List Constr → Std.HashMap
   | db, _, [] => db
   | db, i, c :: cs => insertAllF (db.insert i (toFConstr c)) (i + 1) cs
 
-/-! ### Subproofs on the live database
-
-The verified checker runs a subproof (`pbc`, a `proofgoal` of `red`/`dom`)
-on a copy of the database and continues with the database it had before.
-The fast checker runs it on the database itself and erases afterwards the
-ids the subproof used (`eraseIds`), which restores the database: every id of
-the database is below the id counter (`IndexRefine.IdxInvC.db_lt`), and the
-subproof leaves the constraints with smaller ids unchanged when each of its
-steps passes `frameStep` (`IndexRefine.execFStepsFuel_frame`). A subproof
-whose `deld` names an older id runs on a copy as before. -/
-
-/-- Erases the `k` ids `lo, lo + 1, …, lo + k - 1` from `db`. -/
-def eraseIds : Std.HashMap Nat FConstr → Nat → Nat → Std.HashMap Nat FConstr
-  | db, _, 0 => db
-  | db, lo, k + 1 => eraseIds (db.erase lo) (lo + 1) k
-
-/-- A subproof step that leaves every constraint with an id below `b`
-unchanged: a derivation (`pol`, `rup`, `ia`, or a `pbc`, which restores the
-database itself) or a `deld` of ids from `b` on. -/
-def frameStep (b : Nat) : PBCatcher.ProofStep → Bool
-  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ => true
-  | .deld ids => ids.all fun id => decide (b ≤ id)
-  | _ => false
-
 /-- Mirrors `processGoalItems`. -/
 def processFGoalItems
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1104,7 +1130,27 @@ def processFGoalItems
     match item with
     | .proofgoal gid steps (some h) =>
       if steps.any innerStepForbidden then none else
+      let n0 := st.nextId
       if strictId gid then
+        if steps.all (frameStep n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match execFn { st with
+              db := insertAllF db n0 strictPrem
+              nextId := n0 + strictPrem.length } steps.toList with
+          | none => none
+          | some fin =>
+            match fin.db[h]? with
+            | some c =>
+              if c.isContra then
+                let f := fin.nextId
+                processFGoalItems execFn goalOf strictId strictPrem cur
+                  { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest proved
+                  (cur :: contras)
+              else none
+            | none => none
+        else
         match execFn { st with
             db := insertAllF st.db st.nextId strictPrem
             nextId := st.nextId + strictPrem.length } steps.toList with
@@ -1121,6 +1167,24 @@ def processFGoalItems
       match goalOf gid with
       | none => none
       | some G =>
+        if steps.all (frameStep n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match execFn { st with db := db.insert n0 (toFConstr (negTriv G)), nextId := n0 + 1 }
+              steps.toList with
+          | none => none
+          | some fin =>
+            match fin.db[h]? with
+            | some c =>
+              if c.isContra then
+                let f := fin.nextId
+                processFGoalItems execFn goalOf strictId strictPrem cur
+                  { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest
+                  ((gid, G, cur) :: proved) contras
+              else none
+            | none => none
+        else
         match execFn { st with
             db := st.db.insert st.nextId (toFConstr (negTriv G))
             nextId := st.nextId + 1 } steps.toList with
@@ -1157,6 +1221,21 @@ def processFScopedItems
       match scopePrem kind with
       | none => none
       | some prem =>
+        let n0 := st.nextId
+        if items.all (frameItem n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match processFGoalItems execFn goalOf strictId strictPrem (some kind)
+              { st with
+                db := insertAllF db n0 prem
+                nextId := n0 + prem.length } items.toList proved contras with
+          | none => none
+          | some (fin, proved', contras') =>
+            let f := fin.nextId
+            processFScopedItems execFn goalOf strictId strictPrem scopePrem
+              { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest proved' contras'
+        else
         match processFGoalItems execFn goalOf strictId strictPrem (some kind)
             { st with
               db := insertAllF st.db st.nextId prem
