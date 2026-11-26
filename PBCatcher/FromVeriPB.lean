@@ -110,14 +110,29 @@ also accepts `_` separators, which VeriPB does not). -/
 def isIntToken (s : String) : Bool :=
   isDecDigits s || ((s.startsWith "+" || s.startsWith "-") && isDecDigits (s.drop 1).toString)
 
+/-- The bytes of `s` from byte `k` on are a nonempty run of decimal digits:
+their value (one pass over the bytes). -/
+def digitsValAt? (s : String) (k : Nat) : Option Nat := Id.run do
+  let n := s.utf8ByteSize
+  if k ≥ n then return none
+  let mut v := 0
+  for i in [k:n] do
+    let b := byteAt s i
+    -- 48..57 = '0'..'9'
+    if b < 48 || b > 57 then return none
+    v := v * 10 + (b - 48).toNat
+  return some v
+
 /-- Parse an integer token `[+-]?[0-9]+`. -/
 def intTokenVal? (s : String) : Option Int :=
-  if !isIntToken s then none
-  else if s.startsWith "+" then (s.drop 1).toString.toInt? else s.toInt?
+  -- 43 = '+', 45 = '-'
+  let b := byteAt s 0
+  if b == 43 then (digitsValAt? s 1).map Int.ofNat
+  else if b == 45 then (digitsValAt? s 1).map fun v => -(Int.ofNat v)
+  else (digitsValAt? s 0).map Int.ofNat
 
 /-- Parse a natural number token `[0-9]+`. -/
-def natTokenVal? (s : String) : Option Nat :=
-  if isDecDigits s then s.toNat? else none
+def natTokenVal? (s : String) : Option Nat := digitsValAt? s 0
 
 /-! ### Tokenizer
 
@@ -722,14 +737,16 @@ def varNameToIdx (varName : String) : Except String Nat :=
     | none => .error s!"invalid variable name: {varName}"
   else .error s!"expected variable name starting with 'x', got: {varName}"
 
-/-- Convert raw substitution string pairs to kernel-level (Nat x SubstVal). -/
+/-- Convert raw substitution string pairs to kernel-level (Nat x SubstVal),
+in the order of first occurrence. `seen` maps each variable of `acc` (the
+result so far, reversed) to its value. -/
 def parseSubstPairs (pairs : List (String × String)) (numVars : Nat) :
     Except String (List (Nat × Sat.PB.SubstVal)) :=
   let rec go (remaining : List (String × String))
-      (seen : Std.HashSet Nat) (acc : List (Nat × Sat.PB.SubstVal)) :
+      (seen : Std.HashMap Nat Sat.PB.SubstVal) (acc : List (Nat × Sat.PB.SubstVal)) :
       Except String (List (Nat × Sat.PB.SubstVal)) :=
     match remaining with
-    | [] => .ok acc
+    | [] => .ok acc.reverse
     | (varStr, valStr) :: rest => do
       let varIdx ← varNameToIdx varStr
       if varIdx >= numVars then
@@ -755,11 +772,11 @@ def parseSubstPairs (pairs : List (String × String)) (numVars : Nat) :
           | .error e => .error s!"invalid substitution value '{valStr}': {e}"
         -- a repeated entry with the same target is ignored, a conflicting one is
         -- an error (CakePB; VeriPB keeps the first)
-        match Sat.PB.lookupSubst acc varIdx with
+        match seen[varIdx]? with
         | some sv' =>
           if sv' == sv then go rest seen acc
           else .error s!"conflicting substitutions for variable {varStr} (index {varIdx})"
-        | none => go rest (seen.insert varIdx) (acc ++ [(varIdx, sv)])
+        | none => go rest (seen.insert varIdx sv) ((varIdx, sv) :: acc)
   go pairs ∅ []
 
 /-- Parse a coefficient string like "+1", "3", "-2" into an Int.

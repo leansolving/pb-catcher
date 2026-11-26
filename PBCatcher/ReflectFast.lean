@@ -225,10 +225,11 @@ def divFConstr (c : FConstr) (k : Nat) : FConstr :=
     if k == 0 then 0 else c.split⟩
 
 /-- Saturation keeps blocks blocks unless the degree is `0`, which zeroes
-every coefficient. -/
+every coefficient. (The degree is bound first, so that the map does not
+capture `c` and can update `c.coeffs` in place.) -/
 def saturateFConstr (c : FConstr) : FConstr :=
-  ⟨c.coeffs.map (min · c.degree), c.lits, c.degree,
-    if c.degree == 0 then 0 else c.split⟩
+  let d := c.degree
+  ⟨c.coeffs.map (min · d), c.lits, d, if d == 0 then 0 else c.split⟩
 
 /-- Remove every term of variable `varIdx` and subtract the removed
 coefficients from the degree, truncated at 0 (mirrors
@@ -606,10 +607,12 @@ Within one constraint the verified checker computes the forced literals
 (unassigned, coefficient above the slack) before assigning any of them and
 reports a conflict when a forced literal is already false at its turn. Here
 the second pass decides "unassigned at the start of this constraint" on the
-fly: the only variables that change during the pass are those it assigns
-(`setVars`), so a currently assigned literal was forced iff its variable is
-in `setVars`; a forced literal that is now false is a conflict, every other
-assigned literal is skipped, exactly as in `assignLits`. -/
+fly: the only variables that change during the pass are those it assigns,
+and it marks them (byte `3` true, `4` false; listed in `setVars`), so a
+currently assigned literal was forced iff its variable is marked; a forced
+literal that is now false is a conflict, every other assigned literal is
+skipped, exactly as in `assignLits`. After the pass the marks are removed
+(`unmarkVars`). -/
 
 /-- `1 +` the largest variable of the constraints (`0` if none); mirrors
 `varBound`. -/
@@ -634,6 +637,12 @@ def zeroBytes (n : Nat) : ByteArray :=
 termination_by n
 decreasing_by omega
 
+/-- Removes the marks of pass 2 of `rupConflictF` (byte `3` or `4` back to
+`1` or `2`) from the listed variables. -/
+def unmarkVars (asgn : ByteArray) : List Nat → ByteArray
+  | [] => asgn
+  | v :: vs => unmarkVars (asgn.set! v (asgnGet asgn v - 2)) vs
+
 /-- One unit-propagation pass over `hs` in order from the empty assignment
 of `n` variables: `true` iff it reaches a conflict (mirrors
 `(propagateRound (Array.replicate n none) false hs).isNone`). -/
@@ -656,7 +665,7 @@ def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
     if act < c.degree then return true
     let slack := act - c.degree
     if maxUn > slack then
-      -- pass 2: assign the forced literals in term order
+      -- pass 2: assign the forced literals in term order, marked (`p + 3`)
       let mut setVars : List Nat := []
       for i in [:k] do
         if c.coeffs[i]! > slack then
@@ -665,10 +674,64 @@ def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
           let p := (l % 2).toUInt8
           let x := asgnGet asgn v
           if x == 0 then
-            if v < asgn.size then asgn := asgn.set! v (p + 1)
-            setVars := v :: setVars
-          else if x == 2 - p && setVars.contains v then return true
+            if v < asgn.size then
+              asgn := asgn.set! v (p + 3)
+              setVars := v :: setVars
+          else if x == 4 - p then return true
+      asgn := unmarkVars asgn setVars
   return false
+
+/-- Value of variable `v` in a hash-map assignment (`0` unassigned). -/
+@[inline] def hGet (asgn : Std.HashMap Nat UInt8) (v : Nat) : UInt8 := asgn.getD v 0
+
+/-- `unmarkVars` for a hash-map assignment. -/
+def unmarkVarsH (asgn : Std.HashMap Nat UInt8) : List Nat → Std.HashMap Nat UInt8
+  | [] => asgn
+  | v :: vs => unmarkVarsH (asgn.insert v (hGet asgn v - 2)) vs
+
+/-- `rupConflictF` with the assignment in a hash map, whose size is the
+number of assigned variables, not the largest variable `n`. -/
+def rupConflictH (hs : Array FConstr) (n : Nat) : Bool := Id.run do
+  let mut asgn : Std.HashMap Nat UInt8 := {}
+  for c in hs do
+    let k := c.lits.size
+    let mut act := 0
+    let mut maxUn := 0
+    for i in [:k] do
+      let l := c.lits[i]!
+      let x := hGet asgn (l / 2)
+      let p := (l % 2).toUInt8
+      if x != 2 - p then
+        let a := c.coeffs[i]!
+        act := act + a
+        if x == 0 && a > maxUn then maxUn := a
+    if act < c.degree then return true
+    let slack := act - c.degree
+    if maxUn > slack then
+      let mut setVars : List Nat := []
+      for i in [:k] do
+        if c.coeffs[i]! > slack then
+          let l := c.lits[i]!
+          let v := l / 2
+          let p := (l % 2).toUInt8
+          let x := hGet asgn v
+          if x == 0 then
+            if v < n then
+              asgn := asgn.insert v (p + 3)
+              setVars := v :: setVars
+          else if x == 4 - p then return true
+      asgn := unmarkVarsH asgn setVars
+  return false
+
+/-- Number of terms of the constraints. -/
+def litCountF (hs : Array FConstr) : Nat := hs.foldl (fun s c => s + c.lits.size) 0
+
+/-- The byte-array assignment of `rupConflictF` is used when the largest
+variable `n` is at most `2^20` or at most `64` times the number of terms;
+otherwise the hash-map assignment of `rupConflictH`, so that a step does not
+allocate and clear `n` bytes for a few far-apart variables. -/
+@[inline] def rupDense (hs : Array FConstr) (n : Nat) : Bool :=
+  n ≤ 1048576 || n ≤ 64 * litCountF hs
 
 /-- Mirrors `resolveHints`: `none` if an id is not in the database. -/
 def rupFHintConstrs (negConstr : FConstr) (hints : List PBCatcher.RupHint)
@@ -688,7 +751,9 @@ def verifyFRupBool (negConstr : FConstr)
     (_numVars : Nat) : Bool :=
   match rupFHintConstrs negConstr hints db with
   | none => false
-  | some hs => rupConflictF hs (varBoundF hs)
+  | some hs =>
+    let n := varBoundF hs
+    if rupDense hs n then rupConflictF hs n else rupConflictH hs n
 
 /-! ### Step execution -/
 

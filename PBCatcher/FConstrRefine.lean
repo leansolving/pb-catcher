@@ -759,6 +759,7 @@ theorem saturateFConstr_eq (c : FConstr) :
 theorem saturateFConstr_inv (c : FConstr) (h : FInv c) : FInv (saturateFConstr c) := by
   refine ⟨by show (c.coeffs.map _).size = c.lits.size; rw [Array.size_map]; exact h.1, ?_⟩
   unfold saturateFConstr
+  dsimp only
   split
   · exact Or.inl rfl
   · rename_i hd
