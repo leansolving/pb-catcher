@@ -722,14 +722,16 @@ def varNameToIdx (varName : String) : Except String Nat :=
     | none => .error s!"invalid variable name: {varName}"
   else .error s!"expected variable name starting with 'x', got: {varName}"
 
-/-- Convert raw substitution string pairs to kernel-level (Nat x SubstVal). -/
+/-- Convert raw substitution string pairs to kernel-level (Nat x SubstVal),
+in the order of first occurrence. `seen` maps each variable of `acc` (the
+result so far, reversed) to its value. -/
 def parseSubstPairs (pairs : List (String × String)) (numVars : Nat) :
     Except String (List (Nat × Sat.PB.SubstVal)) :=
   let rec go (remaining : List (String × String))
-      (seen : Std.HashSet Nat) (acc : List (Nat × Sat.PB.SubstVal)) :
+      (seen : Std.HashMap Nat Sat.PB.SubstVal) (acc : List (Nat × Sat.PB.SubstVal)) :
       Except String (List (Nat × Sat.PB.SubstVal)) :=
     match remaining with
-    | [] => .ok acc
+    | [] => .ok acc.reverse
     | (varStr, valStr) :: rest => do
       let varIdx ← varNameToIdx varStr
       if varIdx >= numVars then
@@ -755,11 +757,11 @@ def parseSubstPairs (pairs : List (String × String)) (numVars : Nat) :
           | .error e => .error s!"invalid substitution value '{valStr}': {e}"
         -- a repeated entry with the same target is ignored, a conflicting one is
         -- an error (CakePB; VeriPB keeps the first)
-        match Sat.PB.lookupSubst acc varIdx with
+        match seen[varIdx]? with
         | some sv' =>
           if sv' == sv then go rest seen acc
           else .error s!"conflicting substitutions for variable {varStr} (index {varIdx})"
-        | none => go rest (seen.insert varIdx) (acc ++ [(varIdx, sv)])
+        | none => go rest (seen.insert varIdx sv) ((varIdx, sv) :: acc)
   go pairs ∅ []
 
 /-- Parse a coefficient string like "+1", "3", "-2" into an Int.
