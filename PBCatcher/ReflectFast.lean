@@ -1034,6 +1034,38 @@ def frameItem (b : Nat) : PBCatcher.ProofStep → Bool
   | .proofgoal _ _ _ => true
   | s => frameStep b s
 
+/-- An item of a subproof with scopes (`processFScopedItems`) that leaves
+every constraint with an id below `b` unchanged: a scope (which restores the
+database itself) or an item that passes `frameItem b`. -/
+def frameScoped (b : Nat) : PBCatcher.ProofStep → Bool
+  | .scope _ _ => true
+  | s => frameItem b s
+
+/-! The goals of a `red`/`dom` subproof are looked up before the subproof
+runs (`goalTable`): a goal function that reads the database would keep a
+reference to it and force a copy at the first insertion. -/
+
+/-- The goal id of a `proofgoal` item. -/
+def proofGoalId? : PBCatcher.ProofStep → Option String
+  | .proofgoal gid _ _ => some gid
+  | _ => none
+
+/-- The goal ids of an item of a subproof: its own, or those of the proof
+goals of a scope. -/
+def scopeGoalIds : PBCatcher.ProofStep → List String
+  | .proofgoal gid _ _ => [gid]
+  | .scope _ its => its.toList.filterMap proofGoalId?
+  | _ => []
+
+/-- `goalOf` on the goal ids of `items`. -/
+def goalTable (goalOf : String → Option Constr) (items : List PBCatcher.ProofStep) :
+    Std.HashMap String (Option Constr) :=
+  (items.flatMap scopeGoalIds).foldl (fun m gid => m.insert gid (goalOf gid)) {}
+
+/-- The goal function of a table (`none` for an id not in it). -/
+def tableGoalOf (tbl : Std.HashMap String (Option Constr)) (gid : String) : Option Constr :=
+  (tbl[gid]?).getD none
+
 /-- Mirrors `processRedItems`. -/
 def processFRedItems
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1087,19 +1119,47 @@ def processFRedItems
         | none => none
       else none
 
-/-- Mirrors `checkRedundance`. -/
+/-- Mirrors `checkRedundance` with goal and lookup database `st0.db` (every
+caller passes the database of the state for both). Returns the id after the
+subproof and the database `st0.db`: when every item passes `frameItem`, the
+subproof runs on `st0.db` itself and the database is restored by `eraseIds`,
+otherwise the subproof runs on a copy. -/
 def checkFRedundance
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (st0 : FBoolCheckState) (goalDb lookupDb : Std.HashMap Nat FConstr)
-    (goalOk : Nat → Bool)
+    (st0 : FBoolCheckState) (goalOk : Nat → Bool)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
   let nC := rupNegate C
+  let n0 := st0.nextId
+  let curObj := st0.curObj
+  let occ := st0.occIdx
+  let nidx := st0.normIdx
+  let goalOf := tableGoalOf (goalTable (redGoalOfF subst C curObj st0.db) items)
+  if items.all (frameItem n0) then
+    -- on the database itself: `st0` gives up its reference first
+    let db := st0.db
+    let st0 := { st0 with db := {} }
+    match processFRedItems execFn goalOf
+        { st0 with db := db.insert n0 (rupNegateF (toFConstr C)), nextId := n0 + 1 } items [] with
+    | none => none
+    | some (fin, proved) =>
+      let f := fin.nextId
+      match qedHint with
+      | some cid =>
+        match fin.db[cid]? with
+        | some c => if c.isContra then some (f, eraseIds fin.db n0 (f - n0)) else none
+        | none => none
+      | none =>
+        let X := eraseIds fin.db n0 (f - n0)
+        if hashGoalsCoveredF subst C nC curObj proved &&
+            dbGoalsCoveredF subst nC X X goalOk occ nidx proved then some (f, X)
+        else none
+  else
   let st1 := { st0 with
-    db := st0.db.insert st0.nextId (rupNegateF (toFConstr C))
-    nextId := st0.nextId + 1 }
-  match processFRedItems execFn (redGoalOfF subst C st0.curObj lookupDb) st1
-      items [] with
+    db := st0.db.insert n0 (rupNegateF (toFConstr C))
+    nextId := n0 + 1 }
+  match processFRedItems execFn goalOf st1 items [] with
   | none => none
   | some (fin, proved) =>
     let ok := match qedHint with
@@ -1107,9 +1167,9 @@ def checkFRedundance
         | some c => c.isContra
         | none => false
       | none =>
-        hashGoalsCoveredF subst C nC st0.curObj proved &&
-        dbGoalsCoveredF subst nC goalDb lookupDb goalOk st0.occIdx st0.normIdx proved
-    if ok then some fin.nextId else none
+        hashGoalsCoveredF subst C nC curObj proved &&
+        dbGoalsCoveredF subst nC st0.db st0.db goalOk occ nidx proved
+    if ok then some (fin.nextId, st0.db) else none
 
 /-- Mirrors `insertAll`. -/
 def insertAllF : Std.HashMap Nat FConstr → Nat → List Constr → Std.HashMap Nat FConstr
@@ -1261,53 +1321,86 @@ def domFreshF (A : List Nat) (occ : Std.HashMap Nat (Array Nat))
   (A.all fun a => (occ.getD a #[]).all fun id => !db.contains id) &&
     termsAuxFree A nc.terms && termsAuxFree A obj && substAuxFree A subst
 
-/-- Mirrors `checkRedOrder`. -/
+/-- Mirrors `checkRedOrder` with goal and lookup database `st0.db`, as
+`checkFRedundance`; `fresh` is the result of the aux freshness test where
+`checkRedOrder` runs it (`checkFRedAny`). -/
 def checkFRedOrder
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
-    (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
+    (fresh : Bool) (goalOk : Nat → Bool)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
-  if qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
-      !domFreshF O.aux st0.occIdx freshDb (PBCatcher.normalizeConstr C) st0.curObj subst then
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
+  if qedHint.isNone && (hasScope items || !untouchedOrder z subst) && !fresh then
     none
   else
   let nC := rupNegate C
-  let st1 := { st0 with
-    db := st0.db.insert st0.nextId (rupNegateF (toFConstr C))
-    nextId := st0.nextId + 1 }
+  let n0 := st0.nextId
+  let curObj := st0.curObj
+  let occ := st0.occIdx
+  let nidx := st0.normIdx
   let sp : PBCatcher.ScopeKind → Option (List Constr) :=
     if hasScope items then redScopePrem O z subst else fun _ => none
-  match processFScopedItems execFn
-      (redOrdGoalOf O z subst C st0.curObj fun n => (lookupDb[n]?).map fromFConstr)
-      (fun _ => false) [] sp st1 items [] [] with
+  let goalOf := tableGoalOf
+    (goalTable (redOrdGoalOf O z subst C curObj fun n => (st0.db[n]?).map fromFConstr) items)
+  let covered (X : Std.HashMap Nat FConstr) (proved : List (String × Constr × Option PBCatcher.ScopeKind)) :
+      Bool :=
+    domHashCoveredF nC proved "#1" (substGoal subst C) &&
+      (untouchedOrder z subst ||
+        domOrderGoalsCoveredF nC proved 2
+          (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst)))) &&
+      domObjCoveredF subst nC curObj proved ("#" ++ toString (O.defs.length + 2)) &&
+      dbGoalsCoveredF subst nC X X goalOk occ nidx (leqProved proved)
+  if items.all (frameScoped n0) then
+    -- on the database itself: `st0` gives up its reference first
+    let db := st0.db
+    let st0 := { st0 with db := {} }
+    match processFScopedItems execFn goalOf (fun _ => false) [] sp
+        { st0 with db := db.insert n0 (rupNegateF (toFConstr C)), nextId := n0 + 1 }
+        items [] [] with
+    | none => none
+    | some (fin, proved, _) =>
+      let f := fin.nextId
+      match qedHint with
+      | some cid =>
+        match fin.db[cid]? with
+        | some c => if c.isContra then some (f, eraseIds fin.db n0 (f - n0)) else none
+        | none => none
+      | none =>
+        let X := eraseIds fin.db n0 (f - n0)
+        if covered X proved then some (f, X) else none
+  else
+  let st1 := { st0 with
+    db := st0.db.insert n0 (rupNegateF (toFConstr C))
+    nextId := n0 + 1 }
+  match processFScopedItems execFn goalOf (fun _ => false) [] sp st1 items [] [] with
   | none => none
   | some (fin, proved, _) =>
     let ok := match qedHint with
       | some cid => match fin.db[cid]? with
         | some c => c.isContra
         | none => false
-      | none =>
-        domHashCoveredF nC proved "#1" (substGoal subst C) &&
-          (untouchedOrder z subst ||
-            domOrderGoalsCoveredF nC proved 2
-              (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst)))) &&
-          domObjCoveredF subst nC st0.curObj proved ("#" ++ toString (O.defs.length + 2)) &&
-          dbGoalsCoveredF subst nC goalDb lookupDb goalOk st0.occIdx st0.normIdx
-            (leqProved proved)
-    if ok then some fin.nextId else none
+      | none => covered st0.db proved
+    if ok then some (fin.nextId, st0.db) else none
 
-/-- Mirrors `checkRedAny`. -/
+/-- Mirrors `checkRedAny`; the freshness test of `checkRedOrder` reads
+`freshDb` (`none`: `st0.db`). -/
 def checkFRedAny
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (ord : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal))
-    (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
+    (freshDb : Option (Std.HashMap Nat FConstr)) (goalOk : Nat → Bool)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
   match ord with
-  | none => checkFRedundance execFn st0 goalDb lookupDb goalOk subst C items qedHint
+  | none => checkFRedundance execFn st0 goalOk subst C items qedHint
   | some (O, z) =>
-    checkFRedOrder execFn st0 O z goalDb lookupDb freshDb goalOk subst C items qedHint
+    let fresh :=
+      if qedHint.isNone && (hasScope items || !untouchedOrder z subst) then
+        domFreshF O.aux st0.occIdx (freshDb.getD st0.db) (PBCatcher.normalizeConstr C)
+          st0.curObj subst
+      else true
+    checkFRedOrder execFn st0 O z fresh goalOk subst C items qedHint
 
 /-- Mirrors `redStep`. -/
 def redFStep
@@ -1323,14 +1416,18 @@ def redFStep
     | .ok subst =>
       -- with `qed : id` neither the database goals nor the freshness test read the indices
       let state := if qedHint.isNone then state.extendIdx else state
+      let core := state.coreIds
       let goalOk : Nat → Bool :=
-        if state.s2c then fun id => state.coreIds.contains id else fun _ => true
-      match checkFRedAny execFn state state.ord state.db state.db state.db goalOk subst C
+        if state.s2c then fun id => core.contains id else fun _ => true
+      -- the check takes the database and returns it (restored)
+      let db := state.db
+      let state := { state with db := {} }
+      match checkFRedAny execFn { state with db := db } state.ord none goalOk subst C
           items qedHint with
       | none => none
-      | some fid =>
+      | some (fid, X) =>
         some { state with
-          db := state.db.insert fid (normalizeFConstr (toFConstr C))
+          db := X.insert fid (normalizeFConstr (toFConstr C))
           nextId := fid + 1
           coreIds := if state.s2c then state.coreIds.insert fid else state.coreIds }
 
@@ -1376,15 +1473,20 @@ def delcCheckedFStep
         | none => none
         | some D =>
           let state := if qedHint.isNone then state.extendIdx else state
-          let rest := state.db.erase did
-          let core' := state.coreIds.erase did
+          -- `state` gives up its database and core set first, so that both
+          -- erasures work in place; the subproof runs on the core (a new map)
+          let db := state.db
+          let core := state.coreIds
+          let state := { state with db := {}, coreIds := {} }
+          let rest := db.erase did
+          let core' := core.erase did
           let coreDb := rest.filter fun id _ => core'.contains id
           match checkFRedAny execFn
               { state with db := coreDb, coreIds := core', coreOnly := true } state.ord
-              coreDb coreDb rest (fun _ => true) subst
+              (some rest) (fun _ => true) subst
               (fromFConstr D) items.toList qedHint with
           | none => none
-          | some fid =>
+          | some (fid, _) =>
             some { state with db := rest, coreIds := core', nextId := fid }
   | _, _ => none
 
@@ -1434,18 +1536,56 @@ def dbGoalsCoveredDomF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if !ok then return false
   return true
 
-/-- Mirrors `checkDominance`. -/
+/-- Mirrors `checkDominance`. Returns the id after the subproof and the
+database `st0.db`, as `checkFRedundance` (the subproof runs on `st0.db`
+itself when every item passes `frameScoped`). -/
 def checkFDominance
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
   let nC := rupNegate C
-  let st1 := { st0 with
-    db := st0.db.insert st0.nextId (rupNegateF (toFConstr C))
-    nextId := st0.nextId + 1 }
+  let n0 := st0.nextId
   let k := O.defs.length
-  match processFScopedItems execFn (domGoalOf O z subst st0.curObj fun n => (st0.db[n]?).map fromFConstr)
+  let curObj := st0.curObj
+  let occ := st0.occIdx
+  let nidx := st0.normIdx
+  let core := st0.coreIds
+  let goalOf := tableGoalOf
+    (goalTable (domGoalOf O z subst curObj fun n => (st0.db[n]?).map fromFConstr) items)
+  let covered (X : Std.HashMap Nat FConstr) (proved : List (String × Constr × Option PBCatcher.ScopeKind))
+      (contras : List (Option PBCatcher.ScopeKind)) : Bool :=
+    domOrderGoalsCoveredF nC proved 1
+        (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst))) &&
+      contras.any provGeqOk &&
+      domObjCoveredF subst nC curObj proved ("#" ++ toString (k + 2)) &&
+      dbGoalsCoveredDomF subst nC X X (fun id => core.contains id) occ nidx proved
+  if items.all (frameScoped n0) then
+    -- on the database itself: `st0` gives up its reference first
+    let db := st0.db
+    let st0 := { st0 with db := {} }
+    match processFScopedItems execFn goalOf
+        (domStrictId k) (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst)))
+        (domScopePrem O z subst)
+        { st0 with db := db.insert n0 (rupNegateF (toFConstr C)), nextId := n0 + 1 }
+        items [] [] with
+    | none => none
+    | some (fin, proved, contras) =>
+      let f := fin.nextId
+      match qedHint with
+      | some cid =>
+        match fin.db[cid]? with
+        | some c => if c.isContra then some (f, eraseIds fin.db n0 (f - n0)) else none
+        | none => none
+      | none =>
+        let X := eraseIds fin.db n0 (f - n0)
+        if covered X proved contras then some (f, X) else none
+  else
+  let st1 := { st0 with
+    db := st0.db.insert n0 (rupNegateF (toFConstr C))
+    nextId := n0 + 1 }
+  match processFScopedItems execFn goalOf
       (domStrictId k) (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst)))
       (domScopePrem O z subst) st1 items [] [] with
   | none => none
@@ -1454,14 +1594,8 @@ def checkFDominance
       | some cid => match fin.db[cid]? with
         | some c => c.isContra
         | none => false
-      | none =>
-        domOrderGoalsCoveredF nC proved 1
-            (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst))) &&
-          contras.any provGeqOk &&
-          domObjCoveredF subst nC st0.curObj proved ("#" ++ toString (k + 2)) &&
-          dbGoalsCoveredDomF subst nC st0.db st0.db (fun id => st0.coreIds.contains id)
-            st0.occIdx st0.normIdx proved
-    if ok then some fin.nextId else none
+      | none => covered st0.db proved contras
+    if ok then some (fin.nextId, st0.db) else none
 
 /-- Mirrors `domStep`. -/
 def domFStep
@@ -1483,11 +1617,14 @@ def domFStep
             subst then
           none
         else
-        match checkFDominance execFn state O z subst C items qedHint with
+        -- the check takes the database and returns it (restored)
+        let db := state.db
+        let state := { state with db := {} }
+        match checkFDominance execFn { state with db := db } O z subst C items qedHint with
         | none => none
-        | some fid =>
+        | some (fid, X) =>
           some { state with
-            db := state.db.insert fid (normalizeFConstr (toFConstr C))
+            db := X.insert fid (normalizeFConstr (toFConstr C))
             nextId := fid + 1
             coreIds := if state.s2c then state.coreIds.insert fid else state.coreIds }
 
@@ -1533,12 +1670,15 @@ def checkSpecChainF
           if !(subst.all fun p => decide (p.1 ∈ aux)) then none
           else
           let st := if qedHint.isNone then st.extendIdx else st
-          match checkFRedundance execFn st st.db st.db (fun _ => true) subst C items
+          -- the check takes the database and returns it (restored)
+          let db := st.db
+          let st := { st with db := {} }
+          match checkFRedundance execFn { st with db := db } (fun _ => true) subst C items
               qedHint with
             | none => none
-            | some fid =>
+            | some (fid, X) =>
               match checkSpecChainF execFn aux
-                  { st with db := st.db.insert fid (normalizeFConstr (toFConstr C))
+                  { st with db := X.insert fid (normalizeFConstr (toFConstr C))
                             nextId := fid + 1 } rest with
               | none => none
               | some steps => some ((PBCatcher.normalizeConstr C, subst) :: steps)

@@ -1686,81 +1686,6 @@ theorem some_of_ite_none {c : Prop} [Decidable c] {x : Option Nat} {m : Nat}
     (h : (if c then none else x) = some m) : x = some m := by
   split at h <;> simp_all
 
-theorem checkFRedundance_lt
-    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (hm : ExecMono execFn) (st0 : FBoolCheckState) (goalDb lookupDb : Std.HashMap Nat FConstr)
-    (goalOk : Nat → Bool) (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) (fid : Nat)
-    (h : checkFRedundance execFn st0 goalDb lookupDb goalOk subst C items qedHint = some fid) :
-    st0.nextId < fid := by
-  unfold checkFRedundance at h
-  dsimp only at h
-  revert h
-  generalize hp : processFRedItems _ _ _ _ _ = P
-  intro h
-  rcases P with _ | ⟨fin, proved⟩
-  · simp at h
-  · have h1 := processFRedItems_mono execFn hm _ _ _ _ _ _ hp
-    have h2 := ite_some_eq h
-    simp only at h1
-    omega
-
-theorem checkFRedOrder_lt
-    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (hm : ExecMono execFn) (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData)
-    (z : List Sat.PB.Literal) (goalDb lookupDb freshDb : Std.HashMap Nat FConstr)
-    (goalOk : Nat → Bool) (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) (fid : Nat)
-    (h : checkFRedOrder execFn st0 O z goalDb lookupDb freshDb goalOk subst C items qedHint =
-      some fid) :
-    st0.nextId < fid := by
-  unfold checkFRedOrder at h
-  have h' := some_of_ite_none h
-  dsimp only at h'
-  revert h'
-  generalize hp : processFScopedItems _ _ _ _ _ _ _ _ _ = P
-  intro h'
-  rcases P with _ | ⟨fin, proved, contras⟩
-  · simp at h'
-  · have h1 := processFScopedItems_mono execFn hm _ _ _ _ _ _ _ _ _ _ _ hp
-    have h2 := ite_some_eq h'
-    simp only at h1
-    omega
-
-theorem checkFRedAny_lt
-    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (hm : ExecMono execFn) (st0 : FBoolCheckState)
-    (ord : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal))
-    (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
-    (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) (fid : Nat)
-    (h : checkFRedAny execFn st0 ord goalDb lookupDb freshDb goalOk subst C items qedHint =
-      some fid) :
-    st0.nextId < fid := by
-  unfold checkFRedAny at h
-  split at h
-  · exact checkFRedundance_lt execFn hm _ _ _ _ _ _ _ _ _ h
-  · exact checkFRedOrder_lt execFn hm _ _ _ _ _ _ _ _ _ _ _ _ h
-
-theorem checkFDominance_lt
-    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (hm : ExecMono execFn) (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData)
-    (z : List Sat.PB.Literal) (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) (fid : Nat)
-    (h : checkFDominance execFn st0 O z subst C items qedHint = some fid) :
-    st0.nextId < fid := by
-  unfold checkFDominance at h
-  dsimp only at h
-  revert h
-  generalize hp : processFScopedItems _ _ _ _ _ _ _ _ _ = P
-  intro h
-  rcases P with _ | ⟨fin, proved, contras⟩
-  · simp at h
-  · have h1 := processFScopedItems_mono execFn hm _ _ _ _ _ _ _ _ _ _ _ hp
-    have h2 := ite_some_eq h
-    simp only at h1
-    omega
-
 /-! ### The fast steps that read the indices preserve the invariant -/
 
 theorem extendIdx_shape (st : FBoolCheckState) :
@@ -2141,6 +2066,635 @@ theorem processFGoalItems_frame
         · simp at h
       · simp at h
 
+/-! ### Every id of the database is below the id counter
+
+`DbLt` is the first field of the index invariant (`IdxInvC.db_lt`). Subproof
+runs preserve it (`execFStepsFuel_dbLt` and the driver lemmas below); with
+the frame lemmas it gives the restoration of the database after a `red`/`dom`
+subproof on the database itself (`checkFRedundance_spec` and the others). -/
+
+/-- Every id of the database of `s` is below the id counter. -/
+def DbLt (s : FBoolCheckState) : Prop := ∀ (id : Nat) c, s.db[id]? = some c → id < s.nextId
+
+theorem DbLt.insert_at {s : FBoolCheckState} (h : DbLt s) {k : Nat} (hk : s.nextId ≤ k)
+    (c : FConstr) : DbLt { s with db := s.db.insert k c, nextId := k + 1 } := by
+  intro id c' hc
+  simp only at hc ⊢
+  rw [Std.HashMap.getElem?_insert] at hc
+  split at hc
+  · rename_i he; simp only [beq_iff_eq] at he; omega
+  · have := h id c' hc; omega
+
+theorem DbLt.insertAll {s : FBoolCheckState} (h : DbLt s) (cs : List Constr) :
+    DbLt { s with db := insertAllF s.db s.nextId cs, nextId := s.nextId + cs.length } := by
+  intro id c hc
+  simp only at hc ⊢
+  rcases insertAllF_some cs s.db s.nextId id c hc with h1 | h1
+  · exact h1
+  · have := h id c h1; omega
+where
+  insertAllF_some : ∀ (cs : List Constr) (db : Std.HashMap Nat FConstr) (i id : Nat) (c : FConstr),
+      (insertAllF db i cs)[id]? = some c → id < i + cs.length ∨ db[id]? = some c
+    | [], _, _, _, _, h => Or.inr h
+    | _ :: cs, db, i, id, c, h => by
+      rw [insertAllF] at h
+      rcases insertAllF_some cs _ (i + 1) id c h with h1 | h1
+      · left; simp only [List.length_cons]; omega
+      · rw [Std.HashMap.getElem?_insert] at h1
+        split at h1
+        · rename_i he; simp only [beq_iff_eq] at he; left; simp only [List.length_cons]; omega
+        · exact Or.inr h1
+
+theorem eraseIds_some {db : Std.HashMap Nat FConstr} {lo k id : Nat} {c : FConstr}
+    (h : (eraseIds db lo k)[id]? = some c) : db[id]? = some c := by
+  rw [eraseIds_getElem?] at h
+  split at h
+  · simp at h
+  · exact h
+
+theorem DbLt.restore {s fin : FBoolCheckState} (hfin : DbLt fin) (n0 : Nat) :
+    DbLt { s with db := eraseIds fin.db n0 (fin.nextId - n0), nextId := fin.nextId } :=
+  fun id c hc => hfin id c (eraseIds_some hc)
+
+/-- **Subproof runs keep every id below the id counter.** -/
+theorem execFStepsFuel_dbLt : ∀ (fuel : Nat) (s : FBoolCheckState)
+    (steps : List PBCatcher.ProofStep) (s' : FBoolCheckState),
+    steps.all isLStep = true → execFStepsFuel fuel s steps = some s' → DbLt s → DbLt s' := by
+  intro fuel
+  induction fuel using Nat.strongRecOn with
+  | _ fuel ihf =>
+  intro s steps
+  induction steps generalizing s with
+  | nil =>
+    intro s' _ h hs
+    rw [execFStepsFuel.eq_def] at h
+    simp only [Option.some.injEq] at h
+    subst h
+    exact hs
+  | cons step rest ih =>
+    intro s' hl h hs
+    simp only [List.all_cons, Bool.and_eq_true] at hl
+    rw [execFStepsFuel.eq_def] at h
+    dsimp only at h
+    split at h
+    · rename_i s1 hs1
+      refine ih s1 s' hl.2 h ?_
+      clear h ih
+      have hls := hl.1
+      cases step
+      all_goals first
+        | (simp only [isLStep, Bool.false_eq_true] at hls; done)
+        | skip
+      case pol ops =>
+        dsimp only at hs1
+        split at hs1
+        · simp only [Option.some.injEq] at hs1
+          subst hs1
+          exact hs.insert_at (Nat.le_refl _) _
+        · simp at hs1
+      case rup constr hints =>
+        dsimp only at hs1
+        split at hs1
+        · split at hs1
+          · simp at hs1
+          · simp only [Option.some.injEq] at hs1
+            subst hs1
+            exact hs.insert_at (Nat.le_refl _) _
+        · simp at hs1
+      case ia constr premise =>
+        dsimp only at hs1
+        repeat' (first | (split at hs1) | (dsimp only at hs1))
+        all_goals first
+          | (simp at hs1; done)
+          | (simp only [Option.some.injEq] at hs1
+             subst hs1
+             exact hs.insert_at (Nat.le_refl _) _)
+      case deld ids =>
+        dsimp only at hs1
+        split at hs1
+        · simp at hs1
+        · simp only [Option.some.injEq] at hs1
+          subst hs1
+          intro id c hc
+          exact hs id c (SubMap.foldl_erase ids s.db id c hc)
+      case pbc constr innerSteps resultId =>
+        dsimp only at hs1
+        split at hs1
+        · simp at hs1
+        rename_i hforb
+        have hinner := all_isLStep_of_forbidden hforb
+        split at hs1
+        · simp at hs1
+        rename_i n
+        split at hs1
+        · split at hs1
+          · simp at hs1
+          split at hs1
+          · -- the subproof on the database itself
+            split at hs1
+            · rename_i finalSub hfin
+              have hdb := ihf n (Nat.lt_succ_self n) _ _ _ hinner hfin (hs.insert_at (Nat.le_refl _) _)
+              split at hs1
+              · split at hs1
+                · simp at hs1
+                · simp only [Option.some.injEq] at hs1
+                  subst hs1
+                  intro id c hc
+                  simp only at hc ⊢
+                  rw [Std.HashMap.getElem?_insert] at hc
+                  split at hc
+                  · rename_i he; simp only [beq_iff_eq] at he; omega
+                  · have := hdb id c (eraseIds_some hc); omega
+              · simp at hs1
+            · simp at hs1
+          · -- the subproof on a copy
+            split at hs1
+            · rename_i finalSub hfin
+              have hm := (execFStepsFuel_frame n _ _ _ hinner hfin).1
+              simp only at hm
+              split at hs1
+              · split at hs1
+                · simp at hs1
+                · simp only [Option.some.injEq] at hs1
+                  subst hs1
+                  exact hs.insert_at (by omega) _
+              · simp at hs1
+            · simp at hs1
+        · simp at hs1
+    · simp at h
+
+/-- The step executor keeps every id below the id counter on subproof steps
+(`execFStepsFuel_dbLt`). -/
+def ExecDbLt (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState) :
+    Prop :=
+  ∀ s steps s', steps.all isLStep = true → execFn s steps = some s' → DbLt s → DbLt s'
+
+theorem execFStepsFuel_execDbLt (fuel : Nat) : ExecDbLt (execFStepsFuel fuel) :=
+  execFStepsFuel_dbLt fuel
+
+theorem DbLt.bump {s : FBoolCheckState} (h : DbLt s) {n : Nat} (hn : s.nextId ≤ n) :
+    DbLt { s with nextId := n } := fun id c hc => Nat.lt_of_lt_of_le (h id c hc) hn
+
+/-- **Frame of the items of a `red` subproof** (as `processFGoalItems_frame`). -/
+theorem processFRedItems_frame
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (goalOf : String → Option Constr) :
+    ∀ (items : List PBCatcher.ProofStep) st proved fin proved',
+      processFRedItems execFn goalOf st items proved = some (fin, proved') →
+      ∀ b, b ≤ st.nextId → items.all (frameItem b) = true →
+        ∀ id, id < b → fin.db[id]? = st.db[id]? := by
+  intro items
+  induction items with
+  | nil =>
+    intro st proved fin proved' h _ _ _ _ _
+    simp only [processFRedItems, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]
+  | cons item rest ih =>
+    intro st proved fin proved' h b hb hall id hid
+    simp only [List.all_cons, Bool.and_eq_true] at hall
+    unfold processFRedItems at h
+    (try simp only at h); split at h
+    · (try simp only at h); split at h
+      · simp at h
+      · rename_i hforb
+        have hls := all_isLStep_of_forbidden hforb
+        (try simp only at h); split at h
+        · simp at h
+        · (try simp only at h)
+          split at h
+          · -- goal on the database itself
+            rename_i hall2
+            (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have h2 := hfr _ _ _ hls hfin st.nextId (by simp only; omega)
+                (all_toList_of_all hall2)
+              have hmo := hm _ _ _ hfin
+              simp only at h2 hmo
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · rw [ih _ _ _ _ h b (by simp only; omega) hall.2 id hid]
+                  exact eraseIds_frame (fun id hid' => by
+                    rw [h2 id hid']; exact insert_getElem?_lt _ hid') (by omega)
+                · simp at h
+              · simp at h
+          · -- goal on a copy
+            (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have hmo := hm _ _ _ hfin
+              simp only at hmo
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · exact ih _ _ _ _ h b (by simp only; omega) hall.2 id hid
+                · simp at h
+              · simp at h
+    · (try simp only at h); split at h
+      · (try simp only at h); split at h
+        · rename_i hls1 _ st' hst'
+          have hfs : frameStep b item = true := by
+            have := hall.1
+            cases item <;> simp_all [frameItem, isLStep]
+          have hl1 : [item].all isLStep = true := by
+            simp only [List.all_cons, List.all_nil, Bool.and_true]; exact hls1
+          have hf1 : [item].all (frameStep b) = true := by
+            simp only [List.all_cons, List.all_nil, Bool.and_true]; exact hfs
+          have h1 := hfr _ [item] _ hl1 hst' b hb hf1 id hid
+          rw [ih _ _ _ _ h b (Nat.le_trans hb (hm _ _ _ hst')) hall.2 id hid, h1]
+        · simp at h
+      · simp at h
+
+theorem processFRedItems_dbLt
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hdb : ExecDbLt execFn) (goalOf : String → Option Constr) :
+    ∀ (items : List PBCatcher.ProofStep) st proved fin proved',
+      processFRedItems execFn goalOf st items proved = some (fin, proved') →
+      DbLt st → DbLt fin := by
+  intro items
+  induction items with
+  | nil =>
+    intro st proved fin proved' h hs
+    simp only [processFRedItems, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]; exact hs
+  | cons item rest ih =>
+    intro st proved fin proved' h hs
+    unfold processFRedItems at h
+    (try simp only at h); split at h
+    · (try simp only at h); split at h
+      · simp at h
+      · rename_i hforb
+        have hls := all_isLStep_of_forbidden hforb
+        (try simp only at h); split at h
+        · simp at h
+        · (try simp only at h)
+          split at h
+          · (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have h2 := hdb _ _ _ hls hfin (hs.insert_at (Nat.le_refl _) _)
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · exact ih _ _ _ _ h (DbLt.restore h2 _)
+                · simp at h
+              · simp at h
+          · (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have hmo := hm _ _ _ hfin
+              simp only at hmo
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · exact ih _ _ _ _ h (hs.bump (by omega))
+                · simp at h
+              · simp at h
+    · (try simp only at h); split at h
+      · (try simp only at h); split at h
+        · rename_i hls1 _ st' hst'
+          have hl1 : [item].all isLStep = true := by
+            simp only [List.all_cons, List.all_nil, Bool.and_true]; exact hls1
+          exact ih _ _ _ _ h (hdb _ [item] _ hl1 hst' hs)
+        · simp at h
+      · simp at h
+
+theorem processFGoalItems_dbLt
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hdb : ExecDbLt execFn) (goalOf : String → Option Constr)
+    (strictId : String → Bool) (strictPrem : List Constr) (cur : Option PBCatcher.ScopeKind) :
+    ∀ (items : List PBCatcher.ProofStep) st proved contras fin proved' contras',
+      processFGoalItems execFn goalOf strictId strictPrem cur st items proved contras =
+        some (fin, proved', contras') →
+      DbLt st → DbLt fin := by
+  intro items
+  induction items with
+  | nil =>
+    intro st proved contras fin proved' contras' h hs
+    simp only [processFGoalItems, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]; exact hs
+  | cons item rest ih =>
+    intro st proved contras fin proved' contras' h hs
+    unfold processFGoalItems at h
+    (try simp only at h); split at h
+    · (try simp only at h); split at h
+      · simp at h
+      · rename_i hforb
+        have hls := all_isLStep_of_forbidden hforb
+        (try simp only at h); split at h
+        · (try simp only at h)
+          split at h
+          · (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have h2 := hdb _ _ _ hls hfin (hs.insertAll strictPrem)
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · exact ih _ _ _ _ _ _ h (DbLt.restore h2 _)
+                · simp at h
+              · simp at h
+          · (try simp only at h); split at h
+            · simp at h
+            · rename_i fin0 hfin
+              have hmo := hm _ _ _ hfin
+              simp only at hmo
+              (try simp only at h); split at h
+              · (try simp only at h); split at h
+                · exact ih _ _ _ _ _ _ h (hs.bump (by omega))
+                · simp at h
+              · simp at h
+        · (try simp only at h); split at h
+          · simp at h
+          · (try simp only at h)
+            split at h
+            · (try simp only at h); split at h
+              · simp at h
+              · rename_i fin0 hfin
+                have h2 := hdb _ _ _ hls hfin (hs.insert_at (Nat.le_refl _) _)
+                (try simp only at h); split at h
+                · (try simp only at h); split at h
+                  · exact ih _ _ _ _ _ _ h (DbLt.restore h2 _)
+                  · simp at h
+                · simp at h
+            · (try simp only at h); split at h
+              · simp at h
+              · rename_i fin0 hfin
+                have hmo := hm _ _ _ hfin
+                simp only at hmo
+                (try simp only at h); split at h
+                · (try simp only at h); split at h
+                  · exact ih _ _ _ _ _ _ h (hs.bump (by omega))
+                  · simp at h
+                · simp at h
+    · (try simp only at h); split at h
+      · (try simp only at h); split at h
+        · rename_i hls1 _ st' hst'
+          have hl1 : [item].all isLStep = true := by
+            simp only [List.all_cons, List.all_nil, Bool.and_true]; exact hls1
+          exact ih _ _ _ _ _ _ h (hdb _ [item] _ hl1 hst' hs)
+        · simp at h
+      · simp at h
+
+/-- **Frame of the items of a subproof with scopes.** -/
+theorem processFScopedItems_frame
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (goalOf : String → Option Constr)
+    (strictId : String → Bool) (strictPrem : List Constr)
+    (scopePrem : PBCatcher.ScopeKind → Option (List Constr)) :
+    ∀ (items : List PBCatcher.ProofStep) st proved contras fin proved' contras',
+      processFScopedItems execFn goalOf strictId strictPrem scopePrem st items proved contras =
+        some (fin, proved', contras') →
+      ∀ b, b ≤ st.nextId → items.all (frameScoped b) = true →
+        ∀ id, id < b → fin.db[id]? = st.db[id]? := by
+  intro items
+  induction items with
+  | nil =>
+    intro st proved contras fin proved' contras' h _ _ _ _ _
+    simp only [processFScopedItems, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]
+  | cons item rest ih =>
+    intro st proved contras fin proved' contras' h b hb hall id hid
+    simp only [List.all_cons, Bool.and_eq_true] at hall
+    unfold processFScopedItems at h
+    (try simp only at h); split at h
+    · (try simp only at h); split at h
+      · simp at h
+      · (try simp only at h)
+        split at h
+        · -- scope on the database itself
+          rename_i hall2
+          (try simp only at h); split at h
+          · simp at h
+          · rename_i fin0 p0 c0 hfin
+            have hmo := processFGoalItems_mono execFn hm goalOf strictId strictPrem _ _ _ _ _ _ _ _
+              hfin
+            have h2 := processFGoalItems_frame execFn hm hfr goalOf strictId strictPrem _ _ _ _ _ _ _
+              _ hfin st.nextId (by simp only; omega) (all_toList_of_all hall2)
+            simp only at hmo h2
+            rw [ih _ _ _ _ _ _ h b (by simp only; omega) hall.2 id hid]
+            exact eraseIds_frame (fun id hid' => by
+              rw [h2 id hid']; exact insertAllF_getElem?_lt _ _ _ _ hid') (by omega)
+        · -- scope on a copy
+          (try simp only at h); split at h
+          · simp at h
+          · rename_i fin0 p0 c0 hfin
+            have hmo := processFGoalItems_mono execFn hm goalOf strictId strictPrem _ _ _ _ _ _ _ _
+              hfin
+            simp only at hmo
+            exact ih _ _ _ _ _ _ h b (by simp only; omega) hall.2 id hid
+    · (try simp only at h); split at h
+      · simp at h
+      · rename_i hnot st' p0 c0 hst'
+        have hfi : [item].all (frameItem b) = true := by
+          have := hall.1
+          simp only [List.all_cons, List.all_nil, Bool.and_true]
+          cases item <;> simp_all [frameScoped]
+        have hmo := processFGoalItems_mono execFn hm goalOf strictId strictPrem _ _ _ _ _ _ _ _ hst'
+        rw [ih _ _ _ _ _ _ h b (Nat.le_trans hb hmo) hall.2 id hid,
+          processFGoalItems_frame execFn hm hfr goalOf strictId strictPrem _ _ _ _ _ _ _ _ hst' b hb
+            hfi id hid]
+
+theorem processFScopedItems_dbLt
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hdb : ExecDbLt execFn) (goalOf : String → Option Constr)
+    (strictId : String → Bool) (strictPrem : List Constr)
+    (scopePrem : PBCatcher.ScopeKind → Option (List Constr)) :
+    ∀ (items : List PBCatcher.ProofStep) st proved contras fin proved' contras',
+      processFScopedItems execFn goalOf strictId strictPrem scopePrem st items proved contras =
+        some (fin, proved', contras') →
+      DbLt st → DbLt fin := by
+  intro items
+  induction items with
+  | nil =>
+    intro st proved contras fin proved' contras' h hs
+    simp only [processFScopedItems, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1]; exact hs
+  | cons item rest ih =>
+    intro st proved contras fin proved' contras' h hs
+    unfold processFScopedItems at h
+    (try simp only at h); split at h
+    · (try simp only at h); split at h
+      · simp at h
+      · (try simp only at h)
+        split at h
+        · (try simp only at h); split at h
+          · simp at h
+          · rename_i fin0 p0 c0 hfin
+            have h2 := processFGoalItems_dbLt execFn hm hdb goalOf strictId strictPrem _ _ _ _ _ _ _ _
+              hfin (hs.insertAll _)
+            exact ih _ _ _ _ _ _ h (DbLt.restore h2 _)
+        · (try simp only at h); split at h
+          · simp at h
+          · rename_i fin0 p0 c0 hfin
+            have hmo := processFGoalItems_mono execFn hm goalOf strictId strictPrem _ _ _ _ _ _ _ _
+              hfin
+            simp only at hmo
+            exact ih _ _ _ _ _ _ h (hs.bump (by omega))
+    · (try simp only at h); split at h
+      · simp at h
+      · rename_i hnot st' p0 c0 hst'
+        exact ih _ _ _ _ _ _ h
+          (processFGoalItems_dbLt execFn hm hdb goalOf strictId strictPrem _ _ _ _ _ _ _ _ hst' hs)
+
+/-! ### Specs of the redundance and dominance checks -/
+
+/-- Result of a `red`/`dom` check: the id after the subproof is above the id
+counter, and the returned database agrees id by id with the database of the
+state when every id of it is below the counter. -/
+def RedSpec (st0 : FBoolCheckState) (r : Nat × Std.HashMap Nat FConstr) : Prop :=
+  st0.nextId < r.1 ∧ (DbLt st0 → ∀ id : Nat, r.2[id]? = st0.db[id]?)
+
+theorem ite_some_eq' {c : Prop} [Decidable c] {α : Type} {x r : α}
+    (h : (if c then some x else none) = some r) : x = r := by
+  split at h <;> simp_all
+
+/-- The database restored after a check on the database itself. -/
+theorem RedSpec.restore {st0 fin : FBoolCheckState} (hlt : st0.nextId < fin.nextId)
+    (hfr : ∀ id, id < st0.nextId → fin.db[id]? = st0.db[id]?) (hdb : DbLt st0 → DbLt fin) :
+    RedSpec st0 (fin.nextId, eraseIds fin.db st0.nextId (fin.nextId - st0.nextId)) :=
+  ⟨hlt, fun hs => eraseIds_restore hfr hs (hdb hs)⟩
+
+theorem checkFRedundance_spec
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (hdb : ExecDbLt execFn)
+    (st0 : FBoolCheckState) (goalOk : Nat → Bool) (subst : List (Nat × Sat.PB.SubstVal))
+    (C : Constr) (items : List PBCatcher.ProofStep) (qedHint : Option Nat)
+    (r : Nat × Std.HashMap Nat FConstr)
+    (h : checkFRedundance execFn st0 goalOk subst C items qedHint = some r) : RedSpec st0 r := by
+  unfold checkFRedundance at h
+  dsimp only at h
+  split at h
+  · rename_i hall
+    revert h
+    generalize hp : processFRedItems _ _ _ _ _ = P
+    intro h
+    rcases P with _ | ⟨fin, proved⟩
+    · simp at h
+    · have h1 := processFRedItems_mono execFn hm _ _ _ _ _ _ hp
+      have h2 := processFRedItems_frame execFn hm hfr _ _ _ _ _ _ hp st0.nextId
+        (by simp only; omega) hall
+      have h3 := processFRedItems_dbLt execFn hm hdb _ _ _ _ _ _ hp
+      simp only at h1 h2 h3
+      have hR : RedSpec st0 (fin.nextId, eraseIds fin.db st0.nextId (fin.nextId - st0.nextId)) :=
+        RedSpec.restore (by omega)
+          (fun id hid => by rw [h2 id hid]; exact insert_getElem?_lt _ hid)
+          (fun hs => h3 (hs.insert_at (Nat.le_refl _) _))
+      simp only at h
+      repeat' (first | (split at h) | (dsimp only at h))
+      all_goals first
+        | (simp at h; done)
+        | (simp only [Option.some.injEq] at h; subst h; exact hR)
+  · revert h
+    generalize hp : processFRedItems _ _ _ _ _ = P
+    intro h
+    rcases P with _ | ⟨fin, proved⟩
+    · simp at h
+    · have h1 := processFRedItems_mono execFn hm _ _ _ _ _ _ hp
+      simp only at h1
+      dsimp only at h
+      have hr := ite_some_eq' h
+      subst hr
+      exact ⟨by simp only; omega, fun _ _ => rfl⟩
+
+theorem checkFRedOrder_spec
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (hdb : ExecDbLt execFn)
+    (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
+    (fresh : Bool) (goalOk : Nat → Bool) (subst : List (Nat × Sat.PB.SubstVal))
+    (C : Constr) (items : List PBCatcher.ProofStep) (qedHint : Option Nat)
+    (r : Nat × Std.HashMap Nat FConstr)
+    (h : checkFRedOrder execFn st0 O z fresh goalOk subst C items qedHint = some r) :
+    RedSpec st0 r := by
+  unfold checkFRedOrder at h
+  split at h
+  · simp at h
+  dsimp only at h
+  split at h
+  · rename_i hall
+    revert h
+    generalize hp : processFScopedItems _ _ _ _ _ _ _ _ _ = P
+    intro h
+    rcases P with _ | ⟨fin, proved, contras⟩
+    · simp at h
+    · have h1 := processFScopedItems_mono execFn hm _ _ _ _ _ _ _ _ _ _ _ hp
+      have h2 := processFScopedItems_frame execFn hm hfr _ _ _ _ _ _ _ _ _ _ _ hp st0.nextId
+        (by simp only; omega) hall
+      have h3 := processFScopedItems_dbLt execFn hm hdb _ _ _ _ _ _ _ _ _ _ _ hp
+      simp only at h1 h2 h3
+      have hR : RedSpec st0 (fin.nextId, eraseIds fin.db st0.nextId (fin.nextId - st0.nextId)) :=
+        RedSpec.restore (by omega)
+          (fun id hid => by rw [h2 id hid]; exact insert_getElem?_lt _ hid)
+          (fun hs => h3 (hs.insert_at (Nat.le_refl _) _))
+      simp only at h
+      repeat' (first | (split at h) | (dsimp only at h))
+      all_goals first
+        | (simp at h; done)
+        | (simp only [Option.some.injEq] at h; subst h; exact hR)
+  · revert h
+    generalize hp : processFScopedItems _ _ _ _ _ _ _ _ _ = P
+    intro h
+    rcases P with _ | ⟨fin, proved, contras⟩
+    · simp at h
+    · have h1 := processFScopedItems_mono execFn hm _ _ _ _ _ _ _ _ _ _ _ hp
+      simp only at h1
+      dsimp only at h
+      have hr := ite_some_eq' h
+      subst hr
+      exact ⟨by simp only; omega, fun _ _ => rfl⟩
+
+theorem checkFRedAny_spec
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (hdb : ExecDbLt execFn)
+    (st0 : FBoolCheckState) (ord : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal))
+    (freshDb : Option (Std.HashMap Nat FConstr)) (goalOk : Nat → Bool)
+    (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) (r : Nat × Std.HashMap Nat FConstr)
+    (h : checkFRedAny execFn st0 ord freshDb goalOk subst C items qedHint = some r) :
+    RedSpec st0 r := by
+  unfold checkFRedAny at h
+  split at h
+  · exact checkFRedundance_spec execFn hm hfr hdb _ _ _ _ _ _ _ h
+  · exact checkFRedOrder_spec execFn hm hfr hdb _ _ _ _ _ _ _ _ _ _ h
+
+theorem checkFDominance_spec
+    (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (hdb : ExecDbLt execFn)
+    (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
+    (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) (r : Nat × Std.HashMap Nat FConstr)
+    (h : checkFDominance execFn st0 O z subst C items qedHint = some r) : RedSpec st0 r := by
+  unfold checkFDominance at h
+  dsimp only at h
+  split at h
+  · rename_i hall
+    revert h
+    generalize hp : processFScopedItems _ _ _ _ _ _ _ _ _ = P
+    intro h
+    rcases P with _ | ⟨fin, proved, contras⟩
+    · simp at h
+    · have h1 := processFScopedItems_mono execFn hm _ _ _ _ _ _ _ _ _ _ _ hp
+      have h2 := processFScopedItems_frame execFn hm hfr _ _ _ _ _ _ _ _ _ _ _ hp st0.nextId
+        (by simp only; omega) hall
+      have h3 := processFScopedItems_dbLt execFn hm hdb _ _ _ _ _ _ _ _ _ _ _ hp
+      simp only at h1 h2 h3
+      have hR : RedSpec st0 (fin.nextId, eraseIds fin.db st0.nextId (fin.nextId - st0.nextId)) :=
+        RedSpec.restore (by omega)
+          (fun id hid => by rw [h2 id hid]; exact insert_getElem?_lt _ hid)
+          (fun hs => h3 (hs.insert_at (Nat.le_refl _) _))
+      simp only at h
+      repeat' (first | (split at h) | (dsimp only at h))
+      all_goals first
+        | (simp at h; done)
+        | (simp only [Option.some.injEq] at h; subst h; exact hR)
+  · revert h
+    generalize hp : processFScopedItems _ _ _ _ _ _ _ _ _ = P
+    intro h
+    rcases P with _ | ⟨fin, proved, contras⟩
+    · simp at h
+    · have h1 := processFScopedItems_mono execFn hm _ _ _ _ _ _ _ _ _ _ _ hp
+      simp only at h1
+      dsimp only at h
+      have hr := ite_some_eq' h
+      subst hr
+      exact ⟨by simp only; omega, fun _ _ => rfl⟩
+
 /-- Spec of a fast step: the id counter does not decrease and the index
 invariant is preserved. -/
 def StepSpec (s s' : FBoolCheckState) : Prop := s.nextId ≤ s'.nextId ∧ (IdxInv s → IdxInv s')
@@ -2190,13 +2744,24 @@ theorem StepSpec.pbc_live {s sub fin : FBoolCheckState} {n : Nat}
   exact IdxInv.of_fields (IdxInvC.insert (IdxInvC.submap hi (SubMap.of_eq hX)) c (by omega)
     (Nat.lt_succ_self _)) s' h1 h2 h3 h4 h5
 
+/-- Insertion of the derived constraint into the database returned by a
+`red`/`dom` check. -/
+theorem StepSpec.insert_restored {st : FBoolCheckState} {r : Nat × Std.HashMap Nat FConstr}
+    (hr : RedSpec st r) (c : FConstr) (s' : FBoolCheckState) (h1 : s'.db = r.2.insert r.1 c)
+    (h2 : s'.nextId = r.1 + 1) (h3 : s'.occIdx = st.occIdx) (h4 : s'.normIdx = st.normIdx)
+    (h5 : s'.idxUpTo = st.idxUpTo) : StepSpec st s' :=
+  ⟨by have := hr.1; omega, fun h => IdxInv.of_fields (IdxInvC.insert
+    (IdxInvC.submap h (SubMap.of_eq (hr.2 h.db_lt))) c (Nat.le_of_lt hr.1) (Nat.lt_succ_self _))
+    s' h1 h2 h3 h4 h5⟩
+
 theorem StepSpec.of_cond {state st s' : FBoolCheckState} (h1 : st.nextId = state.nextId)
     (h2 : IdxInv state → IdxInv st) (h : StepSpec st s') : StepSpec state s' :=
   ⟨by rw [← h1]; exact h.1, fun hi => h.2 (h2 hi)⟩
 
 theorem redFStep_spec
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (hm : ExecMono execFn) (state : FBoolCheckState) (constr : PBCatcher.OPBConstr)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (hdb : ExecDbLt execFn)
+    (state : FBoolCheckState) (constr : PBCatcher.OPBConstr)
     (substPairs : List (String × String)) (items : List PBCatcher.ProofStep)
     (qedHint : Option Nat) (s' : FBoolCheckState)
     (h : redFStep execFn state constr substPairs items qedHint = some s') : StepSpec state s' := by
@@ -2211,16 +2776,17 @@ theorem redFStep_spec
   have hst2 : IdxInv state → IdxInv st := fun hi => by rw [← hst]; exact hi.condExt _
   split at h
   · simp at h
-  · rename_i fid hfid
+  · rename_i fid X hfid
     simp only [Option.some.injEq] at h
     subst h
-    have hlt := checkFRedAny_lt execFn hm _ _ _ _ _ _ _ _ _ _ _ hfid
+    have hr := checkFRedAny_spec execFn hm hfr hdb _ _ _ _ _ _ _ _ _ hfid
     apply StepSpec.of_cond hst1 hst2
-    exact StepSpec.insert_after hlt _ _ rfl rfl rfl rfl rfl
+    exact StepSpec.insert_restored hr _ _ rfl rfl rfl rfl rfl
 
 theorem domFStep_spec
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (hm : ExecMono execFn) (state : FBoolCheckState) (constr : PBCatcher.OPBConstr)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (hdb : ExecDbLt execFn)
+    (state : FBoolCheckState) (constr : PBCatcher.OPBConstr)
     (substPairs : List (String × String)) (items : List PBCatcher.ProofStep)
     (qedHint : Option Nat) (s' : FBoolCheckState)
     (h : domFStep execFn state constr substPairs items qedHint = some s') : StepSpec state s' := by
@@ -2236,16 +2802,17 @@ theorem domFStep_spec
   · simp at h
   split at h
   · simp at h
-  · rename_i fid hfid
+  · rename_i fid X hfid
     simp only [Option.some.injEq] at h
     subst h
-    have hlt := checkFDominance_lt execFn hm _ _ _ _ _ _ _ _ hfid
+    have hr := checkFDominance_spec execFn hm hfr hdb _ _ _ _ _ _ _ _ hfid
     apply StepSpec.of_cond (extendIdx_nextId state) (fun hi => hi.extendIdx)
-    exact StepSpec.insert_after hlt _ _ rfl rfl rfl rfl rfl
+    exact StepSpec.insert_restored hr _ _ rfl rfl rfl rfl rfl
 
 theorem delcCheckedFStep_spec
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (hm : ExecMono execFn) (state : FBoolCheckState) (ids : List Nat)
+    (hm : ExecMono execFn) (hfr : ExecFrame execFn) (hdb : ExecDbLt execFn)
+    (state : FBoolCheckState) (ids : List Nat)
     (substPairs : List (String × String))
     (sub : Option (Array PBCatcher.ProofStep × Option Nat)) (s' : FBoolCheckState)
     (h : delcCheckedFStep execFn state ids substPairs sub = some s') : StepSpec state s' := by
@@ -2266,10 +2833,10 @@ theorem delcCheckedFStep_spec
     have hst2 : IdxInv state → IdxInv st := fun hi => by rw [← hst]; exact hi.condExt _
     split at h
     · simp at h
-    · rename_i fid hfid
+    · rename_i fid X hfid
       simp only [Option.some.injEq] at h
       subst h
-      have hlt := checkFRedAny_lt execFn hm _ _ _ _ _ _ _ _ _ _ _ hfid
+      have hlt := (checkFRedAny_spec execFn hm hfr hdb _ _ _ _ _ _ _ _ _ hfid).1
       simp only at hlt
       apply StepSpec.of_cond hst1 hst2
       refine ⟨by simp only; omega, fun hi => ?_⟩
@@ -2415,9 +2982,12 @@ theorem execFStepsFuel_spec : ∀ (fuel : Nat) (s : FBoolCheckState)
             | exact StepSpec.same _ _ rfl rfl rfl rfl rfl
             | exact StepSpec.insert_next _ _ _ rfl rfl rfl rfl rfl
             | exact StepSpec.restrict _ _ (SubMap.foldl_erase _ _) rfl rfl rfl rfl)
-        | exact redFStep_spec _ (fun _ _ _ h => (ihf _ (by omega) _ _ _ h).1) _ _ _ _ _ _ hs1
-        | exact domFStep_spec _ (fun _ _ _ h => (ihf _ (by omega) _ _ _ h).1) _ _ _ _ _ _ hs1
-        | exact delcCheckedFStep_spec _ (fun _ _ _ h => (ihf _ (by omega) _ _ _ h).1) _ _ _ _ _ hs1
+        | exact redFStep_spec _ (fun _ _ _ h => (ihf _ (by omega) _ _ _ h).1)
+            (execFStepsFuel_execFrame _) (execFStepsFuel_execDbLt _) _ _ _ _ _ _ hs1
+        | exact domFStep_spec _ (fun _ _ _ h => (ihf _ (by omega) _ _ _ h).1)
+            (execFStepsFuel_execFrame _) (execFStepsFuel_execDbLt _) _ _ _ _ _ _ hs1
+        | exact delcCheckedFStep_spec _ (fun _ _ _ h => (ihf _ (by omega) _ _ _ h).1)
+            (execFStepsFuel_execFrame _) (execFStepsFuel_execDbLt _) _ _ _ _ _ hs1
         | exact objuFStep_spec _ (fun _ _ _ h => (ihf _ (by omega) _ _ _ h).1) _ _ _ _ _ _ hs1
         | exact defOrderFStep_spec _ _ _ _ hs1
         | exact loadOrderFStep_spec _ _ _ _ hs1

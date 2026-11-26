@@ -1116,7 +1116,148 @@ theorem processScopedItems_rel
         obtain ⟨rfl, rfl⟩ := hab2
         exact ih _ _ _ _ hab1
 
+/-! ### Goal tables
+
+The fast `red`/`dom` checks look the goals up before the subproof runs
+(`goalTable`); on the goal ids of the items the table gives what the goal
+function gives, so the drivers run the same. -/
+
+theorem goalTable_getElem? (goalOf : String → Option Constr) :
+    ∀ (gids : List String) (m : Std.HashMap String (Option Constr)) (gid : String),
+      (gids.foldl (fun m g => m.insert g (goalOf g)) m)[gid]? =
+        if gid ∈ gids then some (goalOf gid) else m[gid]?
+  | [], m, gid => by simp
+  | g :: gs, m, gid => by
+    rw [List.foldl_cons, goalTable_getElem? goalOf gs, Std.HashMap.getElem?_insert]
+    by_cases h1 : gid ∈ gs
+    · simp [h1]
+    · by_cases h2 : g = gid
+      · subst h2; simp [h1]
+      · have h2' : (g == gid) = false := by simp [h2]
+        have h3 : gid ∉ g :: gs := by simp [h1, Ne.symm h2]
+        simp only [h1, h3, h2', ite_false, Bool.false_eq_true]
+
+theorem tableGoalOf_goalTable (goalOf : String → Option Constr)
+    (items : List PBCatcher.ProofStep) (gid : String) (h : gid ∈ items.flatMap scopeGoalIds) :
+    tableGoalOf (goalTable goalOf items) gid = goalOf gid := by
+  unfold tableGoalOf goalTable
+  rw [goalTable_getElem?]
+  simp [h]
+
+theorem mem_flatMap_scopeGoalIds_cons {item : PBCatcher.ProofStep} {rest : List PBCatcher.ProofStep}
+    {gid : String} (h : gid ∈ rest.flatMap scopeGoalIds) :
+    gid ∈ (item :: rest).flatMap scopeGoalIds := by
+  rw [List.flatMap_cons]; exact List.mem_append_right _ h
+
+theorem mem_filterMap_proofGoalId_cons {item : PBCatcher.ProofStep}
+    {rest : List PBCatcher.ProofStep} {gid : String}
+    (h : gid ∈ rest.filterMap proofGoalId?) : gid ∈ (item :: rest).filterMap proofGoalId? := by
+  rw [List.filterMap_cons]
+  split
+  · exact h
+  · exact List.mem_cons_of_mem _ h
+
+/-- `processFRedItems` depends on the goal function only on the goal ids of
+its items. -/
+theorem processFRedItems_congr
+    (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (g g' : String → Option Constr) :
+    ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) (proved : List (String × Constr)),
+      (∀ gid, gid ∈ items.flatMap scopeGoalIds → g' gid = g gid) →
+      processFRedItems execF g' fs items proved = processFRedItems execF g fs items proved := by
+  intro items
+  induction items with
+  | nil => intro fs proved _; simp only [processFRedItems]
+  | cons item rest ih =>
+    intro fs proved hg
+    have ih' : ∀ fs proved, processFRedItems execF g' fs rest proved =
+        processFRedItems execF g fs rest proved :=
+      fun fs proved => ih fs proved fun gid hgid => hg gid (mem_flatMap_scopeGoalIds_cons hgid)
+    by_cases hpg : ∃ gid steps hh, item = .proofgoal gid steps (some hh)
+    · obtain ⟨gid, steps, hh, rfl⟩ := hpg
+      have hgid : g' gid = g gid := hg gid (by simp [scopeGoalIds])
+      simp only [processFRedItems, hgid, ih']
+    · have hnot : ∀ gid steps hh, item = .proofgoal gid steps (some hh) → False :=
+        fun gid steps hh he => hpg ⟨gid, steps, hh, he⟩
+      rw [processFRedItems_cons_otherF execF g' fs item rest proved hnot,
+        processFRedItems_cons_otherF execF g fs item rest proved hnot]
+      simp only [ih']
+
+theorem processFGoalItems_congr
+    (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (g g' : String → Option Constr) (strictId : String → Bool) (strictPrem : List Constr)
+    (cur : Option PBCatcher.ScopeKind) :
+    ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) proved contras,
+      (∀ gid, gid ∈ items.filterMap proofGoalId? → g' gid = g gid) →
+      processFGoalItems execF g' strictId strictPrem cur fs items proved contras =
+        processFGoalItems execF g strictId strictPrem cur fs items proved contras := by
+  intro items
+  induction items with
+  | nil => intro fs proved contras _; simp only [processFGoalItems]
+  | cons item rest ih =>
+    intro fs proved contras hg
+    have ih' : ∀ fs proved contras,
+        processFGoalItems execF g' strictId strictPrem cur fs rest proved contras =
+        processFGoalItems execF g strictId strictPrem cur fs rest proved contras :=
+      fun fs proved contras => ih fs proved contras fun gid hgid =>
+        hg gid (mem_filterMap_proofGoalId_cons hgid)
+    by_cases hpg : ∃ gid steps hh, item = .proofgoal gid steps (some hh)
+    · obtain ⟨gid, steps, hh, rfl⟩ := hpg
+      have hgid : g' gid = g gid := hg gid (by simp [proofGoalId?])
+      simp only [processFGoalItems, hgid, ih']
+    · have hnot : ∀ gid steps hh, item = .proofgoal gid steps (some hh) → False :=
+        fun gid steps hh he => hpg ⟨gid, steps, hh, he⟩
+      rw [processFGoalItems_cons_otherF execF g' strictId strictPrem cur fs item rest proved contras
+          hnot,
+        processFGoalItems_cons_otherF execF g strictId strictPrem cur fs item rest proved contras
+          hnot]
+      simp only [ih']
+
+theorem processFScopedItems_congr
+    (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
+    (g g' : String → Option Constr) (strictId : String → Bool) (strictPrem : List Constr)
+    (scopePrem : PBCatcher.ScopeKind → Option (List Constr)) :
+    ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) proved contras,
+      (∀ gid, gid ∈ items.flatMap scopeGoalIds → g' gid = g gid) →
+      processFScopedItems execF g' strictId strictPrem scopePrem fs items proved contras =
+        processFScopedItems execF g strictId strictPrem scopePrem fs items proved contras := by
+  intro items
+  induction items with
+  | nil => intro fs proved contras _; simp only [processFScopedItems]
+  | cons item rest ih =>
+    intro fs proved contras hg
+    have ih' : ∀ fs proved contras,
+        processFScopedItems execF g' strictId strictPrem scopePrem fs rest proved contras =
+        processFScopedItems execF g strictId strictPrem scopePrem fs rest proved contras :=
+      fun fs proved contras => ih fs proved contras fun gid hgid =>
+        hg gid (mem_flatMap_scopeGoalIds_cons hgid)
+    have hitem : ∀ gid, gid ∈ scopeGoalIds item → g' gid = g gid := fun gid hgid =>
+      hg gid (by rw [List.flatMap_cons]; exact List.mem_append_left _ hgid)
+    by_cases hpg : ∃ kind its, item = .scope kind its
+    · obtain ⟨kind, its, rfl⟩ := hpg
+      have hits := processFGoalItems_congr execF g g' strictId strictPrem (some kind) its.toList
+      simp only [scopeGoalIds] at hitem
+      simp only [processFScopedItems, fun fs proved contras => hits fs proved contras hitem, ih']
+    · have hnot : ∀ kind its, item = .scope kind its → False :=
+        fun kind its he => hpg ⟨kind, its, he⟩
+      rw [processFScopedItems_cons_otherF execF g' strictId strictPrem scopePrem fs item rest
+          proved contras hnot,
+        processFScopedItems_cons_otherF execF g strictId strictPrem scopePrem fs item rest
+          proved contras hnot]
+      have h1 : ∀ gid, gid ∈ [item].filterMap proofGoalId? → g' gid = g gid := by
+        intro gid hgid
+        apply hitem
+        cases item <;> simp_all [proofGoalId?, scopeGoalIds]
+      rw [processFGoalItems_congr execF g g' strictId strictPrem none [item] fs proved contras h1]
+      simp only [ih']
+
 /-! ### Redundance checks -/
+
+/-- Result relation of the `red`/`dom` checks: the same id after the
+subproof, and the returned database agrees id by id with `D`. -/
+def RedRel (D : Std.HashMap Nat FConstr) (r : Nat × Std.HashMap Nat FConstr) (fid : Nat) :
+    Prop :=
+  r.1 = fid ∧ ∀ id : Nat, r.2[id]? = D[id]?
 
 theorem checkRedundance_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1124,39 +1265,75 @@ theorem checkRedundance_rel
     (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
     (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
-    (goalDb lookupDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
-    (goalDbV lookupDbV : Std.HashMap Nat Constr) (hlook : DBRel lookupDb lookupDbV)
+    (goalOk : Nat → Bool)
+    (goalDbV lookupDbV : Std.HashMap Nat Constr) (hlook : DBRel fs.db lookupDbV)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr) (items : List PBCatcher.ProofStep)
     (qedHint : Option Nat)
-    (hgoals : qedHint = none → ∀ proved,
-      dbGoalsCoveredF subst (rupNegate C) goalDb lookupDb goalOk fs.occIdx fs.normIdx proved =
+    (hgoals : qedHint = none → ∀ (X : Std.HashMap Nat FConstr), (∀ id : Nat, X[id]? = fs.db[id]?) →
+      ∀ proved, dbGoalsCoveredF subst (rupNegate C) X X goalOk fs.occIdx fs.normIdx proved =
         goalDbV.toList.all (fun p => dbGoalCovered subst (rupNegate C) lookupDbV proved p.2)) :
-    checkFRedundance execF fs goalDb lookupDb goalOk subst C items qedHint =
-      checkRedundance execV s goalDbV lookupDbV subst C items qedHint := by
+    OptRel (RedRel fs.db) (checkFRedundance execF fs goalOk subst C items qedHint)
+      (checkRedundance execV s goalDbV lookupDbV subst C items qedHint) := by
   unfold checkFRedundance checkRedundance
   simp only
-  have hg : redGoalOfF subst C fs.curObj lookupDb = redGoalOf subst C s.curObj lookupDbV := by
+  have hg : redGoalOfF subst C fs.curObj fs.db = redGoalOf subst C s.curObj lookupDbV := by
     funext gid; rw [h.curObj]; exact redGoalOfF_eq subst C s.curObj hlook gid
-  rw [hg]
+  have htab : ∀ fs' proved, processFRedItems execF
+      (tableGoalOf (goalTable (redGoalOfF subst C fs.curObj fs.db) items)) fs' items proved =
+      processFRedItems execF (redGoalOf subst C s.curObj lookupDbV) fs' items proved := by
+    intro fs' proved
+    rw [processFRedItems_congr execF _ _ items fs' proved
+      (fun gid hgid => tableGoalOf_goalTable _ items gid hgid), hg]
+  simp only [htab]
   have hst1 := h.insert_next _ _ (rupNegateF_toFConstr C) (rupNegateF_inv _ (toFConstr_inv C))
   rcases (processRedItems_rel execF execV hm hfr hsim (redGoalOf subst C s.curObj lookupDbV) items
     _ _ [] hst1).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
-  · rw [hF, hV]
+  · by_cases hall : items.all (frameItem fs.nextId) = true
+    · rw [ite_eq_left hall]; simp only [hF, hV]; trivial
+    · rw [ite_eq_right hall]; simp only [hF, hV]; trivial
   · rcases a with ⟨fa, pa⟩
     rcases b with ⟨fb, pb⟩
-    rw [hF, hV]
     obtain ⟨hab1, hab2⟩ := hab
     simp only at hab1 hab2
     subst hab2
-    simp only
-    cases qedHint with
-    | some cid =>
-      simp only
-      rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
-      · simp only [hf, hv, Bool.false_eq_true, ite_false]
-      · simp only [hf, hv, isContra_eq, hab1.nextId]
-    | none =>
-      simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.hashGoalsCoveredF_eq]
+    have hmono := IndexRefine.processFRedItems_mono execF hm _ _ _ _ _ _ hF
+    simp only at hmono
+    by_cases hall : items.all (frameItem fs.nextId) = true
+    · rw [ite_eq_left hall]
+      simp only [hF, hV]
+      have hfrm := IndexRefine.processFRedItems_frame execF hm hfr _ _ _ _ _ _ hF fs.nextId
+        (by simp only; omega) hall
+      simp only at hfrm
+      have hX : ∀ id : Nat,
+          (eraseIds fa.db fs.nextId (fa.nextId - fs.nextId))[id]? = fs.db[id]? :=
+        IndexRefine.eraseIds_restore (fun id hid => by
+          rw [hfrm id hid]; exact IndexRefine.insert_getElem?_lt _ hid) h.idx.db_lt hab1.idx.db_lt
+      cases qedHint with
+      | some cid =>
+        simp only
+        rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+        · simp only [hf, hv, Bool.false_eq_true, ite_false, OptRel]
+        · simp only [hf, hv, isContra_eq]
+          cases (fromFConstr d).isContra <;>
+            simp only [Bool.false_eq_true, ite_false, ite_true, OptRel] <;>
+            exact ⟨hab1.nextId, hX⟩
+      | none =>
+        simp only [hgoals rfl _ hX, h.curObj, IndexRefine.hashGoalsCoveredF_eq]
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial | simp_all
+    · rw [ite_eq_right hall]
+      simp only [hF, hV]
+      cases qedHint with
+      | some cid =>
+        simp only
+        rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+        · simp only [hf, hv, Bool.false_eq_true, ite_false, OptRel]
+        · simp only [hf, hv, isContra_eq]
+          cases (fromFConstr d).isContra <;>
+            simp only [Bool.false_eq_true, ite_false, ite_true, OptRel] <;>
+            exact ⟨hab1.nextId, fun _ => rfl⟩
+      | none =>
+        simp only [hgoals rfl fs.db (fun _ => rfl), h.curObj, IndexRefine.hashGoalsCoveredF_eq]
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial | simp_all
 
 theorem checkRedOrder_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1165,61 +1342,97 @@ theorem checkRedOrder_rel
     (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
-    (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
-    (goalDbV lookupDbV freshDbV : Std.HashMap Nat Constr) (hlook : DBRel lookupDb lookupDbV)
+    (fresh : Bool) (goalOk : Nat → Bool)
+    (goalDbV lookupDbV freshDbV : Std.HashMap Nat Constr) (hlook : DBRel fs.db lookupDbV)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr) (items : List PBCatcher.ProofStep)
     (qedHint : Option Nat)
-    (hfresh : qedHint = none →
-      domFreshF O.aux fs.occIdx freshDb (normalizeConstr C) fs.curObj subst =
-        domFresh O.aux freshDbV (normalizeConstr C) s.curObj subst)
-    (hgoals : qedHint = none → ∀ proved,
-      dbGoalsCoveredF subst (rupNegate C) goalDb lookupDb goalOk fs.occIdx fs.normIdx proved =
-        goalDbV.toList.all (fun p => dbGoalCovered subst (rupNegate C) lookupDbV proved p.2)) :
-    checkFRedOrder execF fs O z goalDb lookupDb freshDb goalOk subst C items qedHint =
-      checkRedOrder execV s O z goalDbV lookupDbV freshDbV subst C items qedHint := by
-  unfold checkFRedOrder checkRedOrder
-  have hfsh : (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
-      !domFreshF O.aux fs.occIdx freshDb (normalizeConstr C) fs.curObj subst) =
+    (hfresh : (qedHint.isNone && (hasScope items || !untouchedOrder z subst) && !fresh) =
       (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
-      !domFresh O.aux freshDbV (normalizeConstr C) s.curObj subst) := by
-    cases qedHint with
-    | some _ => rfl
-    | none => rw [hfresh rfl]
-  rw [hfsh]
+        !domFresh O.aux freshDbV (normalizeConstr C) s.curObj subst))
+    (hgoals : qedHint = none → ∀ (X : Std.HashMap Nat FConstr), (∀ id : Nat, X[id]? = fs.db[id]?) →
+      ∀ proved, dbGoalsCoveredF subst (rupNegate C) X X goalOk fs.occIdx fs.normIdx proved =
+        goalDbV.toList.all (fun p => dbGoalCovered subst (rupNegate C) lookupDbV proved p.2)) :
+    OptRel (RedRel fs.db) (checkFRedOrder execF fs O z fresh goalOk subst C items qedHint)
+      (checkRedOrder execV s O z goalDbV lookupDbV freshDbV subst C items qedHint) := by
+  unfold checkFRedOrder checkRedOrder
+  rw [hfresh]
   by_cases hc : (qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
       !domFresh O.aux freshDbV (normalizeConstr C) s.curObj subst) = true
-  · rw [ite_eq_left hc, ite_eq_left hc]
+  · rw [ite_eq_left hc, ite_eq_left hc]; trivial
   · rw [ite_eq_right hc, ite_eq_right hc]
     simp only
-    have hg : (redOrdGoalOf O z subst C fs.curObj fun n => (lookupDb[n]?).map fromFConstr) =
+    have hg : (redOrdGoalOf O z subst C fs.curObj fun n => (fs.db[n]?).map fromFConstr) =
         redOrdGoalOf O z subst C s.curObj (fun n => lookupDbV[n]?) := by
       rw [h.curObj]
       congr 1
       funext n
       exact hlook n
-    rw [hg]
+    have htab : ∀ (fs' : FBoolCheckState) proved contras, processFScopedItems execF
+        (tableGoalOf (goalTable (redOrdGoalOf O z subst C fs.curObj
+          fun n => (fs.db[n]?).map fromFConstr) items))
+        (fun _ => false) [] (if hasScope items then redScopePrem O z subst else fun _ => none)
+        fs' items proved contras =
+        processFScopedItems execF (redOrdGoalOf O z subst C s.curObj (fun n => lookupDbV[n]?))
+          (fun _ => false) [] (if hasScope items then redScopePrem O z subst else fun _ => none)
+          fs' items proved contras := by
+      intro fs' proved contras
+      rw [processFScopedItems_congr execF _ _ _ _ _ items fs' proved contras
+        (fun gid hgid => tableGoalOf_goalTable _ items gid hgid), hg]
+    simp only [htab]
     have hst1 := h.insert_next _ _ (rupNegateF_toFConstr C) (rupNegateF_inv _ (toFConstr_inv C))
     rcases (processScopedItems_rel execF execV hm hfr hsim
       (redOrdGoalOf O z subst C s.curObj (fun n => lookupDbV[n]?)) (fun _ => false) []
       (if hasScope items then redScopePrem O z subst else fun _ => none) items
       _ _ [] [] hst1).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
-    · rw [hF, hV]
+    · by_cases hall : items.all (frameScoped fs.nextId) = true
+      · rw [ite_eq_left hall]; simp only [hF, hV]; trivial
+      · rw [ite_eq_right hall]; simp only [hF, hV]; trivial
     · rcases a with ⟨fa, pa, ca⟩
       rcases b with ⟨fb, pb, cb⟩
-      rw [hF, hV]
       obtain ⟨hab1, hab2⟩ := hab
       simp only [Prod.mk.injEq] at hab1 hab2
       obtain ⟨rfl, rfl⟩ := hab2
-      simp only
-      cases qedHint with
-      | some cid =>
-        simp only
-        rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
-        · simp only [hf, hv, Bool.false_eq_true, ite_false]
-        · simp only [hf, hv, isContra_eq, hab1.nextId]
-      | none =>
-        simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.domHashCoveredF_eq,
-          IndexRefine.domOrderGoalsCoveredF_eq, IndexRefine.domObjCoveredF_eq]
+      have hmono := IndexRefine.processFScopedItems_mono execF hm _ _ _ _ _ _ _ _ _ _ _ hF
+      simp only at hmono
+      by_cases hall : items.all (frameScoped fs.nextId) = true
+      · rw [ite_eq_left hall]
+        simp only [hF, hV]
+        have hfrm := IndexRefine.processFScopedItems_frame execF hm hfr _ _ _ _ _ _ _ _ _ _ _ hF
+          fs.nextId (by simp only; omega) hall
+        simp only at hfrm
+        have hX : ∀ id : Nat,
+            (eraseIds fa.db fs.nextId (fa.nextId - fs.nextId))[id]? = fs.db[id]? :=
+          IndexRefine.eraseIds_restore (fun id hid => by
+            rw [hfrm id hid]; exact IndexRefine.insert_getElem?_lt _ hid) h.idx.db_lt
+            hab1.idx.db_lt
+        cases qedHint with
+        | some cid =>
+          simp only
+          rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+          · simp only [hf, hv, Bool.false_eq_true, ite_false, OptRel]
+          · simp only [hf, hv, isContra_eq]
+            cases (fromFConstr d).isContra <;>
+              simp only [Bool.false_eq_true, ite_false, ite_true, OptRel] <;>
+              exact ⟨hab1.nextId, hX⟩
+        | none =>
+          simp only [hgoals rfl _ hX, h.curObj, IndexRefine.domHashCoveredF_eq,
+            IndexRefine.domOrderGoalsCoveredF_eq, IndexRefine.domObjCoveredF_eq]
+          split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial | simp_all
+      · rw [ite_eq_right hall]
+        simp only [hF, hV]
+        cases qedHint with
+        | some cid =>
+          simp only
+          rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+          · simp only [hf, hv, Bool.false_eq_true, ite_false, OptRel]
+          · simp only [hf, hv, isContra_eq]
+            cases (fromFConstr d).isContra <;>
+              simp only [Bool.false_eq_true, ite_false, ite_true, OptRel] <;>
+              exact ⟨hab1.nextId, fun _ => rfl⟩
+        | none =>
+          simp only [hgoals rfl fs.db (fun _ => rfl), h.curObj, IndexRefine.domHashCoveredF_eq,
+            IndexRefine.domOrderGoalsCoveredF_eq, IndexRefine.domObjCoveredF_eq]
+          split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial | simp_all
 
 theorem checkRedAny_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
@@ -1228,29 +1441,34 @@ theorem checkRedAny_rel
     (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (ord ordV : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal)) (hord : ord = ordV)
-    (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
-    (goalDbV lookupDbV freshDbV : Std.HashMap Nat Constr) (hlook : DBRel lookupDb lookupDbV)
+    (freshDb : Option (Std.HashMap Nat FConstr)) (goalOk : Nat → Bool)
+    (goalDbV lookupDbV freshDbV : Std.HashMap Nat Constr) (hlook : DBRel fs.db lookupDbV)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr) (items : List PBCatcher.ProofStep)
     (qedHint : Option Nat)
     (hfresh : qedHint = none → ∀ A,
-      domFreshF A fs.occIdx freshDb (normalizeConstr C) fs.curObj subst =
+      domFreshF A fs.occIdx (freshDb.getD fs.db) (normalizeConstr C) fs.curObj subst =
         domFresh A freshDbV (normalizeConstr C) s.curObj subst)
-    (hgoals : qedHint = none → ∀ proved,
-      dbGoalsCoveredF subst (rupNegate C) goalDb lookupDb goalOk fs.occIdx fs.normIdx proved =
+    (hgoals : qedHint = none → ∀ (X : Std.HashMap Nat FConstr), (∀ id : Nat, X[id]? = fs.db[id]?) →
+      ∀ proved, dbGoalsCoveredF subst (rupNegate C) X X goalOk fs.occIdx fs.normIdx proved =
         goalDbV.toList.all (fun p => dbGoalCovered subst (rupNegate C) lookupDbV proved p.2)) :
-    checkFRedAny execF fs ord goalDb lookupDb freshDb goalOk subst C items qedHint =
-      checkRedAny execV s ordV goalDbV lookupDbV freshDbV subst C items qedHint := by
+    OptRel (RedRel fs.db) (checkFRedAny execF fs ord freshDb goalOk subst C items qedHint)
+      (checkRedAny execV s ordV goalDbV lookupDbV freshDbV subst C items qedHint) := by
   subst hord
   unfold checkFRedAny checkRedAny
   cases ord with
   | none =>
-    exact checkRedundance_rel execF execV hm hfr hsim h goalDb lookupDb goalOk goalDbV lookupDbV
-      hlook
+    exact checkRedundance_rel execF execV hm hfr hsim h goalOk goalDbV lookupDbV hlook
       subst C items qedHint hgoals
   | some p =>
     rcases p with ⟨O, z⟩
-    exact checkRedOrder_rel execF execV hm hfr hsim h O z goalDb lookupDb freshDb goalOk goalDbV
-      lookupDbV freshDbV hlook subst C items qedHint (fun hq => hfresh hq O.aux) hgoals
+    apply checkRedOrder_rel execF execV hm hfr hsim h O z _ goalOk goalDbV lookupDbV freshDbV hlook
+      subst C items qedHint _ hgoals
+    cases qedHint with
+    | some _ => simp
+    | none =>
+      cases hs : (hasScope items || !untouchedOrder z subst)
+      · simp
+      · simp only [Option.isNone_none, Bool.true_and, ite_true, hfresh rfl O.aux]
 
 /-! ### Steps with subproofs -/
 
@@ -1283,7 +1501,7 @@ theorem redStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
     (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
-    (hsim : ExecSim execF execV)
+    (hdb : IndexRefine.ExecDbLt execF) (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (constr : PBCatcher.OPBConstr) (substPairs : List (String × String))
     (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
@@ -1308,46 +1526,53 @@ theorem redStep_rel
         intro hq; subst hq
         exact IndexRefine.extendIdx_covers fs h.idx
       have hst' := h.condExt qedHint.isNone
-      generalize (if qedHint.isNone = true then fs.extendIdx else fs) = st at hcov hst'
-      have heq : checkFRedAny execF st st.ord st.db st.db st.db
-          (if st.s2c = true then fun id => st.coreIds.contains id else fun _ => true) subst C
-          items qedHint =
-          checkRedAny execV s s.ord
-            (if s.s2c = true then s.db.filter fun id _ => s.coreIds.contains id else s.db)
-            s.db s.db subst C items qedHint := by
-        apply checkRedAny_rel execF execV hm hfr hsim hst' _ _ hst'.ord _ _ _ _ _ _ _ hst'.db
-        · intro hq A
-          rw [IndexRefine.domFreshF_state st (hcov hq) st.db (IndexRefine.SubMap.refl _) s.db
-            hst'.db hst'.inv.wf, hst'.curObj]
-        · intro hq proved
-          rw [IndexRefine.dbGoalsCoveredF_red st (hcov hq) s.db hst'.db hst'.inv,
-            hst'.s2c, filter_core_eq hst'.core]
-      rw [heq]
-      rcases hr : checkRedAny execV s s.ord
+      generalize (if qedHint.isNone = true then fs.extendIdx else fs) = st at hcov hst' ⊢
+      generalize hFc : checkFRedAny execF _ _ _ _ _ _ _ _ = RF
+      have hR : OptRel (RedRel st.db) RF (checkRedAny execV s s.ord
           (if s.s2c = true then s.db.filter fun id _ => s.coreIds.contains id else s.db)
-          s.db s.db subst C items qedHint with _ | fid
-      · trivial
-      · simp only [OptRel]
-        have hlt := IndexRefine.checkFRedAny_lt execF hm _ _ _ _ _ _ _ _ _ _ _ (heq.trans hr)
+          s.db s.db subst C items qedHint) := by
+        rw [← hFc]
+        apply checkRedAny_rel execF execV hm hfr hsim hst' _ _ hst'.ord _ _ _ _ _ hst'.db
+        · intro hq A
+          rw [Option.getD_none, IndexRefine.domFreshF_state st (hcov hq) st.db
+            (IndexRefine.SubMap.refl _) s.db hst'.db hst'.inv.wf, hst'.curObj]
+        · intro hq X hX proved
+          have := IndexRefine.dbGoalsCoveredF_red { st with db := X }
+            ((hcov hq).mono (IndexRefine.SubMap.of_eq hX)) s.db (DBRel_congr hst'.db hX)
+            (DBInv_congr hst'.inv hX) subst (rupNegate C) proved
+          rw [← hst'.s2c, ← filter_core_eq hst'.core]
+          exact this
+      rcases hR.cases with ⟨hF, hV⟩ | ⟨r, fid, hF, hV, hrr⟩
+      · rw [hF, hV]; trivial
+      · rw [hF, hV]
+        rcases r with ⟨fid', X⟩
+        obtain ⟨hfid, hX⟩ := hrr
+        simp only at hfid hX
+        subst hfid
+        simp only [OptRel]
+        have hlt := (IndexRefine.checkFRedAny_spec execF hm hfr hdb _ _ _ _ _ _ _ _ _ (hFc.trans hF)).1
+        simp only at hlt
         exact { hst' with
-          db := DBRel_insert' hst'.db fid (normalizeFConstr_toFConstr C)
-          inv := DBInv_insert hst'.inv _ _ (normalizeFConstr_inv _ (toFConstr_inv C))
-          idx := IndexRefine.IdxInv.insert_at hst'.idx (Nat.le_of_lt hlt) _
+          db := DBRel_insert' (DBRel_congr hst'.db hX) fid' (normalizeFConstr_toFConstr C)
+          inv := DBInv_insert (DBInv_congr hst'.inv hX) _ _ (normalizeFConstr_inv _ (toFConstr_inv C))
+          idx := IndexRefine.IdxInv.insert_at
+            (IndexRefine.IdxInv.restrict hst'.idx (IndexRefine.SubMap.of_eq hX))
+            (show st.nextId ≤ fid' by omega) _
           nextId := rfl
           core := by
-            show CoreEq (if st.s2c = true then st.coreIds.insert fid else st.coreIds)
-              (if s.s2c = true then s.coreIds.insert fid else s.coreIds)
+            show CoreEq (if st.s2c = true then st.coreIds.insert fid' else st.coreIds)
+              (if s.s2c = true then s.coreIds.insert fid' else s.coreIds)
             rw [hst'.s2c]
             cases s.s2c
             · exact hst'.core
-            · exact hst'.core.insert fid }
+            · exact hst'.core.insert fid' }
 
 /-- Checked deletion. -/
 theorem delcCheckedStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
     (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
-    (hsim : ExecSim execF execV)
+    (hdb : IndexRefine.ExecDbLt execF) (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (ids : List Nat) (substPairs : List (String × String))
     (sub : Option (Array PBCatcher.ProofStep × Option Nat)) :
@@ -1381,7 +1606,7 @@ theorem delcCheckedStep_rel
         intro hq; subst hq
         exact IndexRefine.extendIdx_covers fs h.idx
       have hst' := h.condExt qedHint.isNone
-      generalize (if qedHint.isNone = true then fs.extendIdx else fs) = st at hcov hst'
+      generalize (if qedHint.isNone = true then fs.extendIdx else fs) = st at hcov hst' ⊢
       have hsubF : IndexRefine.SubMap ((st.db.erase did).filter fun id _ =>
           (st.coreIds.erase did).contains id) st.db :=
         (IndexRefine.SubMap.filter _ _).trans (IndexRefine.SubMap.erase _ _)
@@ -1399,34 +1624,44 @@ theorem delcCheckedStep_rel
           idx := IndexRefine.IdxInv.restrict hst'.idx hsubF
           core := hst'.core.erase did
           coreOnly := rfl }
-      have heq := checkRedAny_rel execF execV hm hfr hsim hst0 st.ord s.ord hst'.ord
-        ((st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id)
-        ((st.db.erase did).filter fun id _ => (st.coreIds.erase did).contains id)
-        (st.db.erase did) (fun _ => true)
-        ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
-        ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
-        (s.db.erase did) hst0.db subst (fromFConstr D) items.toList qedHint
-        (fun hq A => by
-          rw [IndexRefine.domFreshF_state st (hcov hq) (st.db.erase did)
-            (IndexRefine.SubMap.erase _ _) (s.db.erase did) (DBRel_erase hst'.db did)
-            (DBInv_erase hst'.inv did).wf, hst'.curObj])
-        (fun hq proved => by
-          have := IndexRefine.dbGoalsCoveredF_delc st (hcov hq) s.db hst'.db hst'.inv did subst
-            (rupNegate (fromFConstr D)) proved
-          rw [filter_core_eq (hst'.core.erase did)] at this
-          exact this)
-      rw [heq]
-      rcases hr : checkRedAny execV
+      generalize hFc : checkFRedAny execF _ _ _ _ _ _ _ _ = RF
+      have hR : OptRel (RedRel ((st.db.erase did).filter fun id _ =>
+          (st.coreIds.erase did).contains id)) RF (checkRedAny execV
           { s with
             db := (s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id
             coreIds := s.coreIds.erase did
             coreOnly := true } s.ord
           ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
           ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
-          (s.db.erase did) subst (fromFConstr D) items.toList qedHint with _ | fid
-      · trivial
-      · simp only []
-        have hlt := IndexRefine.checkFRedAny_lt execF hm _ _ _ _ _ _ _ _ _ _ _ (heq.trans hr)
+          (s.db.erase did) subst (fromFConstr D) items.toList qedHint) := by
+        rw [← hFc]
+        apply checkRedAny_rel execF execV hm hfr hsim hst0 st.ord s.ord hst'.ord
+          (some (st.db.erase did)) (fun _ => true)
+          ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
+          ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id)
+          (s.db.erase did) hst0.db subst (fromFConstr D) items.toList qedHint
+        · intro hq A
+          rw [Option.getD_some, IndexRefine.domFreshF_state st (hcov hq) (st.db.erase did)
+            (IndexRefine.SubMap.erase _ _) (s.db.erase did) (DBRel_erase hst'.db did)
+            (DBInv_erase hst'.inv did).wf, hst'.curObj]
+        · intro hq X hX proved
+          have hs : IndexRefine.SubMap X st.db := (IndexRefine.SubMap.of_eq hX).trans hsubF
+          have hc' := (hcov hq).mono hs
+          have hrel' : DBRel X ((s.db.erase did).filter fun id _ => (s.coreIds.erase did).contains id) :=
+            DBRel_congr hst0.db hX
+          have hinv' := DBInv_congr hst0.inv hX
+          exact IndexRefine.dbGoalsCoveredF_eq_all subst _ X X _ _ st.occIdx st.normIdx proved
+            hrel' hinv'.wf hc'.occ_cov hrel' hinv' hc'.key_cov hc'.key_auth
+      rcases hR.cases with ⟨hF, hV⟩ | ⟨r, fid, hF, hV, hrr⟩
+      · rw [hF, hV]; trivial
+      · rw [hF, hV]
+        rcases r with ⟨fid', X⟩
+        obtain ⟨hfid, _⟩ := hrr
+        simp only at hfid
+        subst hfid
+        simp only
+        have hlt := (IndexRefine.checkFRedAny_spec execF hm hfr hdb _ _ _ _ _ _ _ _ _
+          (hFc.trans hF)).1
         simp only at hlt
         exact { hst' with
           db := DBRel_erase hst'.db did
@@ -1447,14 +1682,14 @@ theorem checkDominance_rel
     (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr) (items : List PBCatcher.ProofStep)
     (qedHint : Option Nat)
-    (hgoals : qedHint = none → ∀ proved,
-      dbGoalsCoveredDomF subst (rupNegate C) fs.db fs.db (fun id => fs.coreIds.contains id)
+    (hgoals : qedHint = none → ∀ (X : Std.HashMap Nat FConstr), (∀ id : Nat, X[id]? = fs.db[id]?) →
+      ∀ proved, dbGoalsCoveredDomF subst (rupNegate C) X X (fun id => fs.coreIds.contains id)
           fs.occIdx fs.normIdx proved =
         (s.db.filter fun id _ => s.coreIds.contains id).toList.all
           (fun p => dbGoalCoveredDom subst (rupNegate C)
             (s.db.filter fun id _ => s.coreIds.contains id) s.db proved p.2)) :
-    checkFDominance execF fs O z subst C items qedHint =
-      checkDominance execV s O z subst C items qedHint := by
+    OptRel (RedRel fs.db) (checkFDominance execF fs O z subst C items qedHint)
+      (checkDominance execV s O z subst C items qedHint) := by
   unfold checkFDominance checkDominance
   simp only
   have hg : (domGoalOf O z subst fs.curObj fun n => (fs.db[n]?).map fromFConstr) =
@@ -1463,36 +1698,79 @@ theorem checkDominance_rel
     congr 1
     funext n
     exact h.db n
-  rw [hg]
+  have htab : ∀ (fs' : FBoolCheckState) proved contras, processFScopedItems execF
+      (tableGoalOf (goalTable (domGoalOf O z subst fs.curObj
+        fun n => (fs.db[n]?).map fromFConstr) items))
+      (domStrictId O.defs.length) (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst)))
+      (domScopePrem O z subst) fs' items proved contras =
+      processFScopedItems execF (domGoalOf O z subst s.curObj (fun n => s.db[n]?))
+        (domStrictId O.defs.length) (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst)))
+        (domScopePrem O z subst) fs' items proved contras := by
+    intro fs' proved contras
+    rw [processFScopedItems_congr execF _ _ _ _ _ items fs' proved contras
+      (fun gid hgid => tableGoalOf_goalTable _ items gid hgid), hg]
+  simp only [htab]
   have hst1 := h.insert_next _ _ (rupNegateF_toFConstr C) (rupNegateF_inv _ (toFConstr_inv C))
   rcases (processScopedItems_rel execF execV hm hfr hsim
     (domGoalOf O z subst s.curObj (fun n => s.db[n]?)) (domStrictId O.defs.length)
     (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst))) (domScopePrem O z subst) items
     _ _ [] [] hst1).cases with ⟨hF, hV⟩ | ⟨a, b, hF, hV, hab⟩
-  · rw [hF, hV]
+  · by_cases hall : items.all (frameScoped fs.nextId) = true
+    · rw [ite_eq_left hall]; simp only [hF, hV]; trivial
+    · rw [ite_eq_right hall]; simp only [hF, hV]; trivial
   · rcases a with ⟨fa, pa, ca⟩
     rcases b with ⟨fb, pb, cb⟩
-    rw [hF, hV]
     obtain ⟨hab1, hab2⟩ := hab
     simp only [Prod.mk.injEq] at hab1 hab2
     obtain ⟨rfl, rfl⟩ := hab2
-    simp only
-    cases qedHint with
-    | some cid =>
-      simp only
-      rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
-      · simp only [hf, hv, Bool.false_eq_true, ite_false]
-      · simp only [hf, hv, isContra_eq, hab1.nextId]
-    | none =>
-      simp only [hgoals rfl, h.curObj, hab1.nextId, IndexRefine.domOrderGoalsCoveredF_eq,
-        IndexRefine.domObjCoveredF_eq]
+    have hmono := IndexRefine.processFScopedItems_mono execF hm _ _ _ _ _ _ _ _ _ _ _ hF
+    simp only at hmono
+    by_cases hall : items.all (frameScoped fs.nextId) = true
+    · rw [ite_eq_left hall]
+      simp only [hF, hV]
+      have hfrm := IndexRefine.processFScopedItems_frame execF hm hfr _ _ _ _ _ _ _ _ _ _ _ hF
+        fs.nextId (by simp only; omega) hall
+      simp only at hfrm
+      have hX : ∀ id : Nat,
+          (eraseIds fa.db fs.nextId (fa.nextId - fs.nextId))[id]? = fs.db[id]? :=
+        IndexRefine.eraseIds_restore (fun id hid => by
+          rw [hfrm id hid]; exact IndexRefine.insert_getElem?_lt _ hid) h.idx.db_lt hab1.idx.db_lt
+      cases qedHint with
+      | some cid =>
+        simp only
+        rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+        · simp only [hf, hv, Bool.false_eq_true, ite_false, OptRel]
+        · simp only [hf, hv, isContra_eq]
+          cases (fromFConstr d).isContra <;>
+            simp only [Bool.false_eq_true, ite_false, ite_true, OptRel] <;>
+            exact ⟨hab1.nextId, hX⟩
+      | none =>
+        simp only [hgoals rfl _ hX, h.curObj, IndexRefine.domOrderGoalsCoveredF_eq,
+          IndexRefine.domObjCoveredF_eq]
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, hX⟩) | trivial | simp_all
+    · rw [ite_eq_right hall]
+      simp only [hF, hV]
+      cases qedHint with
+      | some cid =>
+        simp only
+        rcases DBRel.cases hab1.db cid with ⟨hf, hv⟩ | ⟨d, hf, hv⟩
+        · simp only [hf, hv, Bool.false_eq_true, ite_false, OptRel]
+        · simp only [hf, hv, isContra_eq]
+          cases (fromFConstr d).isContra <;>
+            simp only [Bool.false_eq_true, ite_false, ite_true, OptRel] <;>
+            exact ⟨hab1.nextId, fun _ => rfl⟩
+      | none =>
+        simp only [hgoals rfl fs.db (fun _ => rfl), h.curObj, IndexRefine.domOrderGoalsCoveredF_eq,
+          IndexRefine.domObjCoveredF_eq]
+        split <;> first | (simp only [OptRel]; exact ⟨hab1.nextId, fun _ => rfl⟩) | trivial |
+          simp_all
 
 /-- `dom` (and `strengthening dom`). -/
 theorem domStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
     (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
-    (hsim : ExecSim execF execV)
+    (hdb : IndexRefine.ExecDbLt execF) (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (constr : PBCatcher.OPBConstr) (substPairs : List (String × String))
     (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
@@ -1518,7 +1796,7 @@ theorem domStep_rel
         have hcov := IndexRefine.extendIdx_covers fs h.idx
         have hst' := h.extendIdx
         have hord : fs.extendIdx.ord = some (O, z) := hst'.ord.trans hso
-        generalize fs.extendIdx = st at hcov hst' hord
+        generalize fs.extendIdx = st at hcov hst' hord ⊢
         have hfsh : domFreshF O.aux st.occIdx st.db (normalizeConstr C) st.curObj subst =
             domFresh O.aux s.db (normalizeConstr C) s.curObj subst := by
           rw [IndexRefine.domFreshF_state st hcov st.db (IndexRefine.SubMap.refl _) s.db
@@ -1527,28 +1805,43 @@ theorem domStep_rel
         by_cases c1 : (!domFresh O.aux s.db (normalizeConstr C) s.curObj subst) = true
         · rw [ite_eq_left c1, ite_eq_left c1]; trivial
         rw [ite_eq_right c1, ite_eq_right c1]
-        have heq := checkDominance_rel execF execV hm hfr hsim hst' O z subst C items qedHint
-          (fun _ proved => by
-            rw [IndexRefine.dbGoalsCoveredDomF_dom st hcov s.db hst'.db hst'.inv,
-              filter_core_eq hst'.core])
-        rw [heq]
-        rcases hr : checkDominance execV s O z subst C items qedHint with _ | fid
-        · trivial
-        · simp only [OptRel]
-          have hlt := IndexRefine.checkFDominance_lt execF hm _ _ _ _ _ _ _ _ (heq.trans hr)
+        generalize hFc : checkFDominance execF _ _ _ _ _ _ _ = RF
+        have hR : OptRel (RedRel st.db) RF (checkDominance execV s O z subst C items qedHint) := by
+          rw [← hFc]
+          apply checkDominance_rel execF execV hm hfr hsim hst' O z subst C items qedHint
+          intro _ X hX proved
+          have := IndexRefine.dbGoalsCoveredDomF_dom { st with db := X }
+            (hcov.mono (IndexRefine.SubMap.of_eq hX)) s.db (DBRel_congr hst'.db hX)
+            (DBInv_congr hst'.inv hX) subst (rupNegate C) proved
+          rw [← filter_core_eq hst'.core]
+          exact this
+        rcases hR.cases with ⟨hF, hV⟩ | ⟨r, fid, hF, hV, hrr⟩
+        · rw [hF, hV]; trivial
+        · rw [hF, hV]
+          rcases r with ⟨fid', X⟩
+          obtain ⟨hfid, hX⟩ := hrr
+          simp only at hfid hX
+          subst hfid
+          simp only [OptRel]
+          have hlt := (IndexRefine.checkFDominance_spec execF hm hfr hdb _ _ _ _ _ _ _ _
+            (hFc.trans hF)).1
+          simp only at hlt
           exact { hst' with
-            db := DBRel_insert' hst'.db fid (normalizeFConstr_toFConstr C)
-            inv := DBInv_insert hst'.inv _ _ (normalizeFConstr_inv _ (toFConstr_inv C))
-            idx := IndexRefine.IdxInv.insert_at hst'.idx (Nat.le_of_lt hlt) _
+            db := DBRel_insert' (DBRel_congr hst'.db hX) fid' (normalizeFConstr_toFConstr C)
+            inv := DBInv_insert (DBInv_congr hst'.inv hX) _ _
+              (normalizeFConstr_inv _ (toFConstr_inv C))
+            idx := IndexRefine.IdxInv.insert_at
+              (IndexRefine.IdxInv.restrict hst'.idx (IndexRefine.SubMap.of_eq hX))
+              (show st.nextId ≤ fid' by omega) _
             nextId := rfl
             ord := hord
             core := by
-              show CoreEq (if st.s2c = true then st.coreIds.insert fid else st.coreIds)
-                (if s.s2c = true then s.coreIds.insert fid else s.coreIds)
+              show CoreEq (if st.s2c = true then st.coreIds.insert fid' else st.coreIds)
+                (if s.s2c = true then s.coreIds.insert fid' else s.coreIds)
               rw [hst'.s2c]
               cases s.s2c
               · exact hst'.core
-              · exact hst'.core.insert fid }
+              · exact hst'.core.insert fid' }
 
 /-- `obju` with its subproof. -/
 theorem objuStep_rel
@@ -1669,7 +1962,7 @@ theorem checkSpecChain_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
     (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
-    (hsim : ExecSim execF execV) (aux : List Nat) :
+    (hdb : IndexRefine.ExecDbLt execF) (hsim : ExecSim execF execV) (aux : List Nat) :
     ∀ (items : List PBCatcher.ProofStep) (fs : FBoolCheckState) (s : BoolCheckState),
       StateRel fs s → checkSpecChainF execF aux fs items = checkSpecChain execV aux s items := by
   intro items
@@ -1704,35 +1997,50 @@ theorem checkSpecChain_rel
             intro hq; subst hq
             exact IndexRefine.extendIdx_covers fs h.idx
           have hst' := h.condExt qedHint.isNone
-          generalize (if qedHint.isNone = true then fs.extendIdx else fs) = st at hcov hst'
-          have heq := checkRedundance_rel execF execV hm hfr hsim hst' st.db st.db (fun _ => true)
-            s.db s.db hst'.db subst C its qedHint
-            (fun hq proved => IndexRefine.dbGoalsCoveredF_eq_all subst _ st.db st.db s.db s.db
-              st.occIdx st.normIdx proved hst'.db hst'.inv.wf (hcov hq).occ_cov hst'.db
-              hst'.inv (hcov hq).key_cov (hcov hq).key_auth)
-          rw [heq]
-          rcases hr : checkRedundance execV s s.db s.db subst C its qedHint with _ | fid
-          · rfl
-          · simp only
-            have hlt := IndexRefine.checkFRedundance_lt execF hm _ _ _ _ _ _ _ _ _ (heq.trans hr)
+          generalize (if qedHint.isNone = true then fs.extendIdx else fs) = st at hcov hst' ⊢
+          generalize hFc : checkFRedundance execF _ _ _ _ _ _ = RF
+          have hR : OptRel (RedRel st.db) RF (checkRedundance execV s s.db s.db subst C its qedHint) := by
+            rw [← hFc]
+            apply checkRedundance_rel execF execV hm hfr hsim hst' (fun _ => true) s.db s.db hst'.db
+              subst C its qedHint
+            intro hq X hX proved
+            have hc' := (hcov hq).mono (IndexRefine.SubMap.of_eq hX)
+            have hrel' := DBRel_congr hst'.db hX
+            have hinv' := DBInv_congr hst'.inv hX
+            exact IndexRefine.dbGoalsCoveredF_eq_all subst _ X X s.db s.db st.occIdx st.normIdx proved
+              hrel' hinv'.wf hc'.occ_cov hrel' hinv' hc'.key_cov hc'.key_auth
+          rcases hR.cases with ⟨hF, hV⟩ | ⟨r, fid, hF, hV, hrr⟩
+          · rw [hF, hV]
+          · rw [hF, hV]
+            rcases r with ⟨fid', X⟩
+            obtain ⟨hfid, hX⟩ := hrr
+            simp only at hfid hX
+            subst hfid
+            simp only
+            have hlt := (IndexRefine.checkFRedundance_spec execF hm hfr hdb _ _ _ _ _ _ _
+              (hFc.trans hF)).1
+            simp only at hlt
             have hnext : StateRel
-                { st with db := st.db.insert fid (normalizeFConstr (toFConstr C)), nextId := fid + 1 }
-                { s with db := s.db.insert fid (normalizeConstr C), nextId := fid + 1 } :=
+                { st with db := X.insert fid' (normalizeFConstr (toFConstr C)), nextId := fid' + 1 }
+                { s with db := s.db.insert fid' (normalizeConstr C), nextId := fid' + 1 } :=
               { hst' with
-                db := DBRel_insert' hst'.db fid (normalizeFConstr_toFConstr C)
-                inv := DBInv_insert hst'.inv _ _ (normalizeFConstr_inv _ (toFConstr_inv C))
-                idx := IndexRefine.IdxInv.insert_at hst'.idx (Nat.le_of_lt hlt) _
+                db := DBRel_insert' (DBRel_congr hst'.db hX) fid' (normalizeFConstr_toFConstr C)
+                inv := DBInv_insert (DBInv_congr hst'.inv hX) _ _
+                  (normalizeFConstr_inv _ (toFConstr_inv C))
+                idx := IndexRefine.IdxInv.insert_at
+                  (IndexRefine.IdxInv.restrict hst'.idx (IndexRefine.SubMap.of_eq hX))
+                  (show st.nextId ≤ fid' by omega) _
                 nextId := rfl }
             rw [ih _ _ hnext]
             cases checkSpecChain execV aux
-              { s with db := s.db.insert fid (normalizeConstr C), nextId := fid + 1 } rest <;> rfl
+              { s with db := s.db.insert fid' (normalizeConstr C), nextId := fid' + 1 } rest <;> rfl
 
 /-- `def_order`. -/
 theorem defOrderStep_rel
     (execF : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (execV : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
     (hm : IndexRefine.ExecMono execF) (hfr : IndexRefine.ExecFrame execF)
-    (hsim : ExecSim execF execV)
+    (hdb : IndexRefine.ExecDbLt execF) (hsim : ExecSim execF execV)
     {fs : FBoolCheckState} {s : BoolCheckState} (h : StateRel fs s)
     (od : PBCatcher.OrderDef PBCatcher.ProofStep) :
     OptRel StateRel (defOrderFStep execF fs od) (defOrderStep execV s od) := by
@@ -1750,7 +2058,7 @@ theorem defOrderStep_rel
         simp only
         have hloc := h.withLocalDb {} {} 1 (fun id => by simp) (fun id c hc => by simp at hc)
           (fun id c hc => by simp at hc)
-        rw [checkSpecChain_rel execF execV hm hfr hsim od.aux _ _ _ hloc]
+        rw [checkSpecChain_rel execF execV hm hfr hdb hsim od.aux _ _ _ hloc]
         cases checkSpecChain execV od.aux (s.withLocalDb {} 1) (od.spec.getD #[]).toList with
         | none => trivial
         | some steps =>
@@ -2046,22 +2354,22 @@ theorem stepF_rel (fuel : Nat)
     | zero => trivial
     | succ n =>
       exact redStep_rel (execFStepsFuel n) (execStepsFuel n) (IndexRefine.execFStepsFuel_mono n)
-        (IndexRefine.execFStepsFuel_execFrame n)
+        (IndexRefine.execFStepsFuel_execFrame n) (IndexRefine.execFStepsFuel_execDbLt n)
         (ihf n (Nat.lt_succ_self n)) h _ _ _ _
   | dom constr substPairs goals =>
     cases fuel with
     | zero => trivial
     | succ n =>
       exact domStep_rel (execFStepsFuel n) (execStepsFuel n) (IndexRefine.execFStepsFuel_mono n)
-        (IndexRefine.execFStepsFuel_execFrame n)
+        (IndexRefine.execFStepsFuel_execFrame n) (IndexRefine.execFStepsFuel_execDbLt n)
         (ihf n (Nat.lt_succ_self n)) h _ _ _ _
   | strengthening rule constr substPairs items qedHint =>
     cases rule <;> cases fuel <;> try trivial
     · exact redStep_rel (execFStepsFuel _) (execStepsFuel _) (IndexRefine.execFStepsFuel_mono _)
-        (IndexRefine.execFStepsFuel_execFrame _)
+        (IndexRefine.execFStepsFuel_execFrame _) (IndexRefine.execFStepsFuel_execDbLt _)
         (ihf _ (Nat.lt_succ_self _)) h _ _ _ _
     · exact domStep_rel (execFStepsFuel _) (execStepsFuel _) (IndexRefine.execFStepsFuel_mono _)
-        (IndexRefine.execFStepsFuel_execFrame _)
+        (IndexRefine.execFStepsFuel_execFrame _) (IndexRefine.execFStepsFuel_execDbLt _)
         (ihf _ (Nat.lt_succ_self _)) h _ _ _ _
   | delcChecked ids substPairs sub =>
     cases fuel with
@@ -2069,14 +2377,16 @@ theorem stepF_rel (fuel : Nat)
     | succ n =>
       exact delcCheckedStep_rel (execFStepsFuel n) (execStepsFuel n)
         (IndexRefine.execFStepsFuel_mono n)
-          (IndexRefine.execFStepsFuel_execFrame n) (ihf n (Nat.lt_succ_self n)) h _ _ _
+          (IndexRefine.execFStepsFuel_execFrame n) (IndexRefine.execFStepsFuel_execDbLt n)
+          (ihf n (Nat.lt_succ_self n)) h _ _ _
   | defOrder od =>
     cases fuel with
     | zero => trivial
     | succ n =>
       exact defOrderStep_rel (execFStepsFuel n) (execStepsFuel n)
         (IndexRefine.execFStepsFuel_mono n)
-          (IndexRefine.execFStepsFuel_execFrame n) (ihf n (Nat.lt_succ_self n)) h od
+          (IndexRefine.execFStepsFuel_execFrame n) (IndexRefine.execFStepsFuel_execDbLt n)
+          (ihf n (Nat.lt_succ_self n)) h od
 
 /-! ### The loop -/
 
