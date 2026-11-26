@@ -606,10 +606,12 @@ Within one constraint the verified checker computes the forced literals
 (unassigned, coefficient above the slack) before assigning any of them and
 reports a conflict when a forced literal is already false at its turn. Here
 the second pass decides "unassigned at the start of this constraint" on the
-fly: the only variables that change during the pass are those it assigns
-(`setVars`), so a currently assigned literal was forced iff its variable is
-in `setVars`; a forced literal that is now false is a conflict, every other
-assigned literal is skipped, exactly as in `assignLits`. -/
+fly: the only variables that change during the pass are those it assigns,
+and it marks them (byte `3` true, `4` false; listed in `setVars`), so a
+currently assigned literal was forced iff its variable is marked; a forced
+literal that is now false is a conflict, every other assigned literal is
+skipped, exactly as in `assignLits`. After the pass the marks are removed
+(`unmarkVars`). -/
 
 /-- `1 +` the largest variable of the constraints (`0` if none); mirrors
 `varBound`. -/
@@ -634,6 +636,12 @@ def zeroBytes (n : Nat) : ByteArray :=
 termination_by n
 decreasing_by omega
 
+/-- Removes the marks of pass 2 of `rupConflictF` (byte `3` or `4` back to
+`1` or `2`) from the listed variables. -/
+def unmarkVars (asgn : ByteArray) : List Nat → ByteArray
+  | [] => asgn
+  | v :: vs => unmarkVars (asgn.set! v (asgnGet asgn v - 2)) vs
+
 /-- One unit-propagation pass over `hs` in order from the empty assignment
 of `n` variables: `true` iff it reaches a conflict (mirrors
 `(propagateRound (Array.replicate n none) false hs).isNone`). -/
@@ -656,7 +664,7 @@ def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
     if act < c.degree then return true
     let slack := act - c.degree
     if maxUn > slack then
-      -- pass 2: assign the forced literals in term order
+      -- pass 2: assign the forced literals in term order, marked (`p + 3`)
       let mut setVars : List Nat := []
       for i in [:k] do
         if c.coeffs[i]! > slack then
@@ -665,9 +673,11 @@ def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
           let p := (l % 2).toUInt8
           let x := asgnGet asgn v
           if x == 0 then
-            if v < asgn.size then asgn := asgn.set! v (p + 1)
-            setVars := v :: setVars
-          else if x == 2 - p && setVars.contains v then return true
+            if v < asgn.size then
+              asgn := asgn.set! v (p + 3)
+              setVars := v :: setVars
+          else if x == 4 - p then return true
+      asgn := unmarkVars asgn setVars
   return false
 
 /-- Mirrors `resolveHints`: `none` if an id is not in the database. -/
