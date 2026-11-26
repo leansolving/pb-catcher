@@ -884,3 +884,27 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   discard <| runOneClaimStr "longred_bad" opb
     (longRedProof [pairStep, badStep] s!"conclusion SAT :{sol}") (expectReject := some 2)
   IO.println s!"red with goals of {n}+ terms: verified = fast on 3 proofs, 1 control rejected"
+
+/-! ### Subproofs on the live database, hash-map RUP assignment
+
+Fixtures in `Tests/data/frame`. On `f3.opb`, a `pbc` and a `red` whose
+subproofs derive and use constraints but delete none (the live path of
+`execFStepsFuel` and `checkFRedundance`, restored by `eraseIds`); both
+checkers, VeriPB 3.0.2 and CakePB accept. The copy fallbacks run only for a
+`deld` of an id older than the subproof, which VeriPB 3.0.2 rejects in any
+subproof and CakePB rejects below the subproof's first id, so there is no
+fixture for them here. On `h3.opb` (2,000,000 variables, hints over
+`x1048577` and `x2000000`) every `rup` step takes the hash-map assignment
+(`rupDense` false, `rupConflictH`): `hu3` and `hu3c` are accepted (also by
+VeriPB and CakePB); `hu3r` (hints reversed, accepted by VeriPB, rejected by
+CakePB) and `hu3_neg` (no conflict, rejected by both) are rejected at step 1. -/
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  let fd := "PBCatcher/Tests/data/frame/"
+  for n in ["u_pbc_nodel", "u_red_nodel"] do
+    runExpect n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (some .unsat)
+  for n in ["hu3", "hu3c"] do
+    runExpect n (fd ++ "h3.opb") (fd ++ n ++ ".pbp") (some .unsat)
+  for n in ["hu3r", "hu3_neg"] do
+    runOne n (fd ++ "h3.opb") (fd ++ n ++ ".pbp") (expectReject := some 1)
