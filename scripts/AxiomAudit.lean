@@ -73,9 +73,11 @@ The module also holds the other decision functions of the audit, so that
   project module stores must name a theorem of `strictTheorems`;
 * `projectAxiomDefect?`: every project axiom must have the name form of a
   native axiom;
-* `axiomsOf`, `defAxiomDefects`: the axioms of project constants, collected by
-  walking their types and values (not from the lists stored in `.olean` files),
-  and the disallowed axioms of safe definitions and safe `opaque` constants;
+* `axiomsOf`, `axiomsOfInfo`, `projectCopies`, `defAxiomDefects`: the axioms of
+  project constants, collected by walking their types and values (not from the
+  lists stored in `.olean` files; Tarjan's algorithm, so that the members of a
+  cycle get the same list), for each module's own stored copy of a constant, and
+  the disallowed axioms of safe definitions and safe `opaque` constants;
 * `moduleInitEntries`, `initEntryDefect?`: no project module (the root
   included) may store an `@[init]` or `@[builtin_init]` entry (both attributes,
   `.olean` and IR data).
@@ -376,46 +378,120 @@ def classifyNative (env : Environment) (ty : Expr) : Except String NativeKind :=
     throw s!"the decided term reaches a checker constant: {" → ".intercalate (chain.map toString)}"
   return .decide
 
-/-- The axioms of project constants, cached. -/
-abbrev AxM := StateT (NameMap (Array Name)) CoreM
+/-- The state of the axiom walk: the final lists (`done`) and the depth-first search
+state of Tarjan's algorithm for the constants whose strongly connected component is
+still open. -/
+structure AxState where
+  /-- Final, sorted axiom lists. -/
+  done : NameMap (Array Name) := {}
+  index : NameMap Nat := {}
+  low : NameMap Nat := {}
+  stack : Array Name := #[]
+  onStack : NameSet := {}
+  /-- The axioms that a constant of an open component reaches outside it, or is. -/
+  own : NameMap NameSet := {}
 
-/-- The axioms that `c` depends on. In Lean 4.36 `collectAxioms` takes the axiom list
-of an imported constant from the list that its module stored in its `.olean` when it
-was written (`exportedAxiomsExt`), and meta code of that module can change the
-stored list: a `run_cmd` that casts the private extension and filters `sorryAx`
-out of the imported entries before the module is written makes `collectAxioms`
-report no axiom for a theorem proved by `sorry` in that module. So the audit walks the types and values of the project
-constants (and of constants of the current file) itself, as `collectAxioms` does
-for the current module, and takes `collectAxioms`, that is the stored lists, only
-for constants of the other modules (the toolchain, after `moduleOriginDefects`).
-Cycles (an inductive type and its constructors) are cut as in `collectAxioms`. -/
-partial def axiomsOf (c : Name) : AxM (Array Name) := do
-  if let some axs := (← get).find? c then return axs
+/-- The axioms of project constants, cached. -/
+abbrev AxM := StateT AxState CoreM
+
+/-- The constants that the type and value of `ci` (or the constructors of an inductive
+type) name, and whether `ci` is an axiom. -/
+def constDeps (ci : ConstantInfo) : Array Name × Bool :=
+  match ci with
+  | .axiomInfo v => (v.type.getUsedConstants, true)
+  | .defnInfo v => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
+  | .thmInfo v => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
+  | .opaqueInfo v => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
+  | .inductInfo v => (v.type.getUsedConstants ++ v.ctors.toArray, false)
+  | .ctorInfo v => (v.type.getUsedConstants, false)
+  | .recInfo v => (v.type.getUsedConstants, false)
+  | .quotInfo _ => (#[], false)
+
+/-- The value of `k` in `m`, `0` if absent. -/
+def natAt (m : NameMap Nat) (k : Name) : Nat := (m.find? k).getD 0
+
+/-- One step of Tarjan's algorithm from `c`. When the component of `c` closes, every
+member gets the union of the members' axioms, so the members of a cycle (an inductive
+type and its constructors, mutual types) get the same complete list whatever the
+order of the queries. A name missing from the environment is an error. -/
+partial def axiomsVisit (c : Name) : AxM Unit := do
   let env := (← getEnv).setExporting false
+  let i := (← get).index.size
+  modify fun s => { s with index := s.index.insert c i, low := s.low.insert c i,
+                           stack := s.stack.push c, onStack := s.onStack.insert c }
   let ownModule := match env.getModuleIdxFor? c with
-    | some i => isProjectModule env.header.moduleNames[i.toNat]!
+    | some m => isProjectModule env.header.moduleNames[m.toNat]!
     | none => true
-  unless ownModule do
-    let axs ← collectAxioms c
-    modify (·.insert c axs)
-    return axs
-  modify (·.insert c #[])
   let mut acc : NameSet := {}
-  let (deps, self) : Array Name × Bool := match env.find? c with
-    | some (.axiomInfo v) => (v.type.getUsedConstants, true)
-    | some (.defnInfo v) => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
-    | some (.thmInfo v) => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
-    | some (.opaqueInfo v) => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
-    | some (.inductInfo v) => (v.type.getUsedConstants ++ v.ctors.toArray, false)
-    | some (.ctorInfo v) => (v.type.getUsedConstants, false)
-    | some (.recInfo v) => (v.type.getUsedConstants, false)
-    | _ => (#[], false)
-  if self then acc := acc.insert c
-  for d in deps do
-    for ax in ← axiomsOf d do acc := acc.insert ax
-  let axs := acc.toArray.qsort Name.lt
-  modify (·.insert c axs)
+  if !ownModule then
+    acc := (← collectAxioms c).foldl (·.insert ·) acc
+  else
+    let some ci := env.find? c | throwError m!"axiomsOf: {c} is not in the environment"
+    let (deps, self) := constDeps ci
+    if self then acc := acc.insert c
+    for d in deps do
+      let s ← get
+      if let some axs := s.done.find? d then
+        acc := axs.foldl (·.insert ·) acc
+      else if s.onStack.contains d then
+        modify fun s => { s with low := s.low.insert c (min (natAt s.low c) (natAt s.index d)) }
+      else
+        axiomsVisit d
+        let s ← get
+        if let some axs := s.done.find? d then acc := axs.foldl (·.insert ·) acc
+        else modify fun s => { s with low := s.low.insert c (min (natAt s.low c) (natAt s.low d)) }
+  modify fun s => { s with own := s.own.insert c acc }
+  let s ← get
+  if natAt s.low c == natAt s.index c then
+    let mut stack := s.stack
+    let mut members : Array Name := #[]
+    let mut union : NameSet := {}
+    repeat
+      let w := stack.back!
+      stack := stack.pop
+      members := members.push w
+      union := ((s.own.find? w).getD {}).foldl (·.insert ·) union
+      if w == c then break
+    let axs := union.toArray.qsort Name.lt
+    set { s with
+      stack := stack
+      onStack := members.foldl (·.erase ·) s.onStack
+      own := members.foldl (·.erase ·) s.own
+      done := members.foldl (fun m w => m.insert w axs) s.done }
+
+/-- The axioms that the constant named `c` depends on. In Lean 4.36 `collectAxioms`
+takes the axiom list of an imported constant from the list that its module stored in
+its `.olean` when it was written (`exportedAxiomsExt`), and meta code of that module
+can change the stored list: a `run_cmd` that casts the private extension and filters
+`sorryAx` out of the imported entries before the module is written makes
+`collectAxioms` report no axiom for a theorem proved by `sorry` in that module. So the
+audit walks the types and values of the project constants (and of constants of the
+current file) itself, as `collectAxioms` does for the current module, and takes
+`collectAxioms`, that is the stored lists, only for constants of the other modules
+(the toolchain, after `moduleOriginDefects`). -/
+def axiomsOf (c : Name) : AxM (Array Name) := do
+  unless (← get).done.contains c do axiomsVisit c
+  let some axs := (← get).done.find? c | throwError m!"axiomsOf: no list for {c}"
   return axs
+
+/-- The axioms of the stored copy `ci` of a constant: its own type and value, the
+constants they name through `axiomsOf`. Lean's import accepts one theorem name with the
+same type from several modules, and `Environment.find?` returns one of the copies; the
+audit checks each module's own copies with this function. -/
+def axiomsOfInfo (ci : ConstantInfo) : AxM (Array Name) := do
+  let (deps, self) := constDeps ci
+  let mut acc : NameSet := if self then ({} : NameSet).insert ci.name else {}
+  for d in deps do
+    acc := (← axiomsOf d).foldl (·.insert ·) acc
+  return acc.toArray.qsort Name.lt
+
+/-- The constants that the project modules of `env` store, each module's own copies
+(a name stored by two modules occurs twice). -/
+def projectCopies (env : Environment) : Array ConstantInfo := Id.run do
+  let mut out := #[]
+  for (_, idx) in projectModules env do
+    out := out ++ env.header.moduleData[idx]!.constants
+  return out
 
 /-- `axiomsOf c` with a fresh cache. -/
 def axiomsOfConst (c : Name) : CoreM (Array Name) := (axiomsOf c).run' {}
@@ -696,23 +772,23 @@ reason. -/
 def projectAxiomDefect? (c : Name) : Option String :=
   if isNative c then none else some s!"{c} is a project axiom that is not a native axiom"
 
-/-- For the safe definitions and safe `opaque` constants among `cs`, the pairs
-(constant, axiom) of `axiomsOf` with an axiom that `isAllowed` rejects, the
+/-- For the safe definitions and safe `opaque` constants among the stored copies `cs`,
+the pairs (constant, axiom) of `axiomsOfInfo` with an axiom that `isAllowed` rejects, the
 native axioms they depend on, and the number of constants scanned. -/
-def defAxiomDefects (cs : Array Name) (isAllowed : Name → Bool) :
+def defAxiomDefects (cs : Array ConstantInfo) (isAllowed : Name → Bool) :
     AxM (Array (Name × Name) × Array Name × Nat) := do
-  let env ← getEnv
   let mut bad := #[]
   let mut natives := #[]
   let mut scanned := 0
-  for c in cs do
-    let scan : Bool := match env.find? c with
-      | some (.defnInfo i) => i.safety == .safe
-      | some (.opaqueInfo i) => !i.isUnsafe
+  for ci in cs do
+    let c := ci.name
+    let scan : Bool := match ci with
+      | .defnInfo i => i.safety == .safe
+      | .opaqueInfo i => !i.isUnsafe
       | _ => false
     if scan then
       scanned := scanned + 1
-      for ax in ← axiomsOf c do
+      for ax in ← axiomsOfInfo ci do
         if isNative ax then
           unless natives.contains ax do natives := natives.push ax
         unless isAllowed ax do bad := bad.push (c, ax)

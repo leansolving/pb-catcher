@@ -84,11 +84,19 @@ Further controls cover the other decision functions of the audit
   modules; `projectAxiomDefect?` rejects V1 an unused axiom that is not a native
   axiom; `defAxiomDefects` reports V2 `sorryAx` in a definition and V3 nothing in
   the project's definitions and opaque constants.
-* W1 (axiom lists stored in `.olean` files): the stored list of the project
-  theorem `PaleyShowcase.paley13_no_is4` is emptied in this file's environment,
-  as meta code of its module could do before the `.olean` is written (fixture
-  `proflogs/review/axlist/` of session 23); `collectAxioms` must then miss its
-  native axiom (data control) and `axiomsOf`, which the audit uses, must find it.
+* W1 (axiom lists stored in `.olean` files): every stored axiom list of every
+  project module is emptied in this file's environment, as meta code of a module
+  could do before its `.olean` is written; `axiomsOfInfo`, which the audit uses,
+  must return the same lists as before for every project theorem copy, and
+  `collectAxioms` must lose axioms for at least one (data control).
+* W2 (copies of one name): a copy of the theorem `PaleyShowcase.paley13_no_is4`
+  with the value `sorryAx`, as a second module could store under the same name and
+  type; `axiomsOfInfo` must report `sorryAx` for the copy, while `axiomsOf` on the
+  name (the copy that `Environment.find?` returns) does not (data control).
+* W3 (cycles): the inductive type `CycBad`, whose constructor type uses `sorry`,
+  and the mutual pair `CycM1`, `CycM2`: `axiomsOf` with one shared cache, queried
+  in both orders (constructor first, type first), must equal a traversal without
+  a cache for every member.
 * I1: the `@[implemented_by]` fixture `innocent` is flagged by
   `nativeImplAttrs`, and the module filter `isProjectModule` excludes this
   script and the audit library.
@@ -621,11 +629,11 @@ run_meta do
   lines := lines.push m!"V1: {``v1UnusedBad}: {v1.getD "accepted"}"
   if v1.isSome then rejected := rejected + 1
   else failures := failures.push m!"V1: unused non-native axiom accepted"
-  let (v2Bad, _, _) ← (defAxiomDefects #[``v2Bogus] isAllowedAxiom).run' {}
+  let (v2Bad, _, _) ← (defAxiomDefects #[← getConstInfo ``v2Bogus] isAllowedAxiom).run' {}
   lines := lines.push m!"V2: v2Bogus: disallowed axioms {v2Bad.toList}"
   if v2Bad.any (·.2 == ``sorryAx) then rejected := rejected + 1
   else failures := failures.push m!"V2: defAxiomDefects does not report sorryAx for v2Bogus: {v2Bad.toList}"
-  let (v3Bad, v3Natives, v3Scanned) ← (defAxiomDefects projConsts isAllowedAxiom).run' {}
+  let (v3Bad, v3Natives, v3Scanned) ← (defAxiomDefects (projectCopies env) isAllowedAxiom).run' {}
   lines := lines.push m!"V3: {v3Scanned} project definitions and opaque constants scanned: disallowed axioms {v3Bad.toList}, native axioms {v3Natives.size}"
   if v3Bad.isEmpty && v3Scanned > 0 then accepted := accepted + 1
   else failures := failures.push m!"V3: project definitions with disallowed axioms: {v3Bad.toList}"
@@ -973,19 +981,91 @@ unsafe def storedAxiomsExtImpl : IO StoredAxiomsExt := do
 @[implemented_by storedAxiomsExtImpl] opaque storedAxiomsExt : IO StoredAxiomsExt
 
 run_meta do
-  let c := ``PaleyShowcase.paley13_no_is4
-  let before := (← collectAxioms c).filter isNative
+  let env ← getEnv
+  let thms := (projectCopies env).filter fun ci => match ci with | .thmInfo _ => true | _ => false
+  let before ← (thms.mapM axiomsOfInfo).run' {}
+  let caBefore ← thms.mapM fun ci => collectAxioms ci.name
   let ext ← storedAxiomsExt
-  let saved ← getEnv
-  let empty (e : Name × Array Name) : Name × Array Name := if e.1 == c then (e.1, #[]) else e
+  let projIdx := (projectModules env).map (·.2)
+  let emptyAll (i : Nat) (es : Array (Name × Array Name)) : Array (Name × Array Name) :=
+    if projIdx.contains i then es.map fun e => (e.1, #[]) else es
   modifyEnv fun env => ext.modifyState env fun s =>
-    { s with importedModuleEntries := s.importedModuleEntries.map (·.map empty) }
-  let after := (← collectAxioms c).filter isNative
-  let walked ← nativeAxiomsOf c
-  setEnv saved
-  let line := m!"W1: {c}: native axioms by collectAxioms {before.size} before and {after.size} after the stored list is emptied, by axiomsOf {walked.size}"
-  unless before.size > 0 && after.isEmpty && walked == before do
+    { s with importedModuleEntries := s.importedModuleEntries.mapIdx emptyAll }
+  let after ← (thms.mapM axiomsOfInfo).run' {}
+  let caAfter ← thms.mapM fun ci => collectAxioms ci.name
+  setEnv env
+  let mut changed : Nat := 0
+  let mut shrunk : Nat := 0
+  for i in [0:thms.size] do
+    unless before[i]! == after[i]! do changed := changed + 1
+    if caAfter[i]!.size < caBefore[i]!.size then shrunk := shrunk + 1
+  let line := m!"W1: all stored lists of {projIdx.size} project modules emptied: {thms.size} theorem copies, axiomsOfInfo changed for {changed}, collectAxioms lost axioms for {shrunk}"
+  unless thms.size > 0 && changed == 0 && shrunk > 0 do
     throwError m!"stored axiom list self-test failed: {line}"
   logInfo m!"stored axiom list self-test: {line}"
+
+-- W2: a copy of a project theorem with the value `sorryAx`.
+run_meta do
+  let c := ``PaleyShowcase.paley13_no_is4
+  let .thmInfo v ← getConstInfo c | throwError "W2: {c} is not a theorem"
+  let forged := ConstantInfo.thmInfo
+    { v with value := mkApp2 (mkConst ``sorryAx [levelZero]) v.type (mkConst ``Bool.false) }
+  let (honest, copy, byName) ← (do
+    return (← axiomsOfInfo (.thmInfo v), ← axiomsOfInfo forged, ← axiomsOf c) : AxM _).run' {}
+  let line := m!"W2: {c}: axiomsOfInfo of the stored copy {honest}, of the forged copy {copy}, axiomsOf on the name {byName}"
+  unless copy.contains ``sorryAx && !byName.contains ``sorryAx && honest == byName do
+    throwError m!"copy self-test failed: {line}"
+  logInfo m!"copy self-test: {line}"
+
+/-! ### W3: cycles -/
+
+set_option warn.sorry false in
+inductive CycBad where
+  | mk : (n : Nat) → n = sorry → CycBad
+
+set_option warn.sorry false in
+mutual
+inductive CycM1 where
+  | m1 : CycM2 → CycM1
+  | base : CycM1
+inductive CycM2 where
+  | m2 : CycM1 → (n : Nat) → n = sorry → CycM2
+end
+
+/-- The axioms reachable from `c` without a cache (a fresh visited set per query),
+with the edges of `axiomsOf`. -/
+partial def axiomsNoCache (c : Name) : StateT NameSet CoreM NameSet := do
+  if (← get).contains c then return {}
+  modify (·.insert c)
+  let env := (← getEnv).setExporting false
+  let own := match env.getModuleIdxFor? c with
+    | some i => isProjectModule env.header.moduleNames[i.toNat]!
+    | none => true
+  unless own do return (← collectAxioms c).foldl (·.insert ·) {}
+  let some ci := env.find? c | return {}
+  let (deps, self) := constDeps ci
+  let mut acc : NameSet := if self then ({} : NameSet).insert c else {}
+  for d in deps do acc := (← axiomsNoCache d).foldl (·.insert ·) acc
+  return acc
+
+run_meta do
+  let orders : List (String × Array Name) :=
+    [("CycBad, constructor first", #[``CycBad.mk, ``CycBad]),
+     ("CycBad, type first", #[``CycBad, ``CycBad.mk]),
+     ("CycM, CycM1.m1 first", #[``CycM1.m1, ``CycM1, ``CycM2, ``CycM2.m2, ``CycM1.base]),
+     ("CycM, CycM2.m2 first", #[``CycM2.m2, ``CycM1.base, ``CycM1, ``CycM2, ``CycM1.m1]),
+     ("CycM, CycM1 first", #[``CycM1, ``CycM2.m2, ``CycM1.m1, ``CycM2, ``CycM1.base])]
+  let mut checked : Nat := 0
+  let mut failures : Array MessageData := #[]
+  for (label, order) in orders do
+    let shared ← (order.mapM axiomsOf).run' {}
+    for c in order, axs in shared do
+      checked := checked + 1
+      let ref := ((← (axiomsNoCache c).run' {}).toArray.qsort Name.lt)
+      unless axs == ref && ref.contains ``sorryAx do
+        failures := failures.push m!"W3 {label}: {c}: shared cache {axs}, without cache {ref}"
+  unless failures.isEmpty do
+    throwError m!"cycle self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
+  logInfo m!"cycle self-test: W3: {checked} queries in {orders.length} orders equal the traversal without a cache, each with sorryAx"
 
 end AxiomsNeg

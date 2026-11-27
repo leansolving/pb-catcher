@@ -14,6 +14,9 @@ collected by walking its stored type and value (`PBCatcher.AxiomAudit.axiomsOf`)
 not from the axiom lists that Lean 4.36 stores in each `.olean` file: for an
 imported constant `collectAxioms` reads the stored list, and meta code of its
 module can change that list. `collectAxioms` is used for toolchain constants only.
+Each project module's own stored copies are checked (`axiomsOfInfo`): Lean's import
+accepts one theorem name with the same type from several modules, and
+`Environment.find?` returns only one of the copies.
 
 The theorems in `strictTheorems` (`scripts/AxiomAudit.lean`: the fast path
 equals the verified checker, the soundness corollaries of the fast checker
@@ -186,34 +189,38 @@ run_cmd do
   let mut consts : Array Name := #[]
   for (_, idx) in mods do
     consts := consts ++ env.header.moduleData[idx]!.constNames
-  -- the axioms of the project constants by walking their values (`axiomsOf`), not from
-  -- the axiom lists stored in the project's `.olean` files
-  let axMap ← Elab.Command.liftCoreM do
-    let ((), m) ← (consts ++ strictTheorems.toArray).forM (discard <| axiomsOf ·) |>.run {}
-    return m
-  let axiomsOfC (c : Name) : Elab.Command.CommandElabM (Array Name) := do
-    let some axs := axMap.find? c | throwError m!"no axiom list for {c}"
-    return axs
+  -- the axioms of each project module's own stored copy of a constant (a name may be
+  -- stored by two modules, and `env.find?` returns one copy), by walking types and
+  -- values (`axiomsOfInfo`, `axiomsOf`), not from the axiom lists stored in the
+  -- project's `.olean` files; the strict list by name as well
+  let copies := projectCopies env
+  let (thmAxs, strictAxs, (defBad, defNatives, defScanned)) ← Elab.Command.liftCoreM <|
+    (do
+      let mut thm : Array (Name × Array Name) := #[]
+      for ci in copies do
+        if let .thmInfo _ := ci then thm := thm.push (ci.name, ← axiomsOfInfo ci)
+      let strict ← strictTheorems.toArray.mapM fun c => return (c, ← axiomsOf c)
+      let d ← defAxiomDefects copies isAllowed
+      return (thm, strict, d) : AxM _).run' {}
   let mut theorems : Nat := 0
+  let mut names : NameSet := {}
   let mut native : Nat := 0
   let mut bad : Array (Name × Name) := #[]
   let mut nativeAxs : NameSet := {}
   let mut csimpThms : Array Name := #[]
-  for c in consts do
-    match env.find? c with
-    | some (.thmInfo _) =>
-      theorems := theorems + 1
+  for (c, axs) in thmAxs do
+    theorems := theorems + 1
+    unless names.contains c do
+      names := names.insert c
       if Compiler.hasCSimpAttribute env c then csimpThms := csimpThms.push c
-      let axs ← axiomsOfC c
-      for ax in axs do
-        if isNative ax then
-          native := native + 1
-          nativeAxs := nativeAxs.insert ax
-        unless isAllowed ax do bad := bad.push (c, ax)
-    | _ => pure ()
+    for ax in axs do
+      if isNative ax then
+        native := native + 1
+        nativeAxs := nativeAxs.insert ax
+      unless isAllowed ax do bad := bad.push (c, ax)
   if theorems == 0 then
     throwError "no theorem in the project modules (the audit sees no data)"
-  logInfo m!"axiom audit: {theorems} theorems, {native} nativeEqTrue uses, {bad.size} disallowed axioms"
+  logInfo m!"axiom audit: {theorems} stored theorem copies ({names.size} names; a name stored by two modules is checked in each), {native} nativeEqTrue uses, {bad.size} disallowed axioms"
   -- every project axiom must be a native axiom; it joins the native axioms that are
   -- classified and re-evaluated below, used by a theorem or not
   let mut projectAxioms : Nat := 0
@@ -224,13 +231,14 @@ run_cmd do
       match projectAxiomDefect? c with
       | none => nativeAxs := nativeAxs.insert c
       | some why => axiomBad := axiomBad.push why
-  -- the axioms of the safe definitions and opaque constants, the same allowed set
-  let (defBad, defNatives, defScanned) ← Elab.Command.liftCoreM ((defAxiomDefects consts isAllowed).run' axMap)
+  -- the axioms of the safe definitions and opaque constants (computed above), the same
+  -- allowed set
   for ax in defNatives do nativeAxs := nativeAxs.insert ax
   logInfo m!"axiom and definition audit: {projectAxioms} project axioms, {axiomBad.size} not native axioms; {defScanned} safe definitions and opaque constants scanned: {defBad.size} disallowed axioms, {defNatives.size} native axioms"
   let mut strictBad : Array (Name × Name) := #[]
-  for c in strictTheorems do
-    for ax in ← axiomsOfC c do
+  -- every stored copy of a strict-list name, and the copy that `env.find?` returns
+  for (c, axs) in strictAxs ++ thmAxs.filter (strictTheorems.contains ·.1) do
+    for ax in axs do
       unless allowed.contains ax do strictBad := strictBad.push (c, ax)
   logInfo m!"refinement audit: {strictTheorems.length} theorems, {strictBad.size} axioms outside propext, Classical.choice, Quot.sound"
   let strictKind := strictDefects env
