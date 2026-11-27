@@ -9,7 +9,11 @@ place of `.dylib` on Linux):
 Every theorem of the project may depend only on `propext`, `Classical.choice`,
 `Quot.sound` and the per-use `_native.*.ax_N` axioms that `Lean.Meta.nativeEqTrue`
 introduces for native evaluation. Anything else (in particular `sorryAx`)
-fails the run with a nonzero exit code.
+fails the run with a nonzero exit code. The axioms of a project constant are
+collected by walking its stored type and value (`PBCatcher.AxiomAudit.axiomsOf`),
+not from the axiom lists that Lean 4.36 stores in each `.olean` file: for an
+imported constant `collectAxioms` reads the stored list, and meta code of its
+module can change that list. `collectAxioms` is used for toolchain constants only.
 
 The theorems in `strictTheorems` (`scripts/AxiomAudit.lean`: the fast path
 equals the verified checker, the soundness corollaries of the fast checker
@@ -21,7 +25,7 @@ evaluation either:
 they may depend only on `propext`, `Classical.choice` and `Quot.sound`.
 Each of them must be a theorem (`ConstantInfo.thmInfo`,
 `PBCatcher.AxiomAudit.strictDefects`): an `unsafe def` may refer to itself, so
-`collectAxioms` finds no axiom in it although nothing proves its type;
+the axiom collection finds no axiom in it although nothing proves its type;
 definitions and `opaque` constants are rejected as well, since the list names
 theorems.
 
@@ -59,7 +63,7 @@ true is not told apart from one that `nativeEqTrue` recorded. Every project
 axiom must be a native axiom (`PBCatcher.AxiomAudit.projectAxiomDefect?`), and it
 joins the classified and re-evaluated axioms whether a theorem uses it or not;
 the safe definitions and `opaque` constants of the project are scanned with
-`collectAxioms` as well (`PBCatcher.AxiomAudit.defAxiomDefects`), with the same
+`axiomsOf` as well (`PBCatcher.AxiomAudit.defAxiomDefects`), with the same
 allowed axioms. Any other native axiom fails the run, and so does
 any native axiom of the second kind: the witness and exhaustive-search checks
 of the applications use kernel evaluation (`decide`, `decide +kernel`), so
@@ -182,6 +186,14 @@ run_cmd do
   let mut consts : Array Name := #[]
   for (_, idx) in mods do
     consts := consts ++ env.header.moduleData[idx]!.constNames
+  -- the axioms of the project constants by walking their values (`axiomsOf`), not from
+  -- the axiom lists stored in the project's `.olean` files
+  let axMap ← Elab.Command.liftCoreM do
+    let ((), m) ← (consts ++ strictTheorems.toArray).forM (discard <| axiomsOf ·) |>.run {}
+    return m
+  let axiomsOfC (c : Name) : Elab.Command.CommandElabM (Array Name) := do
+    let some axs := axMap.find? c | throwError m!"no axiom list for {c}"
+    return axs
   let mut theorems : Nat := 0
   let mut native : Nat := 0
   let mut bad : Array (Name × Name) := #[]
@@ -192,7 +204,7 @@ run_cmd do
     | some (.thmInfo _) =>
       theorems := theorems + 1
       if Compiler.hasCSimpAttribute env c then csimpThms := csimpThms.push c
-      let axs ← collectAxioms c
+      let axs ← axiomsOfC c
       for ax in axs do
         if isNative ax then
           native := native + 1
@@ -213,12 +225,12 @@ run_cmd do
       | none => nativeAxs := nativeAxs.insert c
       | some why => axiomBad := axiomBad.push why
   -- the axioms of the safe definitions and opaque constants, the same allowed set
-  let (defBad, defNatives) ← Elab.Command.liftCoreM (defAxiomDefects consts isAllowed)
+  let (defBad, defNatives) ← Elab.Command.liftCoreM ((defAxiomDefects consts isAllowed).run' axMap)
   for ax in defNatives do nativeAxs := nativeAxs.insert ax
   logInfo m!"axiom and definition audit: {projectAxioms} project axioms, {axiomBad.size} not native axioms; safe definitions and opaque constants: {defBad.size} disallowed axioms, {defNatives.size} native axioms"
   let mut strictBad : Array (Name × Name) := #[]
   for c in strictTheorems do
-    for ax in ← collectAxioms c do
+    for ax in ← axiomsOfC c do
       unless allowed.contains ax do strictBad := strictBad.push (c, ax)
   logInfo m!"refinement audit: {strictTheorems.length} theorems, {strictBad.size} axioms outside propext, Classical.choice, Quot.sound"
   let strictKind := strictDefects env

@@ -367,12 +367,55 @@ def classifyNative (env : Environment) (ty : Expr) : Except String NativeKind :=
     throw s!"the decided term reaches a checker constant: {" → ".intercalate (chain.map toString)}"
   return .decide
 
+/-- The axioms of project constants, cached. -/
+abbrev AxM := StateT (NameMap (Array Name)) CoreM
+
+/-- The axioms that `c` depends on. In Lean 4.36 `collectAxioms` takes the axiom list
+of an imported constant from the list that its module stored in its `.olean` when it
+was written (`exportedAxiomsExt`), and meta code of that module can change the
+stored list (fixture `proflogs/review/axlist/` of session 23: `sorryAx` and a
+hand-written axiom hidden). So the audit walks the types and values of the project
+constants (and of constants of the current file) itself, as `collectAxioms` does
+for the current module, and takes `collectAxioms`, that is the stored lists, only
+for constants of the other modules (the toolchain, after `moduleOriginDefects`).
+Cycles (an inductive type and its constructors) are cut as in `collectAxioms`. -/
+partial def axiomsOf (c : Name) : AxM (Array Name) := do
+  if let some axs := (← get).find? c then return axs
+  let env := (← getEnv).setExporting false
+  let ownModule := match env.getModuleIdxFor? c with
+    | some i => isProjectModule env.header.moduleNames[i.toNat]!
+    | none => true
+  unless ownModule do
+    let axs ← collectAxioms c
+    modify (·.insert c axs)
+    return axs
+  modify (·.insert c #[])
+  let mut acc : NameSet := {}
+  let (deps, self) : Array Name × Bool := match env.find? c with
+    | some (.axiomInfo v) => (v.type.getUsedConstants, true)
+    | some (.defnInfo v) => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
+    | some (.thmInfo v) => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
+    | some (.opaqueInfo v) => (v.type.getUsedConstants ++ v.value.getUsedConstants, false)
+    | some (.inductInfo v) => (v.type.getUsedConstants ++ v.ctors.toArray, false)
+    | some (.ctorInfo v) => (v.type.getUsedConstants, false)
+    | some (.recInfo v) => (v.type.getUsedConstants, false)
+    | _ => (#[], false)
+  if self then acc := acc.insert c
+  for d in deps do
+    for ax in ← axiomsOf d do acc := acc.insert ax
+  let axs := acc.toArray.qsort Name.lt
+  modify (·.insert c axs)
+  return axs
+
+/-- `axiomsOf c` with a fresh cache. -/
+def axiomsOfConst (c : Name) : CoreM (Array Name) := (axiomsOf c).run' {}
+
 /-- The native axioms among the axioms of `c` (or `c` itself if it is a native
 axiom). -/
 def nativeAxiomsOf (c : Name) : CoreM (Array Name) := do
   if isNative c then
     if let some (.axiomInfo _) := (← getEnv).find? c then return #[c]
-  return (← collectAxioms c).filter isNative
+  return (← axiomsOfConst c).filter isNative
 
 /-- Rerun the evaluation that a native axiom of type `ty` asserts: `true` if
 `ty` is `@Eq Bool e true` and `Lean.Meta.nativeEqTrue` evaluates `e` to
@@ -643,10 +686,10 @@ def projectAxiomDefect? (c : Name) : Option String :=
   if isNative c then none else some s!"{c} is a project axiom that is not a native axiom"
 
 /-- For the safe definitions and safe `opaque` constants among `cs`, the pairs
-(constant, axiom) of `collectAxioms` with an axiom that `isAllowed` rejects, and the
+(constant, axiom) of `axiomsOf` with an axiom that `isAllowed` rejects, and the
 native axioms they depend on. -/
 def defAxiomDefects (cs : Array Name) (isAllowed : Name → Bool) :
-    CoreM (Array (Name × Name) × Array Name) := do
+    AxM (Array (Name × Name) × Array Name) := do
   let env ← getEnv
   let mut bad := #[]
   let mut natives := #[]
@@ -656,7 +699,7 @@ def defAxiomDefects (cs : Array Name) (isAllowed : Name → Bool) :
       | some (.opaqueInfo i) => !i.isUnsafe
       | _ => false
     if scan then
-      for ax in ← collectAxioms c do
+      for ax in ← axiomsOf c do
         if isNative ax then
           unless natives.contains ax do natives := natives.push ax
         unless isAllowed ax do bad := bad.push (c, ax)

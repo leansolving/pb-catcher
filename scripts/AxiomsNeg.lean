@@ -81,6 +81,11 @@ Further controls cover the other decision functions of the audit
   modules; `projectAxiomDefect?` rejects V1 an unused axiom that is not a native
   axiom; `defAxiomDefects` reports V2 `sorryAx` in a definition and V3 nothing in
   the project's definitions and opaque constants.
+* W1 (axiom lists stored in `.olean` files): the stored list of the project
+  theorem `PaleyShowcase.paley13_no_is4` is emptied in this file's environment,
+  as meta code of its module could do before the `.olean` is written (fixture
+  `proflogs/review/axlist/` of session 23); `collectAxioms` must then miss its
+  native axiom (data control) and `axiomsOf`, which the audit uses, must find it.
 * I1: the `@[implemented_by]` fixture `innocent` is flagged by
   `nativeImplAttrs`, and the module filter `isProjectModule` excludes this
   script and the audit library.
@@ -606,11 +611,11 @@ run_meta do
   lines := lines.push m!"V1: {``v1UnusedBad}: {v1.getD "accepted"}"
   if v1.isSome then rejected := rejected + 1
   else failures := failures.push m!"V1: unused non-native axiom accepted"
-  let (v2Bad, _) ← defAxiomDefects #[``v2Bogus] isAllowedAxiom
+  let (v2Bad, _) ← (defAxiomDefects #[``v2Bogus] isAllowedAxiom).run' {}
   lines := lines.push m!"V2: v2Bogus: disallowed axioms {v2Bad.toList}"
   if v2Bad.any (·.2 == ``sorryAx) then rejected := rejected + 1
   else failures := failures.push m!"V2: defAxiomDefects does not report sorryAx for v2Bogus: {v2Bad.toList}"
-  let (v3Bad, v3Natives) ← defAxiomDefects projConsts isAllowedAxiom
+  let (v3Bad, v3Natives) ← (defAxiomDefects projConsts isAllowedAxiom).run' {}
   lines := lines.push m!"V3: project definitions: disallowed axioms {v3Bad.toList}, native axioms {v3Natives.size}"
   if v3Bad.isEmpty then accepted := accepted + 1
   else failures := failures.push m!"V3: project definitions with disallowed axioms: {v3Bad.toList}"
@@ -937,5 +942,40 @@ run_meta do
   unless failures.isEmpty do
     throwError m!"ctorIdx rule self-test failed:\n{MessageData.joinSep failures.toList "\n"}"
   logInfo m!"ctorIdx rule self-test: {controls.length + 1} controls as expected ({rejected} deviating pairs rejected, each for its expected reason; {accepted} generated pairs accepted; X1 extern counted beside implemented_by)"
+
+/-! ### W1: axiom lists stored in `.olean` files
+
+`Lean.exportedAxiomsExt` is private to `Lean.Util.CollectAxioms`; the control finds it
+by name and reads its state through a structure of the same layout. -/
+
+structure StoredAxioms where
+  importedModuleEntries : Array (Array (Name × Array Name)) := #[]
+instance : Inhabited StoredAxioms := ⟨{}⟩
+
+abbrev StoredAxiomsExt := PersistentEnvExtension (Name × Array Name) (Name × Array Name) StoredAxioms
+
+unsafe def storedAxiomsExtImpl : IO StoredAxiomsExt := do
+  for e in ← persistentEnvExtensionsRef.get do
+    if e.name.toString == "_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt" then
+      return unsafeCast e
+  throw (IO.userError "exportedAxiomsExt not found")
+
+@[implemented_by storedAxiomsExtImpl] opaque storedAxiomsExt : IO StoredAxiomsExt
+
+run_meta do
+  let c := ``PaleyShowcase.paley13_no_is4
+  let before := (← collectAxioms c).filter isNative
+  let ext ← storedAxiomsExt
+  let saved ← getEnv
+  let empty (e : Name × Array Name) : Name × Array Name := if e.1 == c then (e.1, #[]) else e
+  modifyEnv fun env => ext.modifyState env fun s =>
+    { s with importedModuleEntries := s.importedModuleEntries.map (·.map empty) }
+  let after := (← collectAxioms c).filter isNative
+  let walked ← nativeAxiomsOf c
+  setEnv saved
+  let line := m!"W1: {c}: native axioms by collectAxioms {before.size} before and {after.size} after the stored list is emptied, by axiomsOf {walked.size}"
+  unless before.size > 0 && after.isEmpty && walked == before do
+    throwError m!"stored axiom list self-test failed: {line}"
+  logInfo m!"stored axiom list self-test: {line}"
 
 end AxiomsNeg
