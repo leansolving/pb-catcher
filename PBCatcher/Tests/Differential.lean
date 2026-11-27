@@ -794,13 +794,15 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 
 /-! ### `rup` with a large variable index
 
-`rupConflictF` allocates its zero-filled assignment of size `varBoundF hs`
-by doubling (`zeroBytes`). Generated instance with largest variable
-`x100000` and four constraints: `x1`, `x1 → x_n`, `x_n → x_{n-1}`,
-`¬x_{n-1}`; 200 repeated `rup` steps over the largest variables, then the
-contradiction. Two controls must be rejected at the `rup` step: a target
-that unit propagation does not reach, and one whose hints miss a needed
-constraint. -/
+Generated instance with largest variable `x_n` and four constraints: `x1`,
+`x1 → x_n`, `x_n → x_{n-1}`, `¬x_{n-1}`; 200 repeated `rup` steps over the
+largest variables, then the contradiction. Two controls must be rejected at
+the `rup` step: a target that unit propagation does not reach, and one whose
+hints miss a needed constraint. Run for `n = 65536`, where `rupDense` holds
+(`varBoundF` = 65536, the floor of the byte-array assignment of
+`rupConflictF`, allocated by doubling in `zeroBytes`), and for `n = 100000`,
+where it fails for these few terms and every step takes the hash-map
+assignment of `rupConflictH`. -/
 
 namespace PBCatcher.Tests.Differential
 
@@ -823,16 +825,16 @@ end PBCatcher.Tests.Differential
 
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
-  let n := 100000
-  let opb := bigVarOPB n
-  claimBoth "bigvar_rup" opb (bigVarProof n 200) (some .unsat)
-  let bad1 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n} >= 1 : ~ 1 2 ;\n\
-    rup 1 ~x{n} >= 1 : ~ 1 2 ;\noutput NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
-  discard <| runOneClaimStr "bigvar_rup_unreached" opb bad1 (expectReject := some 2)
-  let bad2 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n - 1} >= 1 : ~ 1 2 ;\n\
-    output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
-  discard <| runOneClaimStr "bigvar_rup_hint_missing" opb bad2 (expectReject := some 1)
-  IO.println s!"rup with largest variable x{n}: verified = fast, 2 controls rejected"
+  for n in [65536, 100000] do
+    let opb := bigVarOPB n
+    claimBoth s!"bigvar_rup_{n}" opb (bigVarProof n 200) (some .unsat)
+    let bad1 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n} >= 1 : ~ 1 2 ;\n\
+      rup 1 ~x{n} >= 1 : ~ 1 2 ;\noutput NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
+    discard <| runOneClaimStr s!"bigvar_rup_unreached_{n}" opb bad1 (expectReject := some 2)
+    let bad2 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n - 1} >= 1 : ~ 1 2 ;\n\
+      output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
+    discard <| runOneClaimStr s!"bigvar_rup_hint_missing_{n}" opb bad2 (expectReject := some 1)
+    IO.println s!"rup with largest variable x{n}: verified = fast, 2 controls rejected"
 
 /-! ### `red` with long goals
 
@@ -922,13 +924,18 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- under an order (red_ord_pg_old_deld), `processFScopedItems`
   -- (dom_scope_old_deld), `checkFDominance` (dom_top_old_deld) and
   -- `checkFRedOrder` (red_ord_old_deld). Each `_neg` twin uses the deleted
-  -- or a subproof-derived id where it is absent and is rejected.
+  -- id after the deletion, in the same subproof, proof goal or scope, and is
+  -- rejected; with its `deld` removed it is accepted, so the rejection depends
+  -- on the deletion. The `_after_neg` twins use an id derived in the subproof
+  -- after the subproof's end, where it is absent, and are rejected.
   -- u_pbc_own_deld deletes an id of its own subproof (live path).
   let fd := "PBCatcher/Tests/data/frame/"
   let d := "PBCatcher/Tests/data/"
   for n in ["u_pbc_old_deld", "u_red_old_deld", "u_red_pg_old_deld", "u_pbc_own_deld"] do
     runExpect n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (some .unsat)
   for n in ["u_pbc_old_deld_neg", "u_red_old_deld_neg"] do
+    runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 2)
+  for n in ["u_pbc_old_deld_after_neg", "u_red_old_deld_after_neg"] do
     runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 3)
   -- conclusion NONE: every step accepted, identical databases after every step
   for (o, n) in [("dom/sym4", "dom_pg_old_deld"), ("dom/sym4", "dom_scope_old_deld"),

@@ -1,0 +1,11 @@
+pseudo-Boolean proof version 3.0
+f 3;
+pol 1;
+red 1 x4 >= 1 : x4 -> 1 : subproof
+deld 4;
+pol 1 2 + 3 +;
+qed;
+pol 6;
+output NONE;
+conclusion UNSAT : 8;
+end pseudo-Boolean proof;
