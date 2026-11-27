@@ -58,8 +58,11 @@ Further controls cover the other decision functions of the audit
   `opaque` of type `Lean.Option Nat` initialized otherwise, I7 an `initialize` of
   an `IO.Ref`, I8a, I8b the `@[builtin_init]` and the `@[init]` entry of one
   constant, I9 an entry for a constant of another module; I10 the reader sees
-  exactly these entries of this module; I11 the project modules store none, and
-  the imported modules (the toolchain) store some (`moduleInitEntries`).
+  exactly these entries of this module. I3-I10 read this module's entries with
+  `currentInitEntries`; the audit's reader of imported modules, `moduleInitEntries`,
+  is covered by I11: the project modules store none, and the imported modules (the
+  toolchain) store entries of each of the four kinds (`@[init]` and `@[builtin_init]`,
+  each with a named initializer and of type `IO Unit`).
 * O1-O10, A1, A2 (the origin of imported modules): `moduleOriginDefect?` rejects
   O1 a module of a package, O2 a package module named `Lean.Evil`, O3 a project
   module outside the project build, O4 another library root in the project
@@ -336,7 +339,7 @@ run_meta do
   unless decideTally.decide.size == 1 && !decideTally.failures.isEmpty do
     failures := failures.push m!"D1: native_decide theorem p1 not rejected as native_decide"
   let fastTally := tallyNative env (← nativeAxiomsOf ``ChromaticShowcase.petersen_chi).toList
-  unless fastTally.fast ≥ 1 && fastTally.failures.isEmpty do
+  unless fastTally.fast.size ≥ 1 && fastTally.failures.isEmpty do
     failures := failures.push m!"D1: fast-checker theorem petersen_chi not accepted: {fastTally.failures.toList}"
   -- S1, R1, F1
   for (code, c, flag) in [("S1", ``slowNormUser, true), ("R1", ``rNormUser, true),
@@ -473,16 +476,20 @@ run_meta do
   if entries.size == initControls.length then accepted := accepted + 1
   else failures := failures.push m!"I10: this module stores {entries.size} entries, the controls name {initControls.length}: {entries.toList}"
   -- I11: the project modules store no entry, while the imported modules as a whole
-  -- (the toolchain) store some, so the reader of imported modules sees data
+  -- (the toolchain) store entries of each of the four kinds (regular and builtin, each
+  -- with a named initializer and of type `IO Unit`), so the reader sees each kind
   let mut projEntries : Array (Name × Name × Bool) := #[]
   for (_, idx) in projectModules env do
     projEntries := projEntries ++ moduleInitEntries env idx
-  let mut imported : Nat := 0
+  let mut kinds : Array Nat := #[0, 0, 0, 0]
   for idx in [0:env.header.moduleNames.size] do
-    imported := imported + (moduleInitEntries env idx).size
-  lines := lines.push m!"I11: project entries {projEntries.toList}; entries in all imported modules {imported}"
-  if projEntries.isEmpty && imported > 0 then accepted := accepted + 1
-  else failures := failures.push m!"I11: project entries {projEntries.toList}, imported entries {imported}"
+    for (_, fn, builtin) in moduleInitEntries env idx do
+      let k := (if builtin then 2 else 0) + (if fn.isAnonymous then 1 else 0)
+      kinds := kinds.modify k (· + 1)
+  let kindsMsg := m!"regular named {kinds[0]!}, regular IO Unit {kinds[1]!}, builtin named {kinds[2]!}, builtin IO Unit {kinds[3]!}"
+  lines := lines.push m!"I11: project entries {projEntries.toList}; entries in all imported modules: {kindsMsg}"
+  if projEntries.isEmpty && kinds.all (· > 0) then accepted := accepted + 1
+  else failures := failures.push m!"I11: project entries {projEntries.toList}, imported entries: {kindsMsg}"
   -- O1-O9: `moduleOriginDefect?` on given paths (`/w` the project, `/t` the toolchain)
   let projLib : System.FilePath := "/w/.lake/build/lib/lean"
   let tcLib : System.FilePath := "/t/lib/lean"
@@ -561,20 +568,23 @@ run_meta do
   let mut projConsts : Array Name := #[]
   for (_, idx) in projectModules env do
     projConsts := projConsts ++ env.header.moduleData[idx]!.constNames
-  -- U1-U4: `unsafeRecDefect?`
+  -- U1-U4: `unsafeRecDefect?`, with the exact message
   let uControls : List (String × Name × Option String) :=
-    [("U1", ``u1F._unsafe_rec, some "unsafe def, not a partial definition"),
-     ("U2", ``u2F._unsafe_rec, some "def, not a partial definition"),
+    [("U1", ``u1F._unsafe_rec,
+        some s!"`{``u1F._unsafe_rec}` has kind unsafe def, not a partial definition"),
+     ("U2", ``u2F._unsafe_rec,
+        some s!"`{``u2F._unsafe_rec}` has kind def, not a partial definition"),
      ("U3", `AxiomsNeg.u3Loop._unsafe_rec, none),
-     ("U4", ``u4NoBase._unsafe_rec, some "has no base constant")]
+     ("U4", ``u4NoBase._unsafe_rec,
+        some s!"{``u4NoBase._unsafe_rec} has no base constant {`AxiomsNeg.u4NoBase}")]
   for (code, c, expect) in uControls do
     let r := unsafeRecDefect? env c
     lines := lines.push m!"{code}: {c}: {r.getD "accepted"}"
     match expect, r with
     | none, none => accepted := accepted + 1
     | some s, some why =>
-      if (why.splitOn s).length > 1 then rejected := rejected + 1
-      else failures := failures.push m!"{code}: rejected for '{why}', expected a reason containing '{s}'"
+      if why == s then rejected := rejected + 1
+      else failures := failures.push m!"{code}: rejected for '{why}', expected '{s}'"
     | _, _ => failures := failures.push m!"{code}: unsafeRecDefect? = {r}, expected {expect}"
   -- U5: the project's constants named `f._unsafe_rec` are accepted (and there are some)
   let projRecs := projConsts.filter (Compiler.isUnsafeRecName? · |>.isSome)
@@ -611,13 +621,13 @@ run_meta do
   lines := lines.push m!"V1: {``v1UnusedBad}: {v1.getD "accepted"}"
   if v1.isSome then rejected := rejected + 1
   else failures := failures.push m!"V1: unused non-native axiom accepted"
-  let (v2Bad, _) ← (defAxiomDefects #[``v2Bogus] isAllowedAxiom).run' {}
+  let (v2Bad, _, _) ← (defAxiomDefects #[``v2Bogus] isAllowedAxiom).run' {}
   lines := lines.push m!"V2: v2Bogus: disallowed axioms {v2Bad.toList}"
   if v2Bad.any (·.2 == ``sorryAx) then rejected := rejected + 1
   else failures := failures.push m!"V2: defAxiomDefects does not report sorryAx for v2Bogus: {v2Bad.toList}"
-  let (v3Bad, v3Natives) ← (defAxiomDefects projConsts isAllowedAxiom).run' {}
-  lines := lines.push m!"V3: project definitions: disallowed axioms {v3Bad.toList}, native axioms {v3Natives.size}"
-  if v3Bad.isEmpty then accepted := accepted + 1
+  let (v3Bad, v3Natives, v3Scanned) ← (defAxiomDefects projConsts isAllowedAxiom).run' {}
+  lines := lines.push m!"V3: {v3Scanned} project definitions and opaque constants scanned: disallowed axioms {v3Bad.toList}, native axioms {v3Natives.size}"
+  if v3Bad.isEmpty && v3Scanned > 0 then accepted := accepted + 1
   else failures := failures.push m!"V3: project definitions with disallowed axioms: {v3Bad.toList}"
   logInfo (MessageData.joinSep lines.toList "\n")
   unless failures.isEmpty do

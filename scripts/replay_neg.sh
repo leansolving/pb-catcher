@@ -31,6 +31,12 @@
 # .lake/replay/ keeps the output of the project replay.
 
 set -u
+# Resolve a relative REPLAY_NEG_OUT against the caller's directory before changing to
+# the root, as replay.sh does for its paths.
+case "${REPLAY_NEG_OUT:-}" in
+  ''|/*) ;;
+  *) REPLAY_NEG_OUT=$PWD/$REPLAY_NEG_OUT ;;
+esac
 cd "$(dirname "$0")/.." || exit 2
 
 NEG=scripts/fixtures/ReplayNegFixture.lean

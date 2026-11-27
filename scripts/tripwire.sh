@@ -1,11 +1,12 @@
 #!/bin/sh
 # Grep tripwire over the project sources for meta code that can change the
-# environment, compiler state or kernel checking: run_meta, run_cmd, run_elab,
-# modifyEnv, setEnv, initialize, builtin_initialize, @[init, [init,
-# builtin_init, ", init ", @[export, [export, ", export ", "[implemented_by ",
-# ", implemented_by ", "[extern ", ", extern ", register_option,
-# register_builtin_option, skipKernelTC, addDeclWithoutChecking, and "unsafe "
-# (with a space). The implemented_by and
+# environment, compiler state or kernel checking, 20 fixed strings: run_meta,
+# run_cmd, run_elab, modifyEnv, setEnv, initialize, [init, builtin_init,
+# ", init ", [export, ", export ", "[implemented_by ", ", implemented_by ",
+# "[extern ", ", extern ", register_option, register_builtin_option,
+# skipKernelTC, addDeclWithoutChecking, and "unsafe " (with a space). No pattern
+# contains another (builtin_initialize, @[init and @[export are matched by
+# initialize, [init and [export). The implemented_by and
 # extern patterns end with a space, since the doc comments of the project name
 # `@[implemented_by]` and `@[extern]`; `@[extern]` without arguments is not seen.
 #
@@ -41,7 +42,7 @@ fi
 printf '%s\0' PBCatcher.lean PBCatcherKernel.lean >> "$OUT/files0"
 printf '%s\0' "$FIXTURE" > "$OUT/fixture0"
 printf '%s\n' run_meta run_cmd run_elab modifyEnv setEnv initialize \
-  builtin_initialize '@[init' '[init' builtin_init ', init ' '@[export' \
+  '[init' builtin_init ', init ' \
   '[export' ', export ' '[implemented_by ' ', implemented_by ' '[extern ' \
   ', extern ' register_option register_builtin_option skipKernelTC \
   addDeclWithoutChecking 'unsafe ' > "$OUT/patterns.txt"

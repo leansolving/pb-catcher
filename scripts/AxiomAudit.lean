@@ -66,7 +66,16 @@ The module also holds the other decision functions of the audit, so that
   `@[implemented_by]` other than constructor-index functions `T.ctorIdx` of
   the form that Lean generates for inductive types (the audit checks each
   pair `T.ctorIdx`, `T.ctorIdx._impl` against the generator's terms), and none
-  may carry `@[extern]`; the attributes are tested independently;
+  may carry `@[extern]` or `@[export]`; the attributes are tested independently;
+* `unsafeRecDefect?`: a constant named `f._unsafe_rec` must be a `partial`
+  definition beside an existing `f` (by name and kind);
+* `moduleCSimpEntries`, `csimpEntryDefect?`: every `@[csimp]` entry that a
+  project module stores must name a theorem of `strictTheorems`;
+* `projectAxiomDefect?`: every project axiom must have the name form of a
+  native axiom;
+* `axiomsOf`, `defAxiomDefects`: the axioms of project constants, collected by
+  walking their types and values (not from the lists stored in `.olean` files),
+  and the disallowed axioms of safe definitions and safe `opaque` constants;
 * `moduleInitEntries`, `initEntryDefect?`: no project module (the root
   included) may store an `@[init]` or `@[builtin_init]` entry (both attributes,
   `.olean` and IR data).
@@ -343,7 +352,7 @@ def reachesChecker (env : Environment) (roots : Array Name) : Option (List Name)
         queue := queue.push d
   return none
 
-/-- The two accepted forms of a native axiom. -/
+/-- The two recognized forms of a native axiom (only `.fast` is accepted). -/
 inductive NativeKind where
   /-- `f … = true` for a fast checker entry point `f` (`fastCheckers`):
   `Fast.checkProofBoolFast`, `Fast.checkProofClaimBoolFast`, or on the OPB text
@@ -373,8 +382,9 @@ abbrev AxM := StateT (NameMap (Array Name)) CoreM
 /-- The axioms that `c` depends on. In Lean 4.36 `collectAxioms` takes the axiom list
 of an imported constant from the list that its module stored in its `.olean` when it
 was written (`exportedAxiomsExt`), and meta code of that module can change the
-stored list (fixture `proflogs/review/axlist/` of session 23: `sorryAx` and a
-hand-written axiom hidden). So the audit walks the types and values of the project
+stored list: a `run_cmd` that casts the private extension and filters `sorryAx`
+out of the imported entries before the module is written makes `collectAxioms`
+report no axiom for a theorem proved by `sorry` in that module. So the audit walks the types and values of the project
 constants (and of constants of the current file) itself, as `collectAxioms` does
 for the current module, and takes `collectAxioms`, that is the stored lists, only
 for constants of the other modules (the toolchain, after `moduleOriginDefects`).
@@ -433,8 +443,9 @@ def reevaluates (ty : Expr) : MetaM Bool := do
 
 /-- The classification of a set of native axioms. -/
 structure NativeTally where
-  /-- Axioms about the fast checker (accepted). -/
-  fast : Nat := 0
+  /-- Axioms about the fast checker (accepted), with their types, which the audit
+  re-evaluates. -/
+  fast : Array (Name × Expr) := #[]
   /-- `native_decide` axioms that do not reach the checker (recognized, rejected). -/
   decide : Array Name := #[]
   /-- Axioms that `classifyNative` rejects, with the reason. -/
@@ -447,7 +458,7 @@ def tallyNative (env : Environment) (axs : List Name) : NativeTally := Id.run do
     match env.find? ax with
     | some (.axiomInfo info) =>
       match classifyNative env info.type with
-      | .ok .fast => t := { t with fast := t.fast + 1 }
+      | .ok .fast => t := { t with fast := t.fast.push (ax, info.type) }
       | .ok .decide => t := { t with decide := t.decide.push ax }
       | .error r => t := { t with rejected := t.rejected.push (ax, r) }
     | _ => t := { t with rejected := t.rejected.push (ax, "not an axiom of the environment") }
@@ -600,7 +611,7 @@ def scanNormalizer (env : Environment) : NormScan := Id.run do
         s := { s with flagged := s.flagged.push (modName, d.name, u) }
   return s
 
-/-- A compiler attribute that replaces the code of a constant by other code. -/
+/-- A compiler attribute that replaces or exposes the compiled code of a constant. -/
 inductive ImplAttr where
   | implementedBy (target : Name)
   | extern
@@ -640,8 +651,8 @@ def unsafeRecDefect? (env : Environment) (c : Name) : Option String :=
     else match env.find? c with
       | some (.defnInfo i) =>
         if i.safety == .partial then none
-        else some s!"{c} is a {constKind (.defnInfo i)}, not a partial definition"
-      | some info => some s!"{c} is a {constKind info}, not a partial definition"
+        else some s!"`{c}` has kind {constKind (.defnInfo i)}, not a partial definition"
+      | some info => some s!"`{c}` has kind {constKind info}, not a partial definition"
       | none => some s!"{c} is missing from the environment"
 
 /-- The initialization entries `(decl, fn)` that module `idx` of `env` stores for the
@@ -686,24 +697,26 @@ def projectAxiomDefect? (c : Name) : Option String :=
   if isNative c then none else some s!"{c} is a project axiom that is not a native axiom"
 
 /-- For the safe definitions and safe `opaque` constants among `cs`, the pairs
-(constant, axiom) of `axiomsOf` with an axiom that `isAllowed` rejects, and the
-native axioms they depend on. -/
+(constant, axiom) of `axiomsOf` with an axiom that `isAllowed` rejects, the
+native axioms they depend on, and the number of constants scanned. -/
 def defAxiomDefects (cs : Array Name) (isAllowed : Name → Bool) :
-    AxM (Array (Name × Name) × Array Name) := do
+    AxM (Array (Name × Name) × Array Name × Nat) := do
   let env ← getEnv
   let mut bad := #[]
   let mut natives := #[]
+  let mut scanned := 0
   for c in cs do
     let scan : Bool := match env.find? c with
       | some (.defnInfo i) => i.safety == .safe
       | some (.opaqueInfo i) => !i.isUnsafe
       | _ => false
     if scan then
+      scanned := scanned + 1
       for ax in ← axiomsOf c do
         if isNative ax then
           unless natives.contains ax do natives := natives.push ax
         unless isAllowed ax do bad := bad.push (c, ax)
-  return (bad, natives)
+  return (bad, natives, scanned)
 
 /-! ### Constructor-index functions generated by Lean
 

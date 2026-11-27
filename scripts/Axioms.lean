@@ -141,13 +141,13 @@ audit fails unless it declares no constants
 
 Scope: for the project as CI builds it from the tracked sources, this audit,
 `scripts/replay.sh` and their controls detect disallowed axioms of theorems,
-definitions and `opaque` constants (including native axioms of another form or
+safe definitions and safe `opaque` constants (including native axioms of another form or
 whose evaluation is not true when rerun), project axioms that are not native
 axioms, a strict-list name or `@[csimp]` rule that is not a theorem, a
 `@[csimp]` entry of a project module for a theorem outside the strict list, a
-stored declaration that the kernel does not accept, `@[implemented_by]` or
-`@[extern]` outside the generated `T.ctorIdx` pairs, `@[export]`, a constant
-named `f._unsafe_rec` that is not a `partial` definition as Lean generates it,
+stored declaration that the kernel does not accept, `@[implemented_by]`
+outside the generated `T.ctorIdx` pairs, `@[extern]`, `@[export]`, a constant
+named `f._unsafe_rec` that is not a `partial` definition (by name and kind),
 `@[init]` and `@[builtin_init]` entries, imported modules from outside the project build and
 the toolchain, and module-system part files. Strict-list theorems are
 identified by name and kind, not by statement. Not covered: arbitrary code that
@@ -225,9 +225,9 @@ run_cmd do
       | none => nativeAxs := nativeAxs.insert c
       | some why => axiomBad := axiomBad.push why
   -- the axioms of the safe definitions and opaque constants, the same allowed set
-  let (defBad, defNatives) ← Elab.Command.liftCoreM ((defAxiomDefects consts isAllowed).run' axMap)
+  let (defBad, defNatives, defScanned) ← Elab.Command.liftCoreM ((defAxiomDefects consts isAllowed).run' axMap)
   for ax in defNatives do nativeAxs := nativeAxs.insert ax
-  logInfo m!"axiom and definition audit: {projectAxioms} project axioms, {axiomBad.size} not native axioms; safe definitions and opaque constants: {defBad.size} disallowed axioms, {defNatives.size} native axioms"
+  logInfo m!"axiom and definition audit: {projectAxioms} project axioms, {axiomBad.size} not native axioms; {defScanned} safe definitions and opaque constants scanned: {defBad.size} disallowed axioms, {defNatives.size} native axioms"
   let mut strictBad : Array (Name × Name) := #[]
   for c in strictTheorems do
     for ax in ← axiomsOfC c do
@@ -246,14 +246,10 @@ run_cmd do
   let rootDefect := importOnlyDefect? env rootModule
   logInfo m!"root module audit: {rootModule}: {rootDefect.getD "declares no constants"} (scripts/replay.sh does not replay it)"
   let tally := tallyNative env nativeAxs.toList
-  logInfo m!"native axiom audit: {nativeAxs.size} distinct native axioms, {tally.fast} about the fast checker, {tally.decide.size} native_decide checks that do not reach the checker, {tally.rejected.size} rejected"
+  logInfo m!"native axiom audit: {nativeAxs.size} distinct native axioms, {tally.fast.size} about the fast checker, {tally.decide.size} native_decide checks that do not reach the checker, {tally.rejected.size} rejected"
   logInfo m!"native_decide audit: {tally.decide.size} native_decide axioms (0 allowed)"
-  let mut fastAxs : Array (Name × Expr) := #[]
-  for ax in nativeAxs.toList do
-    match env.find? ax with
-    | some (.axiomInfo i) =>
-      if let .ok .fast := classifyNative env i.type then fastAxs := fastAxs.push (ax, i.type)
-    | _ => pure ()
+  -- re-evaluate exactly the axioms that the tally accepted as fast-checker axioms
+  let fastAxs := tally.fast
   let mut notTrue : Array Name := #[]
   for (ax, ty) in fastAxs do
     unless (← Elab.Command.liftTermElabM (reevaluates ty)) do notTrue := notTrue.push ax
@@ -329,12 +325,10 @@ run_cmd do
     throwError m!"rejected native axioms: {tally.rejected.toList}"
   unless tally.decide.isEmpty do
     throwError m!"native_decide axioms (the project must use none): {tally.decide.toList}"
-  if tally.fast == 0 then
+  if tally.fast.isEmpty then
     throwError "no native axiom about the fast checker found (audit sees no data)"
   unless notTrue.isEmpty do
     throwError m!"native axioms whose evaluation is not true when rerun: {notTrue.toList}"
-  unless fastAxs.size == tally.fast do
-    throwError m!"re-evaluation audit saw {fastAxs.size} fast-checker axioms, the tally {tally.fast}"
   unless scan.flagged.isEmpty do
     throwError m!"compiled code calls the list normalizer or NormRefine.R (import PBCatcher.NormalizeRefine before these definitions): {scan.flagged.toList}"
   if scan.decls == 0 then
@@ -345,6 +339,10 @@ run_cmd do
     throwError m!"project constants with @[implemented_by] other than a generated ctorIdx pair (constant, target, reason): {implBy.toList}; with @[extern]: {externs.toList}"
   unless exports.isEmpty do
     throwError m!"project constants with @[export] (constant, symbol): {exports.toList}"
+  if defScanned == 0 then
+    throwError "no safe definition or opaque constant scanned (definition audit sees no data)"
+  if unsafeRecs == 0 then
+    throwError "no project constant named f._unsafe_rec (_unsafe_rec audit sees no data)"
   unless unsafeRecBad.isEmpty do
     throwError m!"constants named f._unsafe_rec that are not partial definitions as Lean generates them: {unsafeRecBad.toList}"
   unless csimpEntryBad.isEmpty do

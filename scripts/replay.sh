@@ -40,12 +40,16 @@
 # crashed with exit 139). The audit library AxiomAudit (not a project module)
 # is replayed as well and reported apart.
 #
+# Since leanchecker reads its argument as a name prefix, a module `PBCatcher.X`
+# beside a module `PBCatcher.X.Y` would select both and fail the count below.
+#
 # The run fails (exit 1) if the listed modules differ from the project .olean
 # files of the directory, if the directory has an .olean of another module or
-# a module-system part file, if a leanchecker call exits nonzero (124: timeout)
-# or replays another set of modules than the one named, or if the number of
-# project modules replayed with exit 0 is not the listed number minus one (the
-# root). Exit 2: the list is missing, `timeout` is missing, or a directory
+# a module-system part file, if the root module is not in the list, if the
+# directory has no .olean of AxiomAudit, if a leanchecker call exits nonzero
+# (124: timeout) or replays another set of modules than the one named, or if
+# the number of project modules replayed with exit 0 is not the listed number
+# minus one (the root). Exit 2: the list is missing, `timeout` is missing, or a directory
 # cannot be read. Per-module output: $REPLAY_LOGDIR/<module>.out (overwritten on
 # each run).
 
