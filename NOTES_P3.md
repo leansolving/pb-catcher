@@ -24,7 +24,8 @@ Branch `p3` from bcd8ea9. Not pushed.
    `Fast.checkOPBBoolFast`, `Fast.checkOPBClaimBoolFast` (precompiled). `ReflectText.lean`:
    `TextClaim.meaning`, `Fast.checkOPBBoolFast_sound`, `Fast.checkOPBClaimBoolFast_sound`
    (standard axioms only). `ReflectCmd.lean`: `veripb_reflect` (text form, option
-   `pbcatcher.veripbReflect.maxOPBBytes`), `veripb_reflect_array` (old form). Tests: 93
+   `pbcatcher.veripbReflect.maxOPBBytes`; since 0.8.0: the argument `(maxOPBBytes := n)`),
+   `veripb_reflect_array` (old form). Tests: 93
    Registered (+4: three `_array` theorems and the limit test). Audit: fast entry points +2,
    strict theorems +2, AxiomsNeg controls n9, n10 and three positive controls; both exit 0.
 3. B4 measurements (laptop, `lake env lean --load-dynlib … -o x.olean`, file with the import

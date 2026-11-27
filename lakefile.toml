@@ -27,9 +27,12 @@ roots = ["AxiomAudit"]
 # modules (Dominance and NormalizeRefine because ReflectCheck imports them);
 # otherwise the PBCatcher lib claims them via its root-name prefix and
 # precompilation causes build cycles through PBCatcher:shared.
-# NormalizeRefine holds the @[csimp] theorem normalizeConstr_eq_fast, which
-# makes the compiled checker code run normalizeConstrFast in place of
-# normalizeConstr. No project-level @[implemented_by] remains other than
+# The project's seven @[csimp] theorems are in modules of this lib:
+# NormalizeRefine holds normalizeConstr_eq_fast, which makes the compiled
+# checker code run normalizeConstrFast in place of normalizeConstr;
+# PseudoBoolean and ReflectCheck hold six tail-recursive runtime forms
+# (evalSum_eq_tr, coeffSumR_eq_tr, substConstSum_eq_tr,
+# substRemainingTerms_eq_tr, mkDBRec_eq_tr, impCostSum_eq_tr). No project-level @[implemented_by] remains other than
 # constructor-index functions T.ctorIdx of the form that Lean generates for
 # inductive types (the audit checks each against the generator's terms), and no
 # @[extern].
