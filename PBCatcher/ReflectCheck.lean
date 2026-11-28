@@ -108,7 +108,9 @@ structure BoolCheckState where
   coreOnly : Bool := false
   /-- Next available constraint ID -/
   nextId : Nat
-  /-- Number of variables -/
+  /-- Upper bound on every variable index of the proof (`PBCatcher.parseInit`'s
+  `varBound`, not the number of variables); read only by the witness range
+  check of `PBCatcher.parseSubstPairs`. Size no array by it. -/
   numVars : Nat
   /-- Expected formula size -/
   formulaSize : Nat

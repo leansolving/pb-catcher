@@ -2086,7 +2086,8 @@ read the certificate once with the proof driver `PBCatcher.parseProofFold`,
 run each top-level step as soon as it is parsed (`fuseStep`) and keep of the
 steps only the last two, for the footer (`FooterTr`). The variable count of
 the checker state is the parser's bound `init.varBound`, known before the
-first step, as in `checkProofBool`. `StepRefine` proves
+first step, as in `checkProofBool`. A parse error is found when the fold
+reaches it, after the steps before it have been checked. `StepRefine` proves
 that this is the check of the collected steps (`parseProofFold_eq`,
 `foldl_fuseStep`, `FooterTr.footer_foldl`). The fuel of the step loop is the
 byte length of the certificate plus one, as in `checkProofBool`. -/

@@ -56,7 +56,7 @@ primitives), the `implemented_by`/`extern` code of the core library and the
 native evaluation mechanism (`Lean.Meta.nativeEqTrue`, which adds one
 axiom per use) stay trusted: the theorems are about the Lean definitions,
 not about the machine code produced from them. Of the proof parser only the
-total driver (`parseVeriPBProofWith`, `runProofParser`, `parseProofAll`,
+total driver (`runProofParser`, `parseProofAll`,
 `parseProofFold`, `foldTopSteps`) is unfolded; the per-step parser
 `parseTopStep?` (built on the `partial` `parseStep`), the header, the trailer and the pre-scan `parseInit` are called
 on both sides and never unfolded; nothing is proved about them here.
@@ -2952,10 +2952,10 @@ theorem checkProofBoolFast_collect (constrs : Array Constr) (numVars : Nat)
   | ok init =>
     simp only
     rw [parseProofFold_eq _ (fuseStep _)]
-    cases h : PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+    cases PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
         (fun (a : Array PBCatcher.ProofStep) st => a.push st) #[] init with
     | error _ _ => rfl
-    | ok steps s =>
+    | ok steps _ =>
       simp only
       rw [← Array.foldl_toList, foldl_fuseStep]
       simp only
@@ -3060,10 +3060,10 @@ theorem proofClaimFast?_collect (constrs : Array Constr) (numVars : Nat)
   | ok init =>
     simp only
     rw [parseProofFold_eq _ (fuseStep _)]
-    cases h : PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+    cases PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
         (fun (a : Array PBCatcher.ProofStep) st => a.push st) #[] init with
     | error _ _ => rfl
-    | ok steps s =>
+    | ok steps _ =>
       simp only
       rw [← Array.foldl_toList, foldl_fuseStep]
       simp only
