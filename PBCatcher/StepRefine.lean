@@ -2935,33 +2935,32 @@ read after the loop, through `hasFUnsatConclusion`). -/
 theorem checkProofBoolFast_collect (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat)) (proofStr : String) :
     checkProofBoolFast constrs numVars objective names proofStr =
-      match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-          proofStr with
+      match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+      | .error _ => false
+      | .ok init =>
+      match PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
       | .error _ => false
       | .ok pd =>
         match execFStepsFuel (proofStr.utf8ByteSize + 1)
-            (FBoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective 0)
+            (FBoolCheckState.fromConstrs constrs init.varBound objective 0)
             pd.steps.toList with
         | some fs => hasFUnsatConclusion pd.steps fs
         | none => false := by
-  unfold checkProofBoolFast PBCatcher.parseVeriPBProofWith PBCatcher.runProofParser
-    PBCatcher.parseProofAll
+  unfold checkProofBoolFast PBCatcher.runProofParser PBCatcher.parseProofAll
   cases PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
   | error _ => rfl
   | ok init =>
     simp only
-    rw [parseProofFold_eq _ (fun (_ : Unit) _ => ()) ()]
+    rw [parseProofFold_eq _ (fuseStep _)]
     cases h : PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
         (fun (a : Array PBCatcher.ProofStep) st => a.push st) #[] init with
     | error _ _ => rfl
     | ok steps s =>
       simp only
-      rw [parseProofFold_eq _ (fuseStep _), h]
-      simp only
       rw [← Array.foldl_toList, foldl_fuseStep]
       simp only
       cases execFStepsFuel (proofStr.utf8ByteSize + 1)
-          (FBoolCheckState.fromConstrs constrs (max numVars s.vars.numVars) objective 0)
+          (FBoolCheckState.fromConstrs constrs init.varBound objective 0)
           steps.toList with
       | none => rfl
       | some fs =>
@@ -2976,17 +2975,21 @@ theorem checkProofBoolFast_eq (constrs : Array Constr) (numVars : Nat) (objectiv
       checkProofBool constrs numVars objective names proofStr := by
   rw [checkProofBoolFast_collect]
   unfold checkProofBool
-  cases PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars) proofStr with
+  cases PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+  | error _ => rfl
+  | ok init =>
+  simp only
+  cases PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
   | error _ => rfl
   | ok pd =>
     simp only
     have hr := execStepsFuel_rel (proofStr.utf8ByteSize + 1)
-      _ _ pd.steps.toList (fromConstrs_stateRel constrs (max numVars pd.numVars) objective 0)
+      _ _ pd.steps.toList (fromConstrs_stateRel constrs init.varBound objective 0)
     revert hr
     cases execFStepsFuel (proofStr.utf8ByteSize + 1)
-        (FBoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective 0) pd.steps.toList <;>
+        (FBoolCheckState.fromConstrs constrs init.varBound objective 0) pd.steps.toList <;>
       cases execStepsFuel (proofStr.utf8ByteSize + 1)
-        (BoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective 0) pd.steps.toList <;>
+        (BoolCheckState.fromConstrs constrs init.varBound objective 0) pd.steps.toList <;>
       intro hr <;> simp only [OptRel] at hr
     all_goals first | rfl | exact hasFUnsatConclusion_eq hr _
 
@@ -3034,12 +3037,14 @@ theorem conclusionClaimF_eq (getC : Nat → Option Constr) (F : Array Constr)
 theorem proofClaimFast?_collect (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat)) (proofStr : String) :
     proofClaimFast? constrs numVars objective offset names proofStr =
-      match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-          proofStr with
+      match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+      | .error _ => none
+      | .ok init =>
+      match PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
       | .error _ => none
       | .ok pd =>
         match execFStepsFuel (proofStr.utf8ByteSize + 1)
-            (FBoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective offset)
+            (FBoolCheckState.fromConstrs constrs init.varBound objective offset)
             pd.steps.toList with
         | some s =>
           match lastFooter pd.steps with
@@ -3049,24 +3054,21 @@ theorem proofClaimFast?_collect (constrs : Array Constr) (numVars : Nat)
             else none
           | none => none
         | none => none := by
-  unfold proofClaimFast? PBCatcher.parseVeriPBProofWith PBCatcher.runProofParser
-    PBCatcher.parseProofAll
+  unfold proofClaimFast? PBCatcher.runProofParser PBCatcher.parseProofAll
   cases PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
   | error _ => rfl
   | ok init =>
     simp only
-    rw [parseProofFold_eq _ (fun (_ : Unit) _ => ()) ()]
+    rw [parseProofFold_eq _ (fuseStep _)]
     cases h : PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
         (fun (a : Array PBCatcher.ProofStep) st => a.push st) #[] init with
     | error _ _ => rfl
     | ok steps s =>
       simp only
-      rw [parseProofFold_eq _ (fuseStep _), h]
-      simp only
       rw [← Array.foldl_toList, foldl_fuseStep]
       simp only
       cases execFStepsFuel (proofStr.utf8ByteSize + 1)
-          (FBoolCheckState.fromConstrs constrs (max numVars s.vars.numVars) objective offset)
+          (FBoolCheckState.fromConstrs constrs init.varBound objective offset)
           steps.toList with
       | none => rfl
       | some fs =>
@@ -3081,18 +3083,22 @@ theorem proofClaimFast?_eq (constrs : Array Constr) (numVars : Nat) (objective :
       proofClaim? constrs numVars objective offset names proofStr := by
   rw [proofClaimFast?_collect]
   unfold proofClaim?
-  cases PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars) proofStr with
+  cases PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+  | error _ => rfl
+  | ok init =>
+  simp only
+  cases PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
   | error _ => rfl
   | ok pd =>
     simp only
     have hr := execStepsFuel_rel (proofStr.utf8ByteSize + 1)
-      _ _ pd.steps.toList (fromConstrs_stateRel constrs (max numVars pd.numVars) objective offset)
+      _ _ pd.steps.toList (fromConstrs_stateRel constrs init.varBound objective offset)
     revert hr
     cases execFStepsFuel (proofStr.utf8ByteSize + 1)
-        (FBoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective offset)
+        (FBoolCheckState.fromConstrs constrs init.varBound objective offset)
         pd.steps.toList <;>
       cases execStepsFuel (proofStr.utf8ByteSize + 1)
-        (BoolCheckState.fromConstrs constrs (max numVars pd.numVars) objective offset)
+        (BoolCheckState.fromConstrs constrs init.varBound objective offset)
         pd.steps.toList <;>
       intro hr <;> simp only [OptRel] at hr
     · rfl

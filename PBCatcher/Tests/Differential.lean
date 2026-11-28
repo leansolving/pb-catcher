@@ -98,8 +98,11 @@ def runOneClaimStr (name opbStr proofStr : String) (fullEvery : Nat := 1)
     | .ok p => pure p
     | .error e => throw (IO.userError s!"{name}: proof parse error: {e}")
   let constrs := inst.constrs
-  -- the variable count of `checkProofBool` (fresh proof variables included)
-  let numVars := max inst.numVars proof.numVars
+  -- the variable count of `checkProofBool`: the parser's bound
+  let numVars ← match PBCatcher.parseInit
+      (PBCatcher.VarTable.ofList inst.names inst.numVars) proofStr with
+    | .ok init => pure init.varBound
+    | .error e => throw (IO.userError s!"{name}: proof parse error: {e}")
   let steps := proof.steps.toList
   let fuel := pbcDepth steps + 1
   let mut slow := BoolCheckState.fromConstrs constrs numVars obj offset
@@ -234,7 +237,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   let d := "PBCatcher/Tests/data/"
   for n in ["php21", "red_subproof", "red_swap", "red_const", "red_neglit", "red_basic",
-      "weaken_cases", "rup_cases", "rup_prop", "dup", "dup_pair", "dup_pbc"] do
+      "red_fresh_last", "weaken_cases", "rup_cases", "rup_prop", "dup", "dup_pair", "dup_pbc"] do
     runOne n (d ++ n ++ ".opb") (d ++ n ++ "_kernel.pbp")
   -- rup (CakePB semantics: one pass over the hints in order, the negated
   -- target only through an explicit `~`, no hints = reject). rup_prop: one

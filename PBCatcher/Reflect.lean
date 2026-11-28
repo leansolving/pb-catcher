@@ -824,20 +824,23 @@ solution logging, `obji` and the red objective goal; the offset is fixed at
 0 on this path, which cannot change the verdict). `names` lists the formula's variables that are not
 written `x<N>`, with their indices (`PBCatcher.OPBInstance.names`, `[]` when
 all are `x<N>`); the proof parser needs them to resolve such names. The
-checker's variable count is `numVars` raised to the parser's count, which
-includes the fresh (extension) variables the proof introduces. The fuel of
+checker's variable count is the parser's variable bound `init.varBound`
+(`parseInit`: the formula's count plus the number of tokens of the proof),
+known before the first step is parsed; every variable index of the proof,
+including the fresh (extension) variables it introduces, is below it. The fuel of
 the step loop (the nesting depth of subproofs it can enter) is the byte
 length of the certificate plus one: every nesting level starts with a
 keyword of the certificate, so the depth is below the byte length. -/
 def checkProofBool (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat))
     (proofStr : String) : Bool :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+  | .error _ => false
+  | .ok init =>
+  match PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
   | .error _ => false
   | .ok proofData =>
-    let initState := BoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective
+    let initState := BoolCheckState.fromConstrs constrs init.varBound objective
     let fuel := proofStr.utf8ByteSize + 1
     match execStepsFuel fuel initState proofData.steps.toList with
     | some finalState =>
@@ -854,12 +857,14 @@ rejected. `checkProofClaim_sound` gives the meaning (`Claim.holds`). -/
 def proofClaim? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+  | .error _ => none
+  | .ok init =>
+  match PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
   | .error _ => none
   | .ok proofData =>
-    let initState := BoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective offset
+    let initState := BoolCheckState.fromConstrs constrs init.varBound objective
+      offset
     let fuel := proofStr.utf8ByteSize + 1
     match execStepsFuel fuel initState proofData.steps.toList with
     | some s =>
@@ -5966,14 +5971,16 @@ theorem checkProof_sound (constrs : Array Constr) (numVars : Nat)
     (h : checkProofBool constrs numVars objective names proofStr = true) :
     formulaUnsat constrs := by
   unfold checkProofBool at h
-  match hparse : PBCatcher.parseVeriPBProofWith
+  match hinit : PBCatcher.parseInit
       (PBCatcher.VarTable.ofList names numVars) proofStr with
-  | .error _ => simp [hparse] at h
+  | .error _ => simp [hinit] at h
+  | .ok init =>
+  match hparse : PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
+  | .error _ => simp [hinit, hparse] at h
   | .ok proofData =>
-    simp only [hparse] at h
+    simp only [hinit, hparse] at h
     match hexec : execStepsFuel (proofStr.utf8ByteSize + 1)
-        (BoolCheckState.fromConstrs constrs (max numVars proofData.numVars)
-          objective)
+        (BoolCheckState.fromConstrs constrs init.varBound objective)
         proofData.steps.toList with
     | some finalState =>
       simp only [hexec] at h
@@ -6217,14 +6224,16 @@ theorem proofClaim?_sound (constrs : Array Constr) (numVars : Nat)
       some claim) :
     claim.holds constrs objective offset := by
   unfold proofClaim? at h
-  match hparse : PBCatcher.parseVeriPBProofWith
+  match hinit : PBCatcher.parseInit
       (PBCatcher.VarTable.ofList names numVars) proofStr with
-  | .error _ => simp [hparse] at h
+  | .error _ => simp [hinit] at h
+  | .ok init =>
+  match hparse : PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
+  | .error _ => simp [hinit, hparse] at h
   | .ok proofData =>
-    simp only [hparse] at h
+    simp only [hinit, hparse] at h
     match hexec : execStepsFuel (proofStr.utf8ByteSize + 1)
-        (BoolCheckState.fromConstrs constrs (max numVars proofData.numVars)
-          objective offset)
+        (BoolCheckState.fromConstrs constrs init.varBound objective offset)
         proofData.steps.toList with
     | some s =>
       simp only [hexec] at h

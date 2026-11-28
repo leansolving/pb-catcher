@@ -97,6 +97,14 @@ veripb_reflect red_basic_reflect
   "PBCatcher/Tests/data/red_basic.opb"
   "PBCatcher/Tests/data/red_basic_kernel.pbp"
 
+-- Red as the last step (before the footer) with a witness on a fresh named
+-- variable (`ext -> 1`), whose index is the largest of the proof: the
+-- witness range check of `parseSubstPairs` against the checker's variable
+-- count (the parser's bound `varBound`) accepts it.
+veripb_reflect red_fresh_last_reflect
+  "PBCatcher/Tests/data/red_fresh_last.opb"
+  "PBCatcher/Tests/data/red_fresh_last_kernel.pbp"
+
 -- PHP(3,2): pigeonhole principle with symmetry-breaking via red rule.
 -- Proof uses red to add x1≥1 (WLOG pigeon 1 goes to hole 1) with a cyclic
 -- substitution (x1↔x3↔x5, x2↔x4↔x6), then derives contradiction via pol.
@@ -605,8 +613,11 @@ def runBoth (opbPath proofPath : String) : IO (Except Nat BoolCheckState) := do
     | some o => o.terms
     | none => []
   let constrs := inst.constrs
-  -- the variable count of `checkProofBool` (fresh proof variables included)
-  let numVars := max inst.numVars proof.numVars
+  -- the variable count of `checkProofBool`: the parser's bound
+  let numVars ← match PBCatcher.parseInit
+      (PBCatcher.VarTable.ofList inst.names inst.numVars) proofStr with
+    | .ok init => pure init.varBound
+    | .error e => throw (IO.userError s!"proof parse error: {e}")
   let steps := proof.steps.toList
   let fuel := pbcDepth steps + 1
   let mut st := BoolCheckState.fromConstrs constrs numVars obj
