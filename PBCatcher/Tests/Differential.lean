@@ -239,6 +239,10 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   for n in ["php21", "red_subproof", "red_swap", "red_const", "red_neglit", "red_basic",
       "red_fresh_last", "weaken_cases", "rup_cases", "rup_prop", "dup", "dup_pair", "dup_pbc"] do
     runOne n (d ++ n ++ ".opb") (d ++ n ++ "_kernel.pbp")
+  -- `x39` at the parser's index bound (Tests/Reflect.lean, fresh_large_x_over_bad):
+  -- rejected by the parser, not by a step
+  expectParseError "fresh_large_x_over" (d ++ "fresh_large_x.opb")
+    (d ++ "fresh_large_x_over_kernel.pbp")
   -- rup (CakePB semantics: one pass over the hints in order, the negated
   -- target only through an explicit `~`, no hints = reject). rup_prop: one
   -- weighted constraint forces three literals at once; accepted forms: hints
@@ -272,10 +276,14 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       "delete_core_subproof_rup", "implication_contradiction_source", "implication",
       "input_equality_with_id", "lower_rhs", "rup", "rup_php65",
       "variable_form_division", "normalized_mir_cut", "variable_form_mir_cut",
-      "rup_objective_constant_term",
-      "solution_logging_improving_optimal_optional_value", "solution_logging_max_objective",
+      "rup_objective_constant_term", "solution_logging_max_objective",
       "solution_logging_optional_value", "strengthening_to_core"] do
     runOne n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
+  -- its BOUNDS conclusion is checked by no theorem, so the claim is required here
+  runExpect "solution_logging_improving_optimal_optional_value"
+    (v ++ "solution_logging_improving_optimal_optional_value.opb")
+    (v ++ "solution_logging_improving_optimal_optional_value_kernel.pbp")
+    (some (.bounds (some (-2)) (some (-2))))
   -- `obji` (P2b): the bound comes from the asserted value, the witness from
   -- the conclusion solution
   runExpect "objective_improving" (v ++ "objective_improving.opb")

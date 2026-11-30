@@ -30,7 +30,7 @@ there is one and it parses) and with the empty table (`empty`):
 One line per check `RESULT<TAB>proof<TAB>table<TAB>outcome<TAB>steps<TAB>detail`
 with outcome `SAME_OK`, `SAME_ERR` or `MISMATCH`, and one line
 `TOKENS<TAB>proof<TAB>count<TAB>OK|MISMATCH` per certificate. Exit code 1 iff
-any mismatch.
+any mismatch or the list has no certificate.
 -/
 
 open PBCatcher
@@ -184,7 +184,8 @@ def main (args : List String) : IO UInt32 := do
         | [] => ("", "-")
       if !(← runRow proof opb withMutants) then bad := bad + 1
     IO.println s!"SUMMARY\t{rows.length} certificates\t{bad} with a mismatch"
-    return if bad == 0 then 0 else 1
+    if rows.isEmpty then IO.eprintln "no certificate in the list"
+    return if bad == 0 && !rows.isEmpty then 0 else 1
   | _ =>
     IO.eprintln "usage: difftest_parse.lean LIST [mutants]"
     return 2

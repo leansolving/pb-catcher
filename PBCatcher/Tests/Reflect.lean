@@ -686,9 +686,9 @@ open PBCatcher.Reflect in
   match ← runBoth (d ++ "vc6.opb") (d ++ "vc6_fakeunsat_kernel.pbp") with
   | .ok s =>
     let proofStr ← IO.FS.readFile (d ++ "vc6_fakeunsat_kernel.pbp")
-    let steps := match PBCatcher.parseVeriPBProof proofStr with
-      | .ok p => p.steps
-      | .error _ => #[]
+    let steps ← match PBCatcher.parseVeriPBProof proofStr with
+      | .ok p => pure p.steps
+      | .error e => throw (IO.userError s!"vc6_fakeunsat: proof parse error: {e}")
     if hasUnsatConclusion steps s then
       throw (IO.userError "vc6_fakeunsat: UNSAT conclusion accepted")
   | .error k => throw (IO.userError s!"vc6_fakeunsat: step {k} rejected")

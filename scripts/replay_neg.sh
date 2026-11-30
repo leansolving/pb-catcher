@@ -13,7 +13,8 @@
 #   (a) forged: scripts/fixtures/ReplayNegFixture.lean, a theorem with a false
 #       statement added with the kernel check switched off and an honest theorem
 #       that uses it (no check of the axiom audit rejects them); replay.sh must
-#       exit 1 because leanchecker exits 1 on the module;
+#       exit 1 because leanchecker exits 1 on the module, and its leanchecker
+#       log of the module must report the kernel type mismatch;
 #   (b) planted: the forged module plus the honest module of
 #       scripts/fixtures/ReplayPosFixture.lean planted next to it as the
 #       module-system part file .olean.server, which leanchecker replays in place
@@ -151,6 +152,10 @@ run_replay() {
 }
 
 run_replay forged 1 "FAIL: leanchecker PBCatcher.ReplayNegFixture exited with 1"
+# the reason, in replay.sh's own leanchecker log of the module
+if ! has "$OUT/log_forged/PBCatcher.ReplayNegFixture.out" "(kernel) declaration type mismatch, '$FORGED'"; then
+  fail "replay.sh on forged: its leanchecker log reports no kernel type mismatch for $FORGED"
+fi
 run_replay planted 1 "FAIL: module-system part files"
 run_replay honest 0 "replay: OK"
 

@@ -235,17 +235,22 @@ open PBCatcher PBCatcher.Tests.ParseV3 in
   | .ok p =>
     if p.numVars != 16 then throw (IO.userError s!"sol x15 aa: {p.numVars} variables")
   | .error e => throw (IO.userError s!"sol x15 aa: {e}")
-  -- malformed proofs are rejected
-  for (what, body) in [
-      ("huge variable index", "pol 1 x99999999999 + ;\n"),
+  -- malformed proofs are rejected; the two index cases by the index check
+  -- (`expect`: a text the message must contain)
+  for (what, body, expect) in [
+      ("huge variable index", "pol 1 x99999999999 + ;\n",
+        "variable index of 'x99999999999' too large"),
       -- 15 tokens: `x16` (index 15) is at the formula's count 0 plus the token count
-      ("variable index at the bound", "sol x16 aa ;\n"),
-      ("digit separator in an ID", "pol 1_0 1 + ;\n"),
-      ("digit separator in a rup hint", "rup 1 x1 >= 1 : 1_0 ;\n"),
-      ("double sign", "rup +-3 x1 >= 1 : ;\n")] do
+      ("variable index at the bound", "sol x16 aa ;\n",
+        "variable index of 'x16' too large (the proof has 15 tokens)"),
+      ("digit separator in an ID", "pol 1_0 1 + ;\n", ""),
+      ("digit separator in a rup hint", "rup 1 x1 >= 1 : 1_0 ;\n", ""),
+      ("double sign", "rup +-3 x1 >= 1 : ;\n", "")] do
     match parseProof body with
     | .ok _ => throw (IO.userError s!"proof {what}: accepted")
-    | .error _ => pure ()
+    | .error e =>
+      unless expect.isEmpty || (e.splitOn expect).length > 1 do
+        throw (IO.userError s!"proof {what}: rejected for '{e}', expected '{expect}'")
   IO.println "parser strictness checks passed"
 
 open PBCatcher in

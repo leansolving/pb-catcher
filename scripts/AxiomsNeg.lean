@@ -1009,7 +1009,7 @@ run_meta do
   let c := ``PaleyShowcase.paley13_no_is4
   let .thmInfo v ← getConstInfo c | throwError "W2: {c} is not a theorem"
   let forged := ConstantInfo.thmInfo
-    { v with value := mkApp2 (mkConst ``sorryAx [levelZero]) v.type (mkConst ``Bool.false) }
+    { v with value := mkApp2 (mkConst ``sorryAx [Level.zero]) v.type (mkConst ``Bool.false) }
   let (honest, copy, byName) ← (do
     return (← axiomsOfInfo (.thmInfo v), ← axiomsOfInfo forged, ← axiomsOf c) : AxM _).run' {}
   let line := m!"W2: {c}: axiomsOfInfo of the stored copy {honest}, of the forged copy {copy}, axiomsOf on the name {byName}"

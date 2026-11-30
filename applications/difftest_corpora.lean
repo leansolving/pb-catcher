@@ -29,10 +29,13 @@ Per instance one line `RESULT<TAB>name<TAB>outcome<TAB>steps<TAB>compared<TAB>ms
   agree after every step before it, and `proofClaimFast?` rejects the proof;
 - `MISMATCH`: any difference (`detail` gives the step and both verdicts);
 - `PARSE_OPB`, `PARSE_PROOF`: the instance or the proof does not parse (both
-  loops consume the same parsed step list, so nothing is compared).
+  loops consume the same parsed step list, so nothing is compared); a proof
+  that the parser rejects and `proofClaimFast?` accepts is a `MISMATCH`.
 `steps` is the number of top-level proof steps, `compared` the number of
 steps whose verdicts were compared. Subproof steps (inside `pbc`, `red`,
-`dom`, ...) are part of their top-level step. Exit code 1 iff any MISMATCH.
+`dom`, ...) are part of their top-level step. Exit code 1 iff any MISMATCH
+or ERROR, or no instance was compared (`ACCEPT_SAME` or `REJECT_SAME`; an
+empty list, a name filter that matches no row, or only `PARSE_*` rows).
 -/
 
 open PBCatcher.Reflect PBCatcher.Tests.Differential
@@ -59,7 +62,18 @@ def runInstance (name opbPath proofPath : String) (fullEvery : Nat) :
   let proof ← match PBCatcher.parseVeriPBProofWith
       (PBCatcher.VarTable.ofList inst.names inst.numVars) proofStr with
     | .ok p => pure p
-    | .error e => return ("PARSE_PROOF", 0, 0, e)
+    | .error e =>
+      -- the runtime entry point must reject a proof that the parser rejects
+      let obj : Objective := match inst.objective with
+        | some o => o.terms
+        | none => []
+      let offset : Int := match inst.objective with
+        | some o => o.offset
+        | none => 0
+      match Fast.proofClaimFast? inst.constrs inst.numVars obj offset inst.names proofStr with
+      | some c => return ("MISMATCH", 0, 0,
+          s!"parser rejects ({oneLine e}), proofClaimFast? gives {repr c}")
+      | none => return ("PARSE_PROOF", 0, 0, e)
   let n := proof.steps.size
   try
     let c ← runOneClaim name opbPath proofPath (fullEvery := fullEvery)
@@ -99,6 +113,7 @@ def main (args : List String) : IO UInt32 := do
     r.trimAscii.toString != "" && !r.startsWith "#"
   let mut mism := 0
   let mut count := 0
+  let mut compared := 0
   for r in rows do
     let f := r.splitOn "\t"
     let (name, opb, pbp) ← match f with
@@ -107,12 +122,15 @@ def main (args : List String) : IO UInt32 := do
     if !only.isEmpty && !only.contains name then continue
     count := count + 1
     let t0 ← IO.monoMsNow
-    let (outcome, steps, compared, detail) ←
+    let (outcome, steps, stepsCompared, detail) ←
       try runInstance name (resolve dir opb) (resolve dir pbp) fullEvery
       catch e => pure ("ERROR", 0, 0, oneLine (toString e))
     let t1 ← IO.monoMsNow
     if outcome == "MISMATCH" || outcome == "ERROR" then mism := mism + 1
-    IO.println s!"RESULT\t{name}\t{outcome}\t{steps}\t{compared}\t{t1 - t0}\t{oneLine detail}"
+    if outcome == "ACCEPT_SAME" || outcome == "REJECT_SAME" then compared := compared + 1
+    IO.println s!"RESULT\t{name}\t{outcome}\t{steps}\t{stepsCompared}\t{t1 - t0}\t{oneLine detail}"
     (← IO.getStdout).flush
-  IO.println s!"done: {count} instances, {mism} mismatches or errors, full db every {fullEvery} steps"
-  return (if mism == 0 then 0 else 1)
+  IO.println s!"done: {count} instances, {compared} compared (ACCEPT_SAME or REJECT_SAME), \
+    {mism} mismatches or errors, full db every {fullEvery} steps"
+  if compared == 0 then IO.eprintln "no instance was compared"
+  return (if mism == 0 && compared > 0 then 0 else 1)

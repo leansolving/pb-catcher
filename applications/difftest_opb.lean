@@ -23,7 +23,8 @@ reference parser needs about 30 times the file size in memory). Per file one
 line `RESULT<TAB>path<TAB>bytes<TAB>outcome<TAB>new_ms<TAB>ref_ms<TAB>detail`
 with outcome `SAME_OK`, `SAME_ERR`, `MISMATCH`, or `NEW_ONLY_OK` /
 `NEW_ONLY_ERR` for a file above the limit. `fuzz`: `N` random files and `M`
-mutations of each (see `campaign`). Exit code 1 iff any mismatch.
+mutations of each (see `campaign`). Exit code 1 iff any mismatch, or no file
+was compared with the reference parser (no round trip for `fuzz`).
 -/
 
 open PBCatcher PBCatcher.Tests.OPBParse
@@ -37,7 +38,8 @@ def summary : Except String OPBInstance → String
       {i.constrs.foldl (fun a c => a + c.terms.length) 0} terms"
   | .error e => s!"error: {e}"
 
-def runFile (path : String) (refLimit : Nat) : IO Bool := do
+/-- `(good, compared)`: `compared` is false for a file above the limit (new parser only). -/
+def runFile (path : String) (refLimit : Nat) : IO (Bool × Bool) := do
   let src ← IO.FS.readFile path
   let bytes := src.utf8ByteSize
   let t0 ← IO.monoMsNow
@@ -46,7 +48,7 @@ def runFile (path : String) (refLimit : Nat) : IO Bool := do
   if bytes > refLimit then
     let outcome := match rNew with | .ok _ => "NEW_ONLY_OK" | .error _ => "NEW_ONLY_ERR"
     IO.println s!"RESULT\t{path}\t{bytes}\t{outcome}\t{t1 - t0}\t-\t{summary rNew}"
-    return true
+    return (true, false)
   let t2 ← IO.monoMsNow
   let rRef ← forceR (parseOPBNamedRef src)
   let t3 ← IO.monoMsNow
@@ -56,7 +58,7 @@ def runFile (path : String) (refLimit : Nat) : IO Bool := do
     | _, _ => ("MISMATCH", false)
   let detail := if good then summary rNew else s!"new: {summary rNew} | ref: {summary rRef}"
   IO.println s!"RESULT\t{path}\t{bytes}\t{outcome}\t{t1 - t0}\t{t3 - t2}\t{detail}"
-  return good
+  return (good, true)
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -65,16 +67,22 @@ def main (args : List String) : IO UInt32 := do
     let paths := ((← IO.FS.readFile list).splitOn "\n").map (·.trimAscii.toString)
       |>.filter fun l => !l.isEmpty && !l.startsWith "#"
     let mut bad := 0
+    let mut compared := 0
     for p in paths do
-      unless ← runFile p (limitMB * 1000000) do bad := bad + 1
-    IO.println s!"files: {paths.length}, mismatches: {bad}"
-    return if bad == 0 then 0 else 1
+      let (good, cmp) ← runFile p (limitMB * 1000000)
+      unless good do bad := bad + 1
+      if cmp then compared := compared + 1
+    IO.println s!"files: {paths.length}, compared with the reference parser: {compared}, \
+      mismatches: {bad}"
+    if compared == 0 then IO.eprintln "no file was compared with the reference parser"
+    return if bad == 0 && compared > 0 then 0 else 1
   | ["fuzz", seed, n, m] =>
     let c := campaign seed.toNat! n.toNat! m.toNat!
     for f in c.failures do IO.println s!"FAIL\t{f}"
     IO.println s!"fuzz seed {seed}: {c.roundTrip} round trips, {c.mutOk + c.mutErr} mutations \
       ({c.mutOk} accepted, {c.mutErr} rejected by both), {c.failures.size} failures"
-    return if c.failures.isEmpty then 0 else 1
+    if c.roundTrip == 0 then IO.eprintln "no round trip was compared"
+    return if c.failures.isEmpty && c.roundTrip > 0 then 0 else 1
   | _ =>
     IO.eprintln "usage: files LIST [REF_LIMIT_MB] | fuzz SEED N M"
     return 2
