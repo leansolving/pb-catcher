@@ -34,8 +34,8 @@ the run with a nonzero exit code.
   (read from their sources). Every command constant occurs in a native axiom
   today, so the hand-written list currently adds no root; it is kept for
   commands without a registered theorem. A user term passed to an application
-  command can contain any project constant; the project-wide check below covers
-  that case for opaque constants. From the roots the compiled-code dependencies (definition values,
+  command can contain any project constant; the project-wide check below
+  establishes only that each project `opaque` is made by `partial def`. From the roots the compiled-code dependencies (definition values,
   `@[csimp]` replacements, `@[implemented_by]` targets, `_unsafe_rec`
   implementations) are followed. A
   reached project constant fails the run if it is an `opaque` other than a
@@ -54,7 +54,11 @@ the run with a nonzero exit code.
   A native axiom of another type than `e = true` fails the run (this check has
   no fixture). Independently of the roots, every project `opaque` of the
   environment must be made by `partial def` (an opaque constant with a
-  `partial` `_unsafe_rec` implementation).
+  `partial` `_unsafe_rec` implementation). For project constants outside the
+  reached set this check examines nothing else: not the `_unsafe_rec` bodies,
+  `@[extern]`, `@[implemented_by]` or effect types; `scripts/Axioms.lean`
+  checks `@[implemented_by]`, `@[extern]` and `@[export]` on every constant of
+  the project modules.
   Controls: at least one project native axiom is found and the project constant
   `IndependentSet.encode` occurs in the term of one; the encoder's dependency
   `IndependentSet.mkEdgeConstrs` is reached; `parseStep` is reached as an opaque
@@ -63,11 +67,16 @@ the run with a nonzero exit code.
   is reached only through its rule, and an `@[implemented_by]` target); the type
   test flags the project constant `Tests.FastConstr.runWeakEdge` (type `IO`).
   Both root sources are in effect: every project constant of the axioms' terms
-  and every command constant is reached, `rootsOf` keeps each source when the
-  other is empty, and `IndependentSet.paley`, which occurs only in the axioms'
-  terms, is reached and is not reached from the entry points and the command
-  constants alone. The project-wide opaque check sees the `partial`
-  `PBCatcher.Reflect.pbcDepth` and passes it.
+  and every command constant is reached, every command constant is in the root
+  set of the traversal, `rootsOf` keeps each source when the other is empty,
+  and `IndependentSet.paley`, which occurs only in the axioms' terms, is reached
+  and is not reached from the entry points and the command constants alone
+  (while every command constant also occurs in an axiom's term, dropping the
+  command constants from the roots changes no root and is not detected). The
+  project-wide opaque check sees the `partial` `PBCatcher.Reflect.pbcDepth` and
+  passes it; two opaque constants of this file, a plain one and one with
+  `@[implemented_by]`, fail its test `isPartialOpaque` and are not project
+  constants.
 * N (native evaluation, data `PBCatcher/Tests/data/php21.opb` and
   `php21_kernel.pbp`): five evaluations are proved, `n1`-`n5`, and the four
   contradicting ones are refused: `checkOPBBoolFast = true` (`n1`; `= false`
@@ -253,6 +262,14 @@ def rootsOf (axConsts cmd : Array Name) : Array Name :=
   (entryPoints ++ axConsts ++ cmd).foldl (init := #[])
     fun acc c => if acc.contains c then acc else acc.push c
 
+/-- Negative controls of the opaque check: opaque constants not made by
+`partial def`, declared in this file (no project module). -/
+opaque plainOpaque : Nat
+
+def implTarget : Nat := 0
+
+@[implemented_by implTarget] opaque implOpaque : Nat
+
 run_cmd do
   let env ← getEnv
   for r in entryPoints ++ commandConstants do
@@ -267,7 +284,9 @@ run_cmd do
   let rs := reach env roots
   let mut failures : Array MessageData := #[]
   -- every project opaque constant of the environment is made by `partial def`
-  -- (a user term passed to an application command can contain any of them)
+  -- (a user term passed to an application command can contain any of them);
+  -- this establishes nothing else about project constants outside the reached
+  -- set (`_unsafe_rec` bodies, extern, implemented_by, effect types)
   let mut nOpaque : Nat := 0
   let mut seenPbcDepth := false
   for (c, ci) in env.constants.toList do
@@ -279,11 +298,16 @@ run_cmd do
         failures := failures.push m!"{c}: project opaque constant not made by partial def"
   unless seenPbcDepth do
     failures := failures.push m!"control: the opaque check does not see and pass PBCatcher.Reflect.pbcDepth"
+  for c in [``plainOpaque, ``implOpaque] do
+    unless env.contains c && !isPartialOpaque env c && !isProjectConst env c && !rs.contains c do
+      failures := failures.push m!"control: {c} passes the opaque test, counts as a project constant or is reached"
   -- both root sources are in effect
   unless axConsts.toList.all rs.contains do
     failures := failures.push m!"control: a project constant of a native axiom's term is not reached"
   unless commandConstants.all rs.contains do
     failures := failures.push m!"control: a command constant is not reached"
+  unless commandConstants.all roots.contains do
+    failures := failures.push m!"control: a command constant is not in the root set"
   unless (axAll.toList.all (rootsOf axAll.toArray #[]).contains) &&
       commandConstants.all (rootsOf #[] commandConstants).contains do
     failures := failures.push m!"control: rootsOf drops one of its two sources"

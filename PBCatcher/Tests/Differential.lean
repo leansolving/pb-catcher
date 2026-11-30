@@ -211,8 +211,9 @@ def runExpect (name opbPath proofPath : String) (expected : Option Claim) :
   if c != expected then
     throw (IO.userError s!"{name}: claim {repr c}, expected {repr expected}")
 
-/-- The proof must be rejected by the parser (and so by the runtime entry
-point `proofClaimFast?`), with a message that contains `expectedMsg` if it is
+/-- The proof must be rejected by the parser, by the reference token parser
+`parseVeriPBProofWithRef` and by the runtime entry points `proofClaimFast?` and
+`Fast.checkProofBoolFast`, with a message that contains `expectedMsg` if it is
 given. -/
 def expectParseError (name opbPath proofPath : String)
     (expectedMsg : Option String := none) : IO Unit := do
@@ -231,6 +232,11 @@ def expectParseError (name opbPath proofPath : String)
     if (Fast.proofClaimFast? inst.constrs inst.numVars obj 0 inst.names
         proofStr).isSome then
       throw (IO.userError s!"{name}: proofClaimFast? accepts an unparsable proof")
+    if Fast.checkProofBoolFast inst.constrs inst.numVars obj inst.names proofStr then
+      throw (IO.userError s!"{name}: checkProofBoolFast accepts an unparsable proof")
+    if (PBCatcher.parseVeriPBProofWithRef
+        (PBCatcher.VarTable.ofList inst.names inst.numVars) proofStr).toBool then
+      throw (IO.userError s!"{name}: the reference parser accepts it")
     if let some m := expectedMsg then
       if (e.splitOn m).length < 2 then
         throw (IO.userError s!"{name}: parse error '{e}' does not contain '{m}'")
@@ -252,10 +258,14 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- (VeriPB 3.0.2 also rejects a `%` comment there; cake_pb rejects even an
   -- empty line); anything else is a parse error
   for n in ["trail_footer2", "trail_tokens", "trail_step", "trail_comment",
-      "trail_comment_sameline"] do
+      "trail_comment_sameline", "trail_comment_blank", "trail_pct_eof",
+      "trail_comment_semi", "trail_formfeed"] do
     expectParseError n (d ++ "php21.opb") (d ++ n ++ "_kernel.pbp")
       (some "text after the end of the proof")
-  runExpect "trail_blank" (d ++ "php21.opb") (d ++ "trail_blank_kernel.pbp") (some .unsat)
+  -- accepted: trailing blank lines, CRLF line ends, a comment line before the
+  -- end line, a comment between `proof` and its `;` (VeriPB accepts all four)
+  for n in ["trail_blank", "trail_crlf", "trail_comment_before", "trail_pct_in_endline"] do
+    runExpect n (d ++ "php21.opb") (d ++ n ++ "_kernel.pbp") (some .unsat)
   -- rup (CakePB semantics: one pass over the hints in order, the negated
   -- target only through an explicit `~`, no hints = reject). rup_prop: one
   -- weighted constraint forces three literals at once; accepted forms: hints
