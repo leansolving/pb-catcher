@@ -248,6 +248,14 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- rejected by the parser, not by a step
   expectParseError "fresh_large_x_over" (d ++ "fresh_large_x.opb")
     (d ++ "fresh_large_x_over_kernel.pbp") (some "variable index of 'x39' too large")
+  -- text after the end line: only blanks, tabs and line breaks may follow
+  -- (VeriPB 3.0.2 also rejects a `%` comment there; cake_pb rejects even an
+  -- empty line); anything else is a parse error
+  for n in ["trail_footer2", "trail_tokens", "trail_step", "trail_comment",
+      "trail_comment_sameline"] do
+    expectParseError n (d ++ "php21.opb") (d ++ n ++ "_kernel.pbp")
+      (some "text after the end of the proof")
+  runExpect "trail_blank" (d ++ "php21.opb") (d ++ "trail_blank_kernel.pbp") (some .unsat)
   -- rup (CakePB semantics: one pass over the hints in order, the negated
   -- target only through an explicit `~`, no hints = reject). rup_prop: one
   -- weighted constraint forces three literals at once; accepted forms: hints

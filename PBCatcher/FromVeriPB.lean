@@ -1373,12 +1373,29 @@ def parseTopStep? : ParseM (Option ProofStep) := do
   else
     return none
 
-/-- The trailer `end pseudo-Boolean proof ;`. -/
+/-- Whether the last byte of `s` that is not a blank or a line break is inside a
+`%` comment (a `%` before it on its line). -/
+def commentAtEnd (s : String) : Bool := Id.run do
+  let mut q := s.utf8ByteSize
+  while q > 0 && (isBlankByte (byteAt s (q - 1)) || byteAt s (q - 1) == 10) do
+    q := q - 1
+  -- 10 = line break, 37 = '%'
+  while q > 0 && byteAt s (q - 1) != 10 do
+    if byteAt s (q - 1) == 37 then return true
+    q := q - 1
+  return false
+
+/-- The trailer `end pseudo-Boolean proof ;`, after which only blanks and line
+breaks may follow (VeriPB 3.0.2 also rejects a `%` comment there): no further
+token, and the last text of the input is not in a comment (with no token after
+the trailer, its `;` is the last token of the input). -/
 def parseTrailer : ParseM Unit := do
   expect "end"
   expect "pseudo-Boolean"
   expect "proof"
   expectSemicolon
+  if (← peekAt 0) != "" || commentAtEnd (← get).input then
+    throw "text after the end of the proof"
 
 /-- Read the top-level steps up to `end` (not consumed) with `parseTopStep?`
 and fold `f` over them from `b`; at most `fuel - 1` steps. -/
@@ -1478,7 +1495,8 @@ def parseVeriPBProofWithRef (vt : VarTable) (input : String) :
         maxX := max maxX (i + 1)
   let varBound := maxX + tokens.size
   runProofParser (input.utf8ByteSize + 1)
-    { input := "", bytePos := 0, cur := "", tokens, fromArray := true, pos := 0,
+    -- `input` is read only by the end check of `parseTrailer`
+    { input, bytePos := 0, cur := "", tokens, fromArray := true, pos := 0,
       vars := { vt with numVars := maxX }, varBound }
 
 /-- Parse a proof whose formula has only `x<N>` variables. -/
