@@ -77,7 +77,10 @@ def main (args : List String) : IO UInt32 := do
     if compared == 0 then IO.eprintln "no file was compared with the reference parser"
     return if bad == 0 && compared > 0 then 0 else 1
   | ["fuzz", seed, n, m] =>
-    let c := campaign seed.toNat! n.toNat! m.toNat!
+    let (some seed', some n', some m') := (seed.toNat?, n.toNat?, m.toNat?)
+      | IO.eprintln "usage: fuzz SEED N M (SEED, N and M natural numbers)"
+        return 2
+    let c := campaign seed' n' m'
     for f in c.failures do IO.println s!"FAIL\t{f}"
     IO.println s!"fuzz seed {seed}: {c.roundTrip} round trips, {c.mutOk + c.mutErr} mutations \
       ({c.mutOk} accepted, {c.mutErr} rejected by both), {c.failures.size} failures"

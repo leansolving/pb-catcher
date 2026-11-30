@@ -50,12 +50,17 @@ Native evaluation (`Lean.Meta.nativeEqTrue`, the mechanism of
 `native_decide`) adds the Lean compiler to the trusted code base, the same
 trust model as Lean's built-in `bv_decide` tactic. The produced theorems
 evaluate the fast checker under its own name: the per-use axiom states that
-`Fast.checkProofBoolFast` (or `Fast.checkProofClaimBoolFast`) returns `true`.
-The kernel-checked equality `StepRefine.checkProofBoolFast_eq` (or
-`StepRefine.checkProofClaimBoolFast_eq`) inside the proof term transfers this
-to the verified checker, and `checkProof_sound` (or `checkProofClaim_sound`)
-concludes. Trusted: the compiler, the runtime, the core-library primitives,
-and the parser's `partial` functions, which both checkers share. No
+`Fast.checkProofBoolFast` (or `Fast.checkProofClaimBoolFast`) returns `true`,
+for `veripb_reflect` that `Fast.checkOPBBoolFast` (or
+`Fast.checkOPBClaimBoolFast`) does, which parse the OPB text and then run the
+fast checker. The kernel-checked equality `StepRefine.checkProofBoolFast_eq`
+(or `StepRefine.checkProofClaimBoolFast_eq`) transfers this to the verified
+checker, inside the proof term or, for `veripb_reflect`, inside the proof of
+`Fast.checkOPBBoolFast_sound` (or `Fast.checkOPBClaimBoolFast_sound`), and
+`checkProof_sound` (or `checkProofClaim_sound`) concludes. Trusted: the
+compiler, the runtime and the core-library primitives. The proof parser, which
+both checkers share, is not verified: its `partial` functions are opaque to
+the logic, and soundness holds for every parser output. No
 project-level `@[implemented_by]` remains other than constructor-index
 functions `T.ctorIdx` of the form that Lean generates for inductive types
 (the audit checks each against the generator's terms), and no `@[extern]`; compiled code runs
@@ -717,8 +722,12 @@ def execStepsFuel (fuel : Nat) (state : BoolCheckState)
         | 0 => none
         | n + 1 => delcCheckedStep (execStepsFuel n) state ids substPairs sub
       | .deld ids =>
-        -- `deld` deletes derived constraints only (VeriPB, CakePB); inside
-        -- a core-only subproof every constraint is core
+        -- `deld` deletes derived constraints only (VeriPB, CakePB). The
+        -- `coreOnly` disjunct (inside a core-only subproof every constraint is
+        -- core) decides no verdict any more: `isLStep` and
+        -- `innerStepForbidden` reject `deld` in every subproof before the
+        -- step loop runs it; it is kept so that the definition and its
+        -- proofs stay as they are
         if ids.any state.coreIds.contains ||
             (state.coreOnly && ids.any state.db.contains) then none
         else some { state with
@@ -819,9 +828,12 @@ termination_by (fuel, steps.length)
 
 /-- Main Boolean checker: returns true iff the proof is a valid UNSAT proof
 of `constrs` (logging no value: no `sol`, `soli` or `obji`) with respect to
-`objective` (`[]` for decision instances; the objective only matters for
-solution logging, `obji` and the red objective goal; the offset is fixed at
-0 on this path, which cannot change the verdict). `names` lists the formula's variables that are not
+`objective` (`[]` for decision instances; the objective matters for solution
+logging, `obji`, `eobj`, `obju` and the red objective goal; the offset is fixed
+at 0 on this path, so on a file whose objective has a nonzero constant an
+`eobj` or `obju` step that states the constant is rejected here and accepted
+by `proofClaim?` with the file's offset, and one that leaves the constant out
+is accepted here; the claim `formulaUnsat` does not depend on the objective). `names` lists the formula's variables that are not
 written `x<N>`, with their indices (`PBCatcher.OPBInstance.names`, `[]` when
 all are `x<N>`); the proof parser needs them to resolve such names. The
 checker's variable count is the parser's variable bound `init.varBound`

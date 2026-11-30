@@ -320,8 +320,7 @@ structure ParseState where
   pos : Nat
   vars : VarTable := {}
   allowFresh : Bool := false
-  /-- Every variable index must be below this bound (see
-  `parseVeriPBProofWith`). -/
+  /-- Every variable index must be below this bound (see `parseInit`). -/
   varBound : Nat
 
 /-- Parser monad: Except for errors, State for position. -/
@@ -425,6 +424,8 @@ def resolveVarIdx (name : String) (cx : Option Nat) : ParseM Nat := do
       if !s.allowFresh then
         throw s!"unknown variable '{name}'"
       let i := s.vars.numVars
+      -- unreachable for parser states built by `parseInit`: fresh indices
+      -- start at `maxX`, and each fresh name is a token
       if i ≥ s.varBound then
         throw s!"too many variables (fresh name '{name}')"
       set { s with vars := { names := s.vars.names.insert name i,

@@ -1779,16 +1779,6 @@ theorem insert_getElem?_lt {db : Std.HashMap Nat FConstr} {k id : Nat} (c : FCon
   have : (k == id) = false := beq_eq_false_iff_ne.mpr (by omega)
   simp only [this, Bool.false_eq_true, ite_false]
 
-theorem foldl_erase_getElem?_lt {b id : Nat} (hid : id < b) :
-    ∀ (ids : List Nat) (db : Std.HashMap Nat FConstr), (ids.all fun x => decide (b ≤ x)) = true →
-      (ids.foldl (fun db i => db.erase i) db)[id]? = db[id]?
-  | [], _, _ => rfl
-  | i :: is, db, h => by
-    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at h
-    rw [List.foldl_cons, foldl_erase_getElem?_lt hid is _ h.2, Std.HashMap.getElem?_erase]
-    have : (i == id) = false := beq_eq_false_iff_ne.mpr (by omega)
-    simp only [this, Bool.false_eq_true, ite_false]
-
 theorem all_isLStep_of_forbidden {steps : Array PBCatcher.ProofStep}
     (h : ¬ steps.any innerStepForbidden = true) : steps.toList.all isLStep = true := by
   rw [← Array.any_toList] at h

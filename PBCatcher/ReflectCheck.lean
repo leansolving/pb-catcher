@@ -104,7 +104,10 @@ structure BoolCheckState where
   /-- Inside a core-only subproof (checked `delc`, `obju`): every constraint
   of the database counts as core, so `deld` is rejected (VeriPB adds the
   subproof's derivations to the core, CakePB `insert_fml T`). Parity only;
-  no soundness proof uses it. -/
+  no soundness proof uses it. It decides no verdict any more: `isLStep` and
+  `innerStepForbidden` reject `deld` in every subproof before the step loop
+  runs it; the field is kept so that the definitions and their proofs stay as
+  they are. -/
   coreOnly : Bool := false
   /-- Next available constraint ID -/
   nextId : Nat
@@ -598,7 +601,8 @@ def dbGoalCovered (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
      constrInDB G lookupDb)
 
 /-- Steps allowed inside subproofs (`pbc`, `proofgoal`, scopes, the top level
-of a `red`, `dom` or checked-deletion subproof): CakePB's `lstep`s without
+of a `red`, `dom`, checked-deletion or `obju` subproof, the order proofs of
+`def_order`): CakePB's `lstep`s without
 `deld`. All of them derive implied constraints. `deld` is rejected inside
 every subproof, proof goal and scope, as by VeriPB 3.0.2 (CakePB accepts the
 deletion of an id at or above the subproof's first id). -/

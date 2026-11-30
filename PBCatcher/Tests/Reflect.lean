@@ -474,8 +474,8 @@ veripb_reflect vc6_out_implicit_bad
   "PBCatcher/Tests/data/vc6.opb"
   "PBCatcher/Tests/data/concl/vc6_out_implicit.pbp"
 
--- Inside the core-only `obju` subproof every derived constraint is core:
--- `deld` is rejected (VeriPB and CakePB too).
+-- `deld` inside the `obju` subproof is rejected by `isLStep`, as `deld` in
+-- every subproof (VeriPB and CakePB reject this one too).
 /-- error: VeriPB reflection checker rejected the proof -/
 #guard_msgs in
 veripb_reflect ou3_obju_deld_bad

@@ -1082,9 +1082,12 @@ The fast checker runs it on the database itself and erases afterwards the
 ids the subproof used (`eraseIds`), which restores the database: every id of
 the database is below the id counter (`IndexRefine.IdxInvC.db_lt`), and the
 subproof leaves the constraints with smaller ids unchanged when each of its
-steps passes `frameStep` (`IndexRefine.execFStepsFuel_frame`). A subproof
-with a step that fails `frameStep` (a `deld` of an older id, or any step other
-than `pol`, `rup`, `ia`, `pbc`) runs on a copy as before. -/
+steps passes `frameStep` (`IndexRefine.execFStepsFuel_frame`). Inside a
+subproof a step other than `pol`, `rup`, `ia`, `pbc` is rejected: in a `pbc`
+or `proofgoal` body before the body runs (`innerStepForbidden`), among the
+items of a `red` or `dom` subproof or of a scope when the item is reached (an
+item list with a step that fails the frame test runs on a copy of the
+database until then). -/
 
 /-- Erases the `k` ids `lo, lo + 1, …, lo + k - 1` from `db`. -/
 def eraseIds : Std.HashMap Nat FConstr → Nat → Nat → Std.HashMap Nat FConstr
@@ -1096,6 +1099,7 @@ unchanged: a derivation (`pol`, `rup`, `ia`, or a `pbc`, which restores the
 database itself) or a `deld` of ids from `b` on. -/
 def frameStep (b : Nat) : PBCatcher.ProofStep → Bool
   | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ => true
+  -- no accepted certificate reaches this arm: `deld` in a subproof is rejected
   | .deld ids => ids.all fun id => decide (b ≤ id)
   | _ => false
 
@@ -1968,6 +1972,10 @@ def execFStepsFuel (fuel : Nat) (state : FBoolCheckState)
         | 0 => none
         | n + 1 => delcCheckedFStep (execFStepsFuel n) state ids substPairs sub
       | .deld ids =>
+        -- the `coreOnly` disjunct decides no verdict any more: `isLStep` and
+        -- `innerStepForbidden` reject `deld` in every subproof before the
+        -- step loop runs it; it is kept so that the definition and its
+        -- proofs stay as they are
         if ids.any state.coreIds.contains ||
             (state.coreOnly && ids.any state.db.contains) then none
         else some { state with

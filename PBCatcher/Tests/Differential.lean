@@ -212,8 +212,10 @@ def runExpect (name opbPath proofPath : String) (expected : Option Claim) :
     throw (IO.userError s!"{name}: claim {repr c}, expected {repr expected}")
 
 /-- The proof must be rejected by the parser (and so by the runtime entry
-point `proofClaimFast?`). -/
-def expectParseError (name opbPath proofPath : String) : IO Unit := do
+point `proofClaimFast?`), with a message that contains `expectedMsg` if it is
+given. -/
+def expectParseError (name opbPath proofPath : String)
+    (expectedMsg : Option String := none) : IO Unit := do
   let opbStr ← IO.FS.readFile opbPath
   let proofStr ← IO.FS.readFile proofPath
   let inst ← match PBCatcher.parseOPBNamed opbStr with
@@ -229,6 +231,9 @@ def expectParseError (name opbPath proofPath : String) : IO Unit := do
     if (Fast.proofClaimFast? inst.constrs inst.numVars obj 0 inst.names
         proofStr).isSome then
       throw (IO.userError s!"{name}: proofClaimFast? accepts an unparsable proof")
+    if let some m := expectedMsg then
+      if (e.splitOn m).length < 2 then
+        throw (IO.userError s!"{name}: parse error '{e}' does not contain '{m}'")
     IO.println s!"{name}: parse error as expected: {e}"
 
 end PBCatcher.Tests.Differential
@@ -242,7 +247,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- `x39` at the parser's index bound (Tests/Reflect.lean, fresh_large_x_over_bad):
   -- rejected by the parser, not by a step
   expectParseError "fresh_large_x_over" (d ++ "fresh_large_x.opb")
-    (d ++ "fresh_large_x_over_kernel.pbp")
+    (d ++ "fresh_large_x_over_kernel.pbp") (some "variable index of 'x39' too large")
   -- rup (CakePB semantics: one pass over the hints in order, the negated
   -- target only through an explicit `~`, no hints = reject). rup_prop: one
   -- weighted constraint forces three literals at once; accepted forms: hints
@@ -600,7 +605,8 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       ("concl/ou3.opb", "ou3_obju_wrongobj", 8), ("concl/ou3.opb", "ou3_eobj_bad", 9),
       ("concl/ou3.opb", "ou3_obju_noncore", 7), ("concl/nobj3.opb", "nobj3_obji", 1),
       ("concl/nobj3.opb", "nobj3_eobj", 1),
-      -- `deld` of a constraint derived inside the core-only subproof
+      -- `deld` of a constraint derived inside the core-only subproof,
+      -- rejected by `isLStep` (no `deld` in any subproof)
       ("concl/ou3.opb", "ou3_obju_deld", 8)] do
     runOne n (d ++ o) (cd ++ n ++ ".pbp") (expectReject := some k)
   -- a wrong value after a logged solution is rejected at the soli step
@@ -926,7 +932,9 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   -- `deld` inside a subproof, proof goal or scope is rejected, as by VeriPB
   -- 3.0.2 (which refuses it at parse time); cake_pb rejects a deletion below
-  -- the subproof's first id and accepts one at or above it. Each certificate
+  -- the subproof's first id and accepts one at or above it, except in the
+  -- proofs of `def_order`, where it also accepts a deletion below the proof
+  -- goal's first id, premises included (trans_pg_deld). Each certificate
   -- below is rejected at the top-level step that contains the `deld`.
   -- The first group deletes an older id: `pbc` (u_pbc_old_deld),
   -- `checkFRedundance` (u_red_old_deld), a proof goal of `processFRedItems`
@@ -935,36 +943,41 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- (red_ord_pg_old_deld), `processFScopedItems` (dom_scope_old_deld),
   -- `checkFDominance` (dom_top_old_deld) and `checkFRedOrder`
   -- (red_ord_old_deld); u_pbc_own_deld deletes an id of its own subproof.
-  -- Each `_neg` twin uses the deleted id after the deletion, in the same
-  -- subproof, proof goal or scope; it is rejected at the same step. The
-  -- `_after_neg` twins (an id derived in the subproof used after the
-  -- subproof's end) are now rejected at the subproof step, by its `deld`, so
-  -- they duplicate u_pbc_old_deld and u_red_old_deld.
+  -- The seven `_neg` twins (the deleted id used after the deletion, in the
+  -- same subproof, proof goal or scope) and the two `_after_neg` twins (an id
+  -- derived in the subproof used after the subproof's end) now duplicate
+  -- their base fixtures: they are rejected at the same step by the same
+  -- `deld`, and a use after a deletion inside a subproof is no longer
+  -- reachable. Their runs are kept.
   -- The second group (fixtures from the `deld` evaluation of 2026-11-30):
   -- a `deld` of the outer subproof's id in a nested `pbc`
-  -- (pbc_nested_outer_deld), of the `red` level's id in a proof goal
-  -- (red_pg_redlevel_deld), of the negated constraint `¬C` of a `red`
-  -- (red_negC_deld; cake_pb accepts), of the `dom` level's id in a scope
+  -- (u_pbc_nested_outer_deld), of the `red` level's id in a proof goal
+  -- (u_red_pg_redlevel_deld), of the negated constraint `¬C` of a `red`
+  -- (u_red_negc_deld; cake_pb accepts), of the `dom` level's id in a scope
   -- (dom_scope_domlevel_deld) and of the scope level's id in a proof goal of
   -- a scope (dom_pg_in_scope_deld), of an older id in a checked deletion's
   -- subproof (delc_sub_old_deld), and in a transitivity proof goal of
   -- `def_order` (trans_pg_deld; cake_pb accepts). Each `_nodel` twin is the
-  -- same certificate without the `deld`, accepted by both checkers, VeriPB
-  -- 3.0.2 and cake_pb.
+  -- same certificate without the `deld` line, accepted by both checkers,
+  -- VeriPB 3.0.2 and cake_pb (u_pbc_nodel and u_red_nodel differ in more).
   let fd := "PBCatcher/Tests/data/frame/"
   let d := "PBCatcher/Tests/data/"
   for n in ["u_pbc_old_deld", "u_red_old_deld", "u_red_pg_old_deld", "u_pbc_own_deld",
       "u_pbc_old_deld_neg", "u_red_old_deld_neg",
       "u_pbc_old_deld_after_neg", "u_red_old_deld_after_neg"] do
     runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 2)
-  for (o, n) in [("dom/sym4", "dom_pg_old_deld"), ("dom/sym4", "dom_scope_old_deld"),
-      ("dom/sym4", "dom_top_old_deld"), ("order/ord4", "red_ord_old_deld"),
-      ("order/red3", "red_ord_pg_old_deld")] do
-    runOne n (d ++ o ++ ".opb") (fd ++ n ++ ".pbp") (expectReject := some 4)
-    runOne (n ++ "_neg") (d ++ o ++ ".opb") (fd ++ n ++ "_neg.pbp") (expectReject := some 4)
-  for n in ["pbc_nested_outer_deld", "red_pg_redlevel_deld", "red_negC_deld"] do
+  for (o, n) in [("dom/sym4", "dom_pg_old"), ("dom/sym4", "dom_scope_old"),
+      ("dom/sym4", "dom_top_old"), ("order/ord4", "red_ord_old"),
+      ("order/red3", "red_ord_pg_old")] do
+    runOne (n ++ "_deld") (d ++ o ++ ".opb") (fd ++ n ++ "_deld.pbp") (expectReject := some 4)
+    runOne (n ++ "_deld_neg") (d ++ o ++ ".opb") (fd ++ n ++ "_deld_neg.pbp")
+      (expectReject := some 4)
+    runExpect (n ++ "_nodel") (d ++ o ++ ".opb") (fd ++ n ++ "_nodel.pbp") none
+  for n in ["u_pbc_nested_outer_deld", "u_red_pg_redlevel_deld", "u_red_negc_deld"] do
     runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 2)
-  runExpect "pbc_nested_nodel" (fd ++ "f3.opb") (fd ++ "pbc_nested_nodel.pbp") (some .unsat)
+  for n in ["u_pbc_nested_nodel", "u_red_pg_redlevel_nodel", "u_red_negc_nodel",
+      "u_red_pg_old_nodel", "u_red_old_nodel"] do
+    runExpect n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (some .unsat)
   for n in ["dom_scope_domlevel", "dom_pg_in_scope"] do
     runOne (n ++ "_deld") (d ++ "dom/sym4.opb") (fd ++ n ++ "_deld.pbp") (expectReject := some 4)
     runOne (n ++ "_nodel") (d ++ "dom/sym4.opb") (fd ++ n ++ "_nodel.pbp")

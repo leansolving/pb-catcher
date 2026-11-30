@@ -30,7 +30,8 @@ Per instance one line `RESULT<TAB>name<TAB>outcome<TAB>steps<TAB>compared<TAB>ms
 - `MISMATCH`: any difference (`detail` gives the step and both verdicts);
 - `PARSE_OPB`, `PARSE_PROOF`: the instance or the proof does not parse (both
   loops consume the same parsed step list, so nothing is compared); a proof
-  that the parser rejects and `proofClaimFast?` accepts is a `MISMATCH`.
+  that the parser rejects and for which `proofClaimFast?` gives a claim is a
+  `MISMATCH`.
 `steps` is the number of top-level proof steps, `compared` the number of
 steps whose verdicts were compared. Subproof steps (inside `pbc`, `red`,
 `dom`, ...) are part of their top-level step. Exit code 1 iff any MISMATCH

@@ -9,12 +9,15 @@ library loaded (`.so` in place of `.dylib` on Linux):
 
 Without `--load-dynlib` the checker runs in the interpreter; the checks are the same.
 
-Property under test: R checks the compiled path of the six checker entry
-points and of the terms that the application commands evaluate natively; N uses one UNSAT certificate (`php21`), S that certificate and one
-BOUNDS pair (`vc6`).
-For these, a user file cannot obtain two native-evaluation results that
-contradict each other, a theorem of `veripb_reflect` states the OPB text that
-was checked, and user shadowing does not change a statement that
+Property under test: R follows the compiled-code dependencies (stored values,
+`@[csimp]` replacements, `@[implemented_by]` targets, `_unsafe_rec`
+implementations) of the six checker entry points and of the terms that the
+application commands evaluate natively, as the registered theorems instantiate
+them, and checks every project `opaque`; N uses one UNSAT certificate
+(`php21`), S that certificate and one BOUNDS pair (`vc6`).
+For these inputs, native evaluation refuses the contradicting evaluations
+listed under N, a theorem of `veripb_reflect` states the OPB text that was
+checked, and the user shadows listed under S do not change a statement that
 `veripb_reflect` generates. The file is not imported by the project, so its
 `native_decide` axioms do not reach `scripts/Axioms.lean`. A failed check fails
 the run with a nonzero exit code.
@@ -22,13 +25,17 @@ the run with a nonzero exit code.
 * R (reachability): the roots are the six checker entry points
   (`Fast.checkOPBBoolFast`, `Fast.checkOPBClaimBoolFast`, `Fast.checkProofBoolFast`,
   `Fast.checkProofClaimBoolFast`, `checkProofBool`, `checkProofClaimBool`), every
-  project constant in the evaluated term `e` of a project native axiom `e = true`
-  of the environment of `import PBCatcher` (an axiom with a `_native` name
-  component; the encoders, variable counts, objectives and instances that the
-  application commands pass), and `commandConstants`, the constants that the
+  constant (core included) in the evaluated term `e` of a project native axiom
+  `e = true` of the environment of `import PBCatcher` (an axiom with a `_native`
+  name component; the encoders, variable counts, objectives and instances that
+  the application commands pass), that is, the terms as instantiated by the
+  registered theorems, and `commandConstants`, the fixed constants that the
   `*_reflect` commands of the nine application modules pass to native evaluation
-  (read from their sources; the list covers commands that no registered theorem
-  uses). From the roots the compiled-code dependencies (definition values,
+  (read from their sources). Every command constant occurs in a native axiom
+  today, so the hand-written list currently adds no root; it is kept for
+  commands without a registered theorem. A user term passed to an application
+  command can contain any project constant; the project-wide check below covers
+  that case for opaque constants. From the roots the compiled-code dependencies (definition values,
   `@[csimp]` replacements, `@[implemented_by]` targets, `_unsafe_rec`
   implementations) are followed. A
   reached project constant fails the run if it is an `opaque` other than a
@@ -44,7 +51,10 @@ the run with a nonzero exit code.
   test checks the `ctorIdx` pairs by name only; their exact shape is checked by
   `scripts/Axioms.lean`, which this test relies on. The reached set, core
   included, must not contain `unsafeBaseIO`, `unsafeIO` or `unsafeEIO`.
-  A native axiom of another type than `e = true` fails the run.
+  A native axiom of another type than `e = true` fails the run (this check has
+  no fixture). Independently of the roots, every project `opaque` of the
+  environment must be made by `partial def` (an opaque constant with a
+  `partial` `_unsafe_rec` implementation).
   Controls: at least one project native axiom is found and the project constant
   `IndependentSet.encode` occurs in the term of one; the encoder's dependency
   `IndependentSet.mkEdgeConstrs` is reached; `parseStep` is reached as an opaque
@@ -52,6 +62,12 @@ the run with a nonzero exit code.
   (`parseSubproof._unsafe_rec`, the `@[csimp]` target `Sat.PB.evalSumTR`, which
   is reached only through its rule, and an `@[implemented_by]` target); the type
   test flags the project constant `Tests.FastConstr.runWeakEdge` (type `IO`).
+  Both root sources are in effect: every project constant of the axioms' terms
+  and every command constant is reached, `rootsOf` keeps each source when the
+  other is empty, and `IndependentSet.paley`, which occurs only in the axioms'
+  terms, is reached and is not reached from the entry points and the command
+  constants alone. The project-wide opaque check sees the `partial`
+  `PBCatcher.Reflect.pbcDepth` and passes it.
 * N (native evaluation, data `PBCatcher/Tests/data/php21.opb` and
   `php21_kernel.pbp`): five evaluations are proved, `n1`-`n5`, and the four
   contradicting ones are refused: `checkOPBBoolFast = true` (`n1`; `= false`
@@ -212,36 +228,68 @@ def isCtorIdxImpl (c : Name) : Bool :=
   | _ => false
 
 /-- The project native axioms of the environment, the project constants in the
-evaluated terms `e` of their types `e = true`, and the native axioms whose type
-has another form. -/
-def nativeAxiomRoots (env : Environment) : Array Name × NameSet × Array Name :=
-  env.constants.fold (init := (#[], {}, #[])) fun (axs, cs, bad) n ci =>
+evaluated terms `e` of their types `e = true`, all constants (core included) in
+these terms, and the native axioms whose type has another form. -/
+def nativeAxiomRoots (env : Environment) :
+    Array Name × NameSet × NameSet × Array Name :=
+  env.constants.fold (init := (#[], {}, {}, #[])) fun (axs, cs, all, bad) n ci =>
     match ci with
     | .axiomInfo a =>
       if isNativeAxiomName n && isProjectConst env n then
         match a.type.eq? with
         | some (.const ``Bool [], e, .const ``Bool.true []) =>
-          let cs := e.getUsedConstants.foldl (init := cs) fun s c =>
+          let used := e.getUsedConstants
+          let cs := used.foldl (init := cs) fun s c =>
             if isProjectConst env c then s.insert c else s
-          (axs.push n, cs, bad)
-        | _ => (axs.push n, cs, bad.push n)
-      else (axs, cs, bad)
-    | _ => (axs, cs, bad)
+          let all := used.foldl (init := all) fun s c => s.insert c
+          (axs.push n, cs, all, bad)
+        | _ => (axs.push n, cs, all, bad.push n)
+      else (axs, cs, all, bad)
+    | _ => (axs, cs, all, bad)
+
+/-- The roots of R: the entry points, the constants of the native axioms' terms
+(`axConsts`) and the command constants (`cmd`), without repetitions. -/
+def rootsOf (axConsts cmd : Array Name) : Array Name :=
+  (entryPoints ++ axConsts ++ cmd).foldl (init := #[])
+    fun acc c => if acc.contains c then acc else acc.push c
 
 run_cmd do
   let env ← getEnv
   for r in entryPoints ++ commandConstants do
     unless env.contains r do throwError m!"native consistency R: root {r} missing"
-  let (nativeAxs, axConsts, badAxs) := nativeAxiomRoots env
+  let (nativeAxs, axConsts, axAll, badAxs) := nativeAxiomRoots env
   unless badAxs.isEmpty do
     throwError m!"native consistency R: native axioms whose type is not `e = true`: {badAxs}"
-  -- roots: the entry points, the project constants of the native axioms' terms,
-  -- and the command constants
-  let roots := (entryPoints ++ axConsts.toArray ++ commandConstants).foldl (init := #[])
-    fun acc c => if acc.contains c then acc else acc.push c
+  -- roots: the entry points, every constant of the native axioms' terms, and the
+  -- command constants
+  let roots := rootsOf axAll.toArray commandConstants
   let extraCmd := commandConstants.filter (!axConsts.contains ·)
   let rs := reach env roots
   let mut failures : Array MessageData := #[]
+  -- every project opaque constant of the environment is made by `partial def`
+  -- (a user term passed to an application command can contain any of them)
+  let mut nOpaque : Nat := 0
+  let mut seenPbcDepth := false
+  for (c, ci) in env.constants.toList do
+    unless isProjectConst env c do continue
+    if let .opaqueInfo _ := ci then
+      nOpaque := nOpaque + 1
+      if c == ``PBCatcher.Reflect.pbcDepth then seenPbcDepth := isPartialOpaque env c
+      unless isPartialOpaque env c do
+        failures := failures.push m!"{c}: project opaque constant not made by partial def"
+  unless seenPbcDepth do
+    failures := failures.push m!"control: the opaque check does not see and pass PBCatcher.Reflect.pbcDepth"
+  -- both root sources are in effect
+  unless axConsts.toList.all rs.contains do
+    failures := failures.push m!"control: a project constant of a native axiom's term is not reached"
+  unless commandConstants.all rs.contains do
+    failures := failures.push m!"control: a command constant is not reached"
+  unless (axAll.toList.all (rootsOf axAll.toArray #[]).contains) &&
+      commandConstants.all (rootsOf #[] commandConstants).contains do
+    failures := failures.push m!"control: rootsOf drops one of its two sources"
+  unless rs.contains ``IndependentSet.paley &&
+      !(reach env (rootsOf #[] commandConstants)).contains ``IndependentSet.paley do
+    failures := failures.push m!"control: IndependentSet.paley is not reached through the axioms' terms alone"
   let mut nProj : Nat := 0
   let mut opaques : Array Name := #[]
   -- allowed parsers reached, directly or through their `_unsafe_rec` name
@@ -308,7 +356,7 @@ run_cmd do
   | none => failures := failures.push m!"control: Tests.FastConstr.runWeakEdge not found"
   unless failures.isEmpty do
     throwError m!"native consistency R failed:\n{MessageData.joinSep failures.toList "\n"}"
-  logInfo m!"native consistency R: {nativeAxs.size} project native axioms, {axConsts.size} project constants in their evaluated terms, {extraCmd.size} command constants in no native axiom ({extraCmd}); {roots.size} roots ({entryPoints.size} entry points included); {rs.size} constants reachable, {nProj} of the project; allowed partial parsers reached (directly or as _unsafe_rec): {parsers}; no other project opaque, implemented_by (except T.ctorIdx), extern, unsafe or effect-typed constant; no unsafeBaseIO/unsafeIO/unsafeEIO"
+  logInfo m!"native consistency R: {nativeAxs.size} project native axioms, {axConsts.size} project constants ({axAll.size} constants in all) in their evaluated terms, {commandConstants.size} command constants, {extraCmd.size} of them in no native axiom ({extraCmd}); {roots.size} roots ({entryPoints.size} entry points included); {nOpaque} project opaque constants, all made by partial def; {rs.size} constants reachable, {nProj} of the project; allowed partial parsers reached (directly or as _unsafe_rec): {parsers}; no other project opaque, implemented_by (except T.ctorIdx), extern, unsafe or effect-typed constant; no unsafeBaseIO/unsafeIO/unsafeEIO"
 
 /-! ### Test data: the texts of the data files as string literals -/
 
