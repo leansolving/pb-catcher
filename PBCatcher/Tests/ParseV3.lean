@@ -229,11 +229,17 @@ open PBCatcher PBCatcher.Tests.ParseV3 in
   | .ok p =>
     if p.numVars != 12 then throw (IO.userError s!"sol x10 aa bb: {p.numVars} variables")
   | .error e => throw (IO.userError s!"sol x10 aa bb: {e}")
+  -- 15 tokens: `x15` (index 14) fits, and the fresh `aa` gets index 15, below
+  -- the bound (one above the largest `x<N>` index plus the token count)
+  match parseProof "sol x15 aa ;\n" with
+  | .ok p =>
+    if p.numVars != 16 then throw (IO.userError s!"sol x15 aa: {p.numVars} variables")
+  | .error e => throw (IO.userError s!"sol x15 aa: {e}")
   -- malformed proofs are rejected
   for (what, body) in [
       ("huge variable index", "pol 1 x99999999999 + ;\n"),
-      -- 15 tokens: `x15` (index 14) fits, the fresh `aa` would get index 15
-      ("fresh name beyond the bound", "sol x15 aa ;\n"),
+      -- 15 tokens: `x16` (index 15) is at the formula's count 0 plus the token count
+      ("variable index at the bound", "sol x16 aa ;\n"),
       ("digit separator in an ID", "pol 1_0 1 + ;\n"),
       ("digit separator in a rup hint", "rup 1 x1 >= 1 : 1_0 ;\n"),
       ("double sign", "rup +-3 x1 >= 1 : ;\n")] do

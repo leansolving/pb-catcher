@@ -825,7 +825,8 @@ solution logging, `obji` and the red objective goal; the offset is fixed at
 written `x<N>`, with their indices (`PBCatcher.OPBInstance.names`, `[]` when
 all are `x<N>`); the proof parser needs them to resolve such names. The
 checker's variable count is the parser's variable bound `init.varBound`
-(`parseInit`: the formula's count plus the number of tokens of the proof),
+(`parseInit`: the larger of the formula's variable count and one above the
+largest `x<N>` index of the proof, plus the number of tokens of the proof),
 known before the first step is parsed; every variable index of the proof,
 including the fresh (extension) variables it introduces, is below it. The fuel of
 the step loop (the nesting depth of subproofs it can enter) is the byte

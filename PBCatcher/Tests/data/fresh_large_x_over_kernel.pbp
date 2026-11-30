@@ -1,0 +1,8 @@
+pseudo-Boolean proof version 3.0
+f 2 ;
+red 1 x39 >= 1 : x39 -> 1 : subproof
+qed ;
+pol 1 2 + ;
+output NONE ;
+conclusion UNSAT : 5 ;
+end pseudo-Boolean proof ;

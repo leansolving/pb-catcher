@@ -1425,18 +1425,21 @@ def parseInit (vt : VarTable) (input : String) : Except String ParseState := do
   -- Fresh names get indices above every `x<N>` of the proof, so that a name
   -- declared early never takes the index of an `x<N>` that appears later.
   -- A proof cannot introduce more variables than it has tokens, so every
-  -- index must be below `vt.numVars + count` (`count` tokens); a larger
+  -- `x<N>` index must be below `vt.numVars + count` (`count` tokens); a larger
   -- `x<N>` would only make the checker allocate arrays of that size.
+  -- The bound is `maxX + count`: fresh names start at `maxX`, and each one is
+  -- at least one token, so every fresh name fits.
   -- `proofTokenStats` counts the tokens and finds the largest `x<N>` index
   -- without building the tokens.
   let (count, maxI) := proofTokenStats input
-  let varBound := vt.numVars + count
+  let idxBound := vt.numVars + count
   let mut maxX := vt.numVars
   if let some i := maxI then
-    if i ≥ varBound then
-      throw s!"variable index of '{firstXTokenAbove input varBound}' too large \
+    if i ≥ idxBound then
+      throw s!"variable index of '{firstXTokenAbove input idxBound}' too large \
         (the proof has {count} tokens)"
     maxX := max maxX (i + 1)
+  let varBound := maxX + count
   let n := input.utf8ByteSize
   let a := tokenStart input n 0
   let b := if a < n then tokenStop input n a else n
@@ -1462,16 +1465,17 @@ array (with the same proof driver `runProofParser`).
 def parseVeriPBProofWithRef (vt : VarTable) (input : String) :
     Except String VeriPBProof := do
   let tokens := tokenize input
-  let varBound := vt.numVars + tokens.size
+  let idxBound := vt.numVars + tokens.size
   let mut maxX := vt.numVars
   for t in tokens do
     -- 126 = '~', 120 = 'x'
     let off := if byteAt t 0 == 126 then 1 else 0
     if byteAt t off == 120 then
       if let some i := canonXIndexAt? t off then
-        if i ≥ varBound then
+        if i ≥ idxBound then
           throw s!"variable index of '{t}' too large (the proof has {tokens.size} tokens)"
         maxX := max maxX (i + 1)
+  let varBound := maxX + tokens.size
   runProofParser (input.utf8ByteSize + 1)
     { input := "", bytePos := 0, cur := "", tokens, fromArray := true, pos := 0,
       vars := { vt with numVars := maxX }, varBound }

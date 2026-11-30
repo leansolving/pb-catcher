@@ -105,6 +105,28 @@ veripb_reflect red_fresh_last_reflect
   "PBCatcher/Tests/data/red_fresh_last.opb"
   "PBCatcher/Tests/data/red_fresh_last_kernel.pbp"
 
+-- A large `x<N>` (`x51`, index 50, below the formula's count 1 plus the 50
+-- tokens of the proof) and a fresh named variable (`ext`), in both orders:
+-- the fresh name gets index 51, which is below the parser's bound (one above
+-- the largest `x<N>` index plus the number of tokens), so both are accepted
+-- (VeriPB and CakePB too).
+veripb_reflect fresh_large_x_xfirst_reflect
+  "PBCatcher/Tests/data/fresh_large_x.opb"
+  "PBCatcher/Tests/data/fresh_large_x_xfirst_kernel.pbp"
+
+veripb_reflect fresh_large_x_namefirst_reflect
+  "PBCatcher/Tests/data/fresh_large_x.opb"
+  "PBCatcher/Tests/data/fresh_large_x_namefirst_kernel.pbp"
+
+-- `x39` (index 38) is at or above the formula's count 1 plus the 37
+-- tokens of the proof: rejected by the parser's index check (VeriPB and
+-- CakePB accept it).
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect fresh_large_x_over_bad
+  "PBCatcher/Tests/data/fresh_large_x.opb"
+  "PBCatcher/Tests/data/fresh_large_x_over_kernel.pbp"
+
 -- PHP(3,2): pigeonhole principle with symmetry-breaking via red rule.
 -- Proof uses red to add x1≥1 (WLOG pigeon 1 goes to hole 1) with a cyclic
 -- substitution (x1↔x3↔x5, x2↔x4↔x6), then derives contradiction via pol.
