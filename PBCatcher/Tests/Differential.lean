@@ -895,10 +895,10 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 Fixtures in `Tests/data/frame`. On `f3.opb`, a `pbc` and a `red` whose
 subproofs derive and use constraints but delete none (the live path of
 `execFStepsFuel` and `checkFRedundance`, restored by `eraseIds`); both
-checkers, VeriPB 3.0.2 and CakePB accept. The copy fallbacks run only for a
-`deld` of an id older than the subproof, which VeriPB 3.0.2 rejects in any
-subproof and CakePB rejects below the subproof's first id; their fixtures
-follow in the next block. On `h3.opb` (2,000,000 variables, hints over
+checkers, VeriPB 3.0.2 and CakePB accept. The copy fallbacks ran for a
+`deld` of an id older than the subproof; `deld` inside a subproof is now
+rejected (as by VeriPB 3.0.2; CakePB rejects it below the subproof's first
+id), and those fixtures follow in the next block as rejected ones. On `h3.opb` (2,000,000 variables, hints over
 `x1048577` and `x2000000`) every `rup` step takes the hash-map assignment
 (`rupDense` false, `rupConflictH`): `hu3` and `hu3c` are accepted (also by
 VeriPB and CakePB); `hu3r` (hints reversed, accepted by VeriPB, rejected by
@@ -916,33 +916,53 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
-  -- These certificates contain a `deld` of an older id inside a subproof.
-  -- VeriPB 3.0.2 refuses `deld` in a subproof at parse time, and cake_pb
-  -- rejects a deletion below the subproof's first id. pb-catcher accepts
-  -- them (both of its checkers agree). They are here because they are the
-  -- only inputs that reach the copying fallbacks of the fast checker: `pbc`
-  -- (u_pbc_old_deld), `checkFRedundance` (u_red_old_deld), a proof goal of
-  -- `processFRedItems` (u_red_pg_old_deld), a strict proof goal of
-  -- `processFGoalItems` (dom_pg_old_deld), a proof goal of `processFGoalItems`
-  -- under an order (red_ord_pg_old_deld), `processFScopedItems`
-  -- (dom_scope_old_deld), `checkFDominance` (dom_top_old_deld) and
-  -- `checkFRedOrder` (red_ord_old_deld). Each `_neg` twin uses the deleted
-  -- id after the deletion, in the same subproof, proof goal or scope, and is
-  -- rejected; with its `deld` removed it is accepted, so the rejection depends
-  -- on the deletion. The `_after_neg` twins use an id derived in the subproof
-  -- after the subproof's end, where it is absent, and are rejected.
-  -- u_pbc_own_deld deletes an id of its own subproof (live path).
+  -- `deld` inside a subproof, proof goal or scope is rejected, as by VeriPB
+  -- 3.0.2 (which refuses it at parse time); cake_pb rejects a deletion below
+  -- the subproof's first id and accepts one at or above it. Each certificate
+  -- below is rejected at the top-level step that contains the `deld`.
+  -- The first group deletes an older id: `pbc` (u_pbc_old_deld),
+  -- `checkFRedundance` (u_red_old_deld), a proof goal of `processFRedItems`
+  -- (u_red_pg_old_deld), a strict proof goal of `processFGoalItems`
+  -- (dom_pg_old_deld), a proof goal of `processFGoalItems` under an order
+  -- (red_ord_pg_old_deld), `processFScopedItems` (dom_scope_old_deld),
+  -- `checkFDominance` (dom_top_old_deld) and `checkFRedOrder`
+  -- (red_ord_old_deld); u_pbc_own_deld deletes an id of its own subproof.
+  -- Each `_neg` twin uses the deleted id after the deletion, in the same
+  -- subproof, proof goal or scope; it is rejected at the same step. The
+  -- `_after_neg` twins (an id derived in the subproof used after the
+  -- subproof's end) are now rejected at the subproof step, by its `deld`, so
+  -- they duplicate u_pbc_old_deld and u_red_old_deld.
+  -- The second group (fixtures from the `deld` evaluation of 2026-11-30):
+  -- a `deld` of the outer subproof's id in a nested `pbc`
+  -- (pbc_nested_outer_deld), of the `red` level's id in a proof goal
+  -- (red_pg_redlevel_deld), of the negated constraint `¬C` of a `red`
+  -- (red_negC_deld; cake_pb accepts), of the `dom` level's id in a scope
+  -- (dom_scope_domlevel_deld) and of the scope level's id in a proof goal of
+  -- a scope (dom_pg_in_scope_deld), of an older id in a checked deletion's
+  -- subproof (delc_sub_old_deld), and in a transitivity proof goal of
+  -- `def_order` (trans_pg_deld; cake_pb accepts). Each `_nodel` twin is the
+  -- same certificate without the `deld`, accepted by both checkers, VeriPB
+  -- 3.0.2 and cake_pb.
   let fd := "PBCatcher/Tests/data/frame/"
   let d := "PBCatcher/Tests/data/"
-  for n in ["u_pbc_old_deld", "u_red_old_deld", "u_red_pg_old_deld", "u_pbc_own_deld"] do
-    runExpect n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (some .unsat)
-  for n in ["u_pbc_old_deld_neg", "u_red_old_deld_neg"] do
+  for n in ["u_pbc_old_deld", "u_red_old_deld", "u_red_pg_old_deld", "u_pbc_own_deld",
+      "u_pbc_old_deld_neg", "u_red_old_deld_neg",
+      "u_pbc_old_deld_after_neg", "u_red_old_deld_after_neg"] do
     runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 2)
-  for n in ["u_pbc_old_deld_after_neg", "u_red_old_deld_after_neg"] do
-    runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 3)
-  -- conclusion NONE: every step accepted, identical databases after every step
   for (o, n) in [("dom/sym4", "dom_pg_old_deld"), ("dom/sym4", "dom_scope_old_deld"),
       ("dom/sym4", "dom_top_old_deld"), ("order/ord4", "red_ord_old_deld"),
       ("order/red3", "red_ord_pg_old_deld")] do
-    runOne n (d ++ o ++ ".opb") (fd ++ n ++ ".pbp")
+    runOne n (d ++ o ++ ".opb") (fd ++ n ++ ".pbp") (expectReject := some 4)
     runOne (n ++ "_neg") (d ++ o ++ ".opb") (fd ++ n ++ "_neg.pbp") (expectReject := some 4)
+  for n in ["pbc_nested_outer_deld", "red_pg_redlevel_deld", "red_negC_deld"] do
+    runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 2)
+  runExpect "pbc_nested_nodel" (fd ++ "f3.opb") (fd ++ "pbc_nested_nodel.pbp") (some .unsat)
+  for n in ["dom_scope_domlevel", "dom_pg_in_scope"] do
+    runOne (n ++ "_deld") (d ++ "dom/sym4.opb") (fd ++ n ++ "_deld.pbp") (expectReject := some 4)
+    runOne (n ++ "_nodel") (d ++ "dom/sym4.opb") (fd ++ n ++ "_nodel.pbp")
+  runOne "delc_sub_old_deld" (d ++ "t3/base4.opb") (fd ++ "delc_sub_old_deld.pbp")
+    (expectReject := some 4)
+  runOne "delc_sub_nodel" (d ++ "t3/base4.opb") (fd ++ "delc_sub_nodel.pbp")
+  runOne "trans_pg_deld" (d ++ "order/ord4.opb") (fd ++ "trans_pg_deld.pbp")
+    (expectReject := some 1)
+  runOne "trans_pg_nodel" (d ++ "order/ord4.opb") (fd ++ "trans_pg_nodel.pbp")

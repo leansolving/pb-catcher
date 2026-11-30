@@ -1,0 +1,13 @@
+pseudo-Boolean proof version 3.0
+f 3;
+pol 1;
+red 1 x4 >= 1 : x4 -> 1 : subproof
+pol 4;
+proofgoal #1
+deld 6;
+qed : 7;
+qed;
+pol 4 2 + 3 +;
+output NONE;
+conclusion UNSAT : 9;
+end pseudo-Boolean proof;

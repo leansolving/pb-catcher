@@ -1863,15 +1863,6 @@ theorem execFStepsFuel_frame : ∀ (fuel : Nat) (s : FBoolCheckState)
             | (simp only [Option.some.injEq] at hs1
                subst hs1
                exact ⟨Nat.le_succ _, fun b hb _ id hid => insert_getElem?_lt _ (by omega)⟩)
-        case deld ids =>
-          dsimp only at hs1
-          split at hs1
-          · simp at hs1
-          · simp only [Option.some.injEq] at hs1
-            subst hs1
-            refine ⟨Nat.le_refl _, fun b _ hfs id hid => ?_⟩
-            simp only [frameStep] at hfs
-            exact foldl_erase_getElem?_lt hid ids _ hfs
         case pbc constr innerSteps resultId =>
           dsimp only at hs1
           split at hs1
@@ -2161,14 +2152,6 @@ theorem execFStepsFuel_dbLt : ∀ (fuel : Nat) (s : FBoolCheckState)
           | (simp only [Option.some.injEq] at hs1
              subst hs1
              exact hs.insert_at (Nat.le_refl _) _)
-      case deld ids =>
-        dsimp only at hs1
-        split at hs1
-        · simp at hs1
-        · simp only [Option.some.injEq] at hs1
-          subst hs1
-          intro id c hc
-          exact hs id c (SubMap.foldl_erase ids s.db id c hc)
       case pbc constr innerSteps resultId =>
         dsimp only at hs1
         split at hs1

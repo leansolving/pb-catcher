@@ -1,0 +1,15 @@
+pseudo-Boolean proof version 3.0
+f 3;
+pol 1;
+pbc 1 x2 >= 1 : subproof
+pol 1;
+pbc 1 x2 >= 1 : subproof
+deld 6;
+pol 4 2 + 7 +;
+qed : 8;
+pol 9 5 +;
+qed : 10;
+pol 11 3 +;
+output NONE;
+conclusion UNSAT : 12;
+end pseudo-Boolean proof;

@@ -2449,8 +2449,8 @@ theorem dbGoalCovered_sound (subst : List (Nat × Sat.PB.SubstVal))
 /-! ### Redundance subproofs -/
 
 /-- The items of a redundance subproof keep a valuation of the subproof
-database (top-level steps are `lstep`s, which derive implied constraints or
-delete), and every proved goal constraint holds for it (a `proofgoal`
+database (top-level steps are `lstep`s, which derive implied constraints),
+and every proved goal constraint holds for it (a `proofgoal`
 derives a contradiction from the database plus the negated goal). -/
 theorem processRedItems_sound
     (execFn : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
@@ -3337,7 +3337,7 @@ theorem loadOrderStep_spec (state : BoolCheckState) (name : String)
       · rw [ite_eq_right hok] at h; cases h
 
 /-- Subproof lemma: a sequence of `lstep`s keeps every valuation of the
-database (they derive implied constraints or delete). Used for `pbc`
+database (they derive implied constraints). Used for `pbc`
 subproofs, `proofgoal` blocks and the top level of redundance subproofs. -/
 theorem execStepsFuel_implied : ∀ (fuel : Nat)
     (state state' : BoolCheckState) (steps : List PBCatcher.ProofStep),
@@ -3466,14 +3466,6 @@ theorem execStepsFuel_implied : ∀ (fuel : Nat)
                   | none => simp [hres] at hsteps
                 | none => simp [hinner] at hsteps
             | .error _ => simp [hparse] at hsteps
-      | deld ids =>
-        cases hc : (ids.any state.coreIds.contains ||
-            (state.coreOnly && ids.any state.db.contains)) with
-        | true => simp [hc] at hsteps
-        | false =>
-          simp only [hc, Bool.false_eq_true, ↓reduceIte] at hsteps
-          intro v hv
-          exact ih_rest _ hsteps v (DBSatBy_erase_fold state.db ids v hv)
       | _ => simp [isLStep] at hl
 
 
@@ -3577,14 +3569,6 @@ theorem execStepsFuel_nextId_le : ∀ (fuel : Nat)
                   | none => simp [hres] at hsteps
                 | none => simp [hinner] at hsteps
             | .error _ => simp [hparse] at hsteps
-      | deld ids =>
-        cases hc : (ids.any state.coreIds.contains ||
-            (state.coreOnly && ids.any state.db.contains)) with
-        | true => simp [hc] at hsteps
-        | false =>
-          simp only [hc, Bool.false_eq_true, ↓reduceIte] at hsteps
-          have h1 := ih_rest _ hsteps
-          exact h1
       | _ => simp [isLStep] at hl
 
 /-! ## Optimization-preserving invariant

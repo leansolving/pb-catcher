@@ -1,0 +1,12 @@
+pseudo-Boolean proof version 3.0
+f 4;
+pol 1 2 +;
+core id 5;
+pol 1 2 +;
+delc 5 : : subproof
+deld 6;
+pol 1 2 + 7 +;
+qed : 8;
+output NONE;
+conclusion NONE;
+end pseudo-Boolean proof;

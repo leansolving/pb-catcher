@@ -597,11 +597,13 @@ def dbGoalCovered (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
      proved.any (fun p => !p.1.startsWith "#" && constrMatchNorm G p.2) ||
      constrInDB G lookupDb)
 
-/-- Steps allowed inside subproofs (`pbc`, `proofgoal`, the top level of a
-`red` or checked-deletion subproof): CakePB's `lstep`s. All of them derive
-implied constraints or delete. -/
+/-- Steps allowed inside subproofs (`pbc`, `proofgoal`, scopes, the top level
+of a `red`, `dom` or checked-deletion subproof): CakePB's `lstep`s without
+`deld`. All of them derive implied constraints. `deld` is rejected inside
+every subproof, proof goal and scope, as by VeriPB 3.0.2 (CakePB accepts the
+deletion of an id at or above the subproof's first id). -/
 def isLStep : PBCatcher.ProofStep → Bool
-  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ | .deld _ => true
+  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ => true
   | _ => false
 
 /-- The old `red` constructor's goals as subproof items. -/
@@ -617,7 +619,8 @@ def isSolStep : PBCatcher.ProofStep → Bool
   | _ => false
 
 /-- Steps rejected inside a subproof: everything but the `lstep`s
-(`isLStep`). In particular solution logging, conclusions and `red`. -/
+(`isLStep`). In particular solution logging, conclusions, `red` and
+`deld`. -/
 def innerStepForbidden (s : PBCatcher.ProofStep) : Bool := !isLStep s
 
 /-- Total valuation of a logged solution: a variable is true iff its
