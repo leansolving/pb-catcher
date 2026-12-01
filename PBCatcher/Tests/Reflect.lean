@@ -169,10 +169,64 @@ veripb_reflect polcut_unsat_m_reflect
   "PBCatcher/Tests/data/polcut/polcut_unsat_m.pbp"
 
 -- The same proof on the instance with an objective line (`min: +2 x1 -1 x2`):
--- `veripb_reflect` passes the parsed objective to the checker.
+-- `veripb_reflect` passes the parsed objective to the checker. Its normal form
+-- `2 x1 + 1 ~x2 - 1` has constant -1, so the UNSAT conclusion is checked by the
+-- claim entry point `Fast.checkOPBClaimBoolFast` with `.unsat`.
 veripb_reflect php21_obj_reflect
   "PBCatcher/Tests/data/php21_obj.opb"
   "PBCatcher/Tests/data/php21_kernel.pbp"
+
+/-! ## `conclusion UNSAT` on an objective with a nonzero constant
+
+The UNSAT entry points (`checkProofBool`, `Fast.checkOPBBoolFast`) read the
+objective with constant 0. When the normalized objective has another constant,
+both commands check `conclusion UNSAT` with the claim entry point and the
+file's constant, so `eobj` and `obju` must state the constant, as in VeriPB
+and CakePB; the statement is `OPBUnsat` (`formulaUnsat`) as before. VeriPB
+3.0.2 rejects every `conclusion UNSAT` on a file with an objective ("can only be
+used without an objective"); CakePB accepts it. On `objconst_off7.opb`
+(`min: 1 x1 7 ;`): without `eobj` (CakePB accepts), with `eobj 1 x1 7 ;`
+(CakePB accepts), with `obju new 1 x1 7 : subproof qed;` (CakePB accepts). -/
+
+veripb_reflect objconst_noeobj_reflect
+  "PBCatcher/Tests/data/concl/objconst_off7.opb"
+  "PBCatcher/Tests/data/concl/objconst_noeobj.pbp"
+
+veripb_reflect objconst_eobj7_reflect
+  "PBCatcher/Tests/data/concl/objconst_off7.opb"
+  "PBCatcher/Tests/data/concl/objconst_eobj7.pbp"
+
+veripb_reflect objconst_obju7_reflect
+  "PBCatcher/Tests/data/concl/objconst_off7.opb"
+  "PBCatcher/Tests/data/concl/objconst_obju7.pbp"
+
+example := (objconst_eobj7_reflect : PBCatcher.OPBSpec.OPBUnsat _)
+
+-- `eobj 1 x1 ;` leaves out the constant 7: rejected by both commands (VeriPB:
+-- "The specified objective is not equal to the current objective"; CakePB:
+-- "objective check failed"); before the routing rule both commands accepted it
+-- through the UNSAT entry point.
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect objconst_eobj0_bad
+  "PBCatcher/Tests/data/concl/objconst_off7.opb"
+  "PBCatcher/Tests/data/concl/objconst_eobj0.pbp"
+
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect_array objconst_eobj0_array_bad
+  "PBCatcher/Tests/data/concl/objconst_off7.opb"
+  "PBCatcher/Tests/data/concl/objconst_eobj0.pbp"
+
+-- The constant can come from normalization: `min: -1 x1 ;` has the normal
+-- form `1 ~x1 - 1`, and `eobj 1 ~x1 ;` (constant 0) is rejected (VeriPB:
+-- "The specified objective is not equal to the current objective"; CakePB:
+-- "objective check failed").
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect objconst_neg_eobj_noconst_bad
+  "PBCatcher/Tests/data/concl/objconst_neg.opb"
+  "PBCatcher/Tests/data/concl/objconst_neg_eobj_noconst.pbp"
 
 /-! ## Conclusions SAT and BOUNDS
 

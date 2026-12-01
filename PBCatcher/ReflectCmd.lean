@@ -117,7 +117,9 @@ true` (the same mechanism as `native_decide`); the result is
 `checkProof_sound constrs numVars obj names proofStr h : formulaUnsat constrs`,
 where `h` rewrites the axiom with `Fast.StepRefine.checkProofBoolFast_eq`
 (see the module docstring). An UNSAT conclusion is accepted only if the proof
-logs no solution.
+logs no solution. The objective's constant is 0 on this path; for an objective
+with another constant, `mkClaimProof` with the claim `.unsat` checks `eobj` and
+`obju` against that constant (as `veripb_reflect_array` does).
 
 Downstream tools that produce their own `formulaUnsat` theorems (for
 example from an encoding function) should call this instead of building the
@@ -195,7 +197,10 @@ The objective in the statement is the normalized min-form `objVal obj v +
 offset` (normalized nonnegative terms `obj`, constant `offset`). For
 `max: f` the parser negates the objective, so the statement is about `−f`:
 `lb` gives `f ≤ −lb` for every solution and `ub` gives a solution with
-`f ≥ −ub`.
+`f ≥ −ub`. An UNSAT conclusion is checked by `Fast.checkProofBoolFast` when
+the normalized objective has constant 0 (or there is no objective), otherwise
+by `Fast.checkProofClaimBoolFast` with the file's constant and the claim
+`.unsat`; the statement is `formulaUnsat F` either way.
 
 This was the statement form of `veripb_reflect` before version 0.8.0. The
 statement is about the array, which the OPB parser computed from the file;
@@ -223,8 +228,11 @@ elab "veripb_reflect_array " n:ident
       " [max: objective, bounds on its negation]" else "") ++
       Reflect.outputClaimNote proofStr
     -- UNSAT without solution logging: the fast path through
-    -- `Fast.checkProofBoolFast` (`mkFormulaUnsatProof?`)
-    if Reflect.lastConclusionIsUnsat proofStr then
+    -- `Fast.checkProofBoolFast` (`mkFormulaUnsatProof?`), only when the
+    -- normalized objective's constant is 0, since that entry point reads the
+    -- objective with constant 0; otherwise the claim entry point below, which
+    -- reads the file's constant, decides (`eobj`, `obju` state the constant)
+    if Reflect.lastConclusionIsUnsat proofStr && offset == 0 then
       if let some proof ← mkFormulaUnsatProof? `veripb_reflect
           constrsExpr numVarsExpr proofStr (some (← getRef)) objExpr inst.names then
         registerReflectThm name (mkApp (mkConst ``formulaUnsat) constrsExpr) proof
@@ -335,7 +343,13 @@ The proof is one native evaluation (`nativeEqTrue`, one per-use axiom
 which parse the text and run the fast checker, and the kernel-checked
 soundness theorem `Fast.checkOPBBoolFast_sound` or
 `Fast.checkOPBClaimBoolFast_sound` (`PBCatcher/ReflectText.lean`) applied to
-that axiom. The certificate text appears only in the proof term. Files above
+that axiom. `conclusion UNSAT` uses `Fast.checkOPBBoolFast`, which reads the
+objective with constant 0, only when the normalized objective has constant 0
+(or there is none); otherwise (`min: 1 x1 7 ;`, or `min: -1 x1 ;`, whose normal
+form `1 ~x1 - 1` has constant -1) it uses `Fast.checkOPBClaimBoolFast` with
+`.unsat`, which checks `eobj` and `obju` against the file's constant; the
+statement is `OPBUnsat text` either way. The certificate text appears only in
+the proof term. Files above
 `defaultMaxOPBBytes` bytes (16,000,000) are refused, since the text becomes part
 of the statement and of the `.olean`; the optional trailing argument
 `(maxOPBBytes := n)` sets another limit:
@@ -365,8 +379,11 @@ elab "veripb_reflect " n:ident
       | .error e => throwError "OPB parse error: {e}"
     let opbExpr := mkStrLit opbStr
     let note := Reflect.outputClaimNote proofStr
-    -- UNSAT without solution logging: the entry point `Fast.checkOPBBoolFast`
-    if Reflect.lastConclusionIsUnsat proofStr then
+    -- UNSAT without solution logging: the entry point `Fast.checkOPBBoolFast`,
+    -- only when the normalized objective's constant is 0 (that entry point
+    -- reads the objective with constant 0); otherwise the claim entry point
+    -- `Fast.checkOPBClaimBoolFast` with `.unsat` below, which reads it
+    if Reflect.lastConclusionIsUnsat proofStr && inst.objOffset == 0 then
       if let some proof ← mkTextProof? `veripb_reflect opbStr proofStr .unsat true
           (some (← getRef)) then
         registerReflectThm name (textClaimTypeExpr opbExpr .unsat) proof

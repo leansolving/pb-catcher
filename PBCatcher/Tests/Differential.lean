@@ -316,6 +316,16 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       "objective_update_diff", "conclusion_BOUNDS_objective_change"] do
     runExpect n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
       (some (.bounds (some 2) (some 2)))
+  -- objective with constant 7 (`min: 1 x1 7 ;`, Tests/Reflect.lean): `eobj`
+  -- and `obju` that state the constant are accepted, `eobj 1 x1 ;` is
+  -- rejected at step 1, as is `eobj 1 ~x1 ;` on `min: -1 x1 ;` (normal form
+  -- `1 ~x1 - 1`)
+  for n in ["objconst_noeobj", "objconst_eobj7", "objconst_obju7"] do
+    runExpect n (d ++ "concl/objconst_off7.opb") (d ++ "concl/" ++ n ++ ".pbp") (some .unsat)
+  runOne "objconst_eobj0" (d ++ "concl/objconst_off7.opb") (d ++ "concl/objconst_eobj0.pbp")
+    (expectReject := some 1)
+  runOne "objconst_neg_eobj_noconst" (d ++ "concl/objconst_neg.opb")
+    (d ++ "concl/objconst_neg_eobj_noconst.pbp") (expectReject := some 1)
   runExpect "move_to_core_indexing" (v ++ "move_to_core_indexing.opb")
     (v ++ "move_to_core_indexing_kernel.pbp") none
   -- output claims: accepted as footers (bound-side preconditions), the
