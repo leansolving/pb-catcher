@@ -326,6 +326,14 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
     (expectReject := some 1)
   runOne "objconst_neg_eobj_noconst" (d ++ "concl/objconst_neg.opb")
     (d ++ "concl/objconst_neg_eobj_noconst.pbp") (expectReject := some 1)
+  -- accepted twins: `eobj -1 x1 ;` on `min: -1 x1 ;` and on `max: 1 x1 ;`;
+  -- `eobj -1 x1 1 ;` on `max: 1 x1 ;` is rejected at step 1
+  runExpect "objconst_neg_eobj" (d ++ "concl/objconst_neg.opb")
+    (d ++ "concl/objconst_neg_eobj.pbp") (some .unsat)
+  runExpect "objconst_max_eobj" (d ++ "concl/objconst_max.opb")
+    (d ++ "concl/objconst_max_eobj.pbp") (some .unsat)
+  runOne "objconst_max_eobj1" (d ++ "concl/objconst_max.opb")
+    (d ++ "concl/objconst_max_eobj1.pbp") (expectReject := some 1)
   runExpect "move_to_core_indexing" (v ++ "move_to_core_indexing.opb")
     (v ++ "move_to_core_indexing_kernel.pbp") none
   -- output claims: accepted as footers (bound-side preconditions), the

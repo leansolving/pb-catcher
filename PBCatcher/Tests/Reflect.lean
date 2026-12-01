@@ -228,6 +228,27 @@ veripb_reflect objconst_neg_eobj_noconst_bad
   "PBCatcher/Tests/data/concl/objconst_neg.opb"
   "PBCatcher/Tests/data/concl/objconst_neg_eobj_noconst.pbp"
 
+-- Its accepted twin: `eobj -1 x1 ;`, the objective as written (CakePB accepts;
+-- VeriPB passes the `eobj` step and rejects the UNSAT conclusion).
+veripb_reflect objconst_neg_eobj_reflect
+  "PBCatcher/Tests/data/concl/objconst_neg.opb"
+  "PBCatcher/Tests/data/concl/objconst_neg_eobj.pbp"
+
+-- `max: 1 x1 ;` on the same constraints: the parser negates the objective to
+-- `-1 x1`, normal form `1 ~x1 - 1`. `eobj -1 x1 ;` is accepted (VeriPB passes
+-- the `eobj` step and rejects the UNSAT conclusion), `eobj -1 x1 1 ;` is
+-- rejected (VeriPB: "The specified objective is not equal to the current
+-- objective"); CakePB cannot parse `max:`.
+veripb_reflect objconst_max_eobj_reflect
+  "PBCatcher/Tests/data/concl/objconst_max.opb"
+  "PBCatcher/Tests/data/concl/objconst_max_eobj.pbp"
+
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect objconst_max_eobj1_bad
+  "PBCatcher/Tests/data/concl/objconst_max.opb"
+  "PBCatcher/Tests/data/concl/objconst_max_eobj1.pbp"
+
 /-! ## Conclusions SAT and BOUNDS
 
 `veripb_reflect` registers a theorem matching the proof's conclusion. The

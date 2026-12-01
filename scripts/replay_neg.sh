@@ -7,8 +7,9 @@
 #
 # Builds six fixture directories of .olean files under .lake/replay_neg/, each
 # laid out like the project build (an import-only root PBCatcher.olean, a copy
-# of AxiomAudit.olean, one module PBCatcher.<Fixture>) with a module list, and
-# runs scripts/replay.sh itself on each (REPLAY_LIBDIR and the list argument):
+# of AxiomAudit.olean, one module PBCatcher.<Fixture>) except as stated per case
+# ((d) has an extra Foreign.olean, (f) has no root PBCatcher.olean, (b) has a
+# part file), with a module list, and runs scripts/replay.sh itself on each (REPLAY_LIBDIR and the list argument):
 #
 #   (a) forged: scripts/fixtures/ReplayNegFixture.lean, a theorem with a false
 #       statement added with the kernel check switched off and an honest theorem

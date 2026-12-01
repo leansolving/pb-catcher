@@ -107,16 +107,18 @@ Further controls cover the other decision functions of the audit
   function as the generator's term); N2 a type that is not inductive; N3
   another `_impl` name; N4 a one-constructor type with the generator's terms;
   N5 an `_impl` returning 0; N6, N7 a generated pair with `@[extern]` on
-  `T.ctorIdx` or on `_impl`; N8 `@[export]` on `_impl`; N9 swapped level
-  parameters; N10 `T.ctorIdx` opaque; N11 `T.ctorIdx` unsafe; N12 `_impl`
-  opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 a
+  `T.ctorIdx` or on `_impl`; N8 `@[export]` on `_impl`; N9 level
+  parameters swapped on `T.ctorIdx` only (N9 and N17 each fail one conjunct
+  of the level-parameter check); N10 `T.ctorIdx` opaque; N11 `T.ctorIdx`
+  unsafe; N12 `_impl` opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 a
   `T.ctorIdx` type other than the generator's; N16 a proposition; N17 level
   parameters swapped on `_impl` only; N18 `@[export]` on `T.ctorIdx`; N19 an
   inductive type added by `addDecl` without `casesOn`; N20 the same with a
   definition `T.casesOn` that has no extra universe level (an elaborated
   inductive type in `Type` always has a large `casesOn`); B1 a
-  runtime builtin type (`Nat`); I2 the fixture `innocent`. Accepted: P1 a
-  pair built with the generator's terms, and generated pairs G1
+  runtime builtin type (`Nat`); I2 the fixture `innocent` (reason compared
+  exactly, so that it is the first name check and not the `_impl` name
+  check). Accepted: P1 a pair built with the generator's terms, and generated pairs G1
   (`Sat.PB.Literal`), G2 (`Option`), G3 (universe-polymorphic, with an
   index), G4, G5 (mutual), G6 (nested), G7 (no constructor). X1:
   `nativeImplAttrs` reports `@[extern]` beside `@[implemented_by]`.
@@ -882,8 +884,8 @@ run_meta do
     setImplementedBy c (Name.str c "_impl")
 
 -- Programmatic pairs, all with `genCtorIdx` off: P1 exact; N4 one constructor; N5 `_impl`
--- returns 0; N9 swapped level parameters; N10 `T.ctorIdx` opaque; N11 `T.ctorIdx` unsafe;
--- N12 `_impl` opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 both of a
+-- returns 0; N9 level parameters swapped on `T.ctorIdx` only; N10 `T.ctorIdx` opaque;
+-- N11 `T.ctorIdx` unsafe; N12 `_impl` opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 both of a
 -- type other than the generator's (defeq); N17 level parameters swapped on `_impl` only.
 set_option genCtorIdx false in
 inductive PosF where
@@ -925,7 +927,8 @@ run_meta do
   addPair ``PosF
   addPair ``KOne
   addPair ``NegE { implZero := true }
-  addPair ``KLev { lps := [Name.mkSimple "v", Name.mkSimple "u"] }
+  addPair ``KLev { lps := [Name.mkSimple "v", Name.mkSimple "u"],
+                   implLps := [Name.mkSimple "u", Name.mkSimple "v"] }
   addPair ``KOpq { ctorOpaque := true }
   addPair ``KUns { ctorUnsafe := true }
   addPair ``KImplOpq { implOpaque := true }
@@ -990,6 +993,8 @@ run_meta do
      ("G5", ``KMutB.ctorIdx, ``KMutB.ctorIdx._impl, none),
      ("G6", ``KNest.ctorIdx, ``KNest.ctorIdx._impl, none),
      ("G7", ``KEmpty.ctorIdx, ``KEmpty.ctorIdx._impl, none)]
+  -- controls whose reason must equal `s` (the others: contain it)
+  let exact : List String := ["I2"]
   let env ← getEnv
   let mut rejected : Nat := 0
   let mut accepted : Nat := 0
@@ -1003,8 +1008,9 @@ run_meta do
     match expect, r with
     | none, none => accepted := accepted + 1
     | some s, some why =>
-      if (why.splitOn s).length > 1 then rejected := rejected + 1
-      else failures := failures.push m!"{code}: rejected for '{why}', expected a reason containing '{s}'"
+      if (if exact.contains code then why == s else (why.splitOn s).length > 1) then
+        rejected := rejected + 1
+      else failures := failures.push m!"{code}: rejected for '{why}', expected a reason containing (I2: equal to) '{s}'"
     | _, _ => failures := failures.push m!"{code}: ctorIdxPairDefect? = {r}, expected {expect}"
   -- the audit counts @[extern] whether or not the constant also has @[implemented_by]
   let a6 := nativeImplAttrs env ``KExtC.ctorIdx
