@@ -5,7 +5,7 @@
 #
 #     scripts/replay_neg.sh
 #
-# Builds three fixture directories of .olean files under .lake/replay_neg/, each
+# Builds six fixture directories of .olean files under .lake/replay_neg/, each
 # laid out like the project build (an import-only root PBCatcher.olean, a copy
 # of AxiomAudit.olean, one module PBCatcher.<Fixture>) with a module list, and
 # runs scripts/replay.sh itself on each (REPLAY_LIBDIR and the list argument):
@@ -19,7 +19,17 @@
 #       scripts/fixtures/ReplayPosFixture.lean planted next to it as the
 #       module-system part file .olean.server, which leanchecker replays in place
 #       of the .olean; replay.sh must exit 1 because of the part file;
-#   (c) honest: the honest module alone; replay.sh must exit 0.
+#   (c) honest: the honest module alone; replay.sh must exit 0;
+#   (d) foreign: the honest directory plus a copy of the honest module's .olean
+#       under the name Foreign.olean (a module that is neither a project module
+#       nor AxiomAudit); replay.sh must exit 1 and name Foreign;
+#   (e) unlisted: the honest directory with a list that leaves out the project
+#       module PBCatcher.ReplayPosFixture; replay.sh must exit 1 because the
+#       listed modules differ from the project .olean files;
+#   (f) noroot: the honest directory without the root PBCatcher.olean and a list
+#       without the root PBCatcher (list and .olean files agree); replay.sh must
+#       exit 1 because the root module is not in the list, and must not report
+#       a difference between list and .olean files.
 #
 # It also runs leanchecker directly on the forged module, as replay.sh runs it,
 # and requires exit exactly 1 with a kernel type mismatch for the forged
@@ -59,7 +69,7 @@ else
   OUT=.lake/replay_neg
   rm -rf .lake/replay_neg || exit 2
 fi
-for d in forged planted honest; do
+for d in forged planted honest foreign unlisted noroot; do
   mkdir -p "$OUT/$d/PBCatcher" || exit 2
 done
 
@@ -101,15 +111,24 @@ printf '%s\n' '-- root of a replay fixture directory (import-only)' |
   timeout "$TIMEOUT" lake env lean --stdin -o "$OUT/PBCatcher.olean" > "$OUT/compile_root.out" 2>&1 ||
   { fail "the root module does not compile"; exit 1; }
 
-for d in forged planted honest; do
-  cp "$OUT/PBCatcher.olean" "$OUT/$d/PBCatcher.olean" || exit 2
+for d in forged planted honest foreign unlisted noroot; do
+  if [ "$d" != noroot ]; then
+    cp "$OUT/PBCatcher.olean" "$OUT/$d/PBCatcher.olean" || exit 2
+  fi
   cp .lake/build/lib/lean/AxiomAudit.olean "$OUT/$d/AxiomAudit.olean" || exit 2
 done
+for d in foreign unlisted noroot; do
+  cp "$OUT/honest/PBCatcher/ReplayPosFixture.olean" "$OUT/$d/PBCatcher/ReplayPosFixture.olean" || exit 2
+done
+cp "$OUT/honest/PBCatcher/ReplayPosFixture.olean" "$OUT/foreign/Foreign.olean" || exit 2
 cp "$OUT/forged/PBCatcher/ReplayNegFixture.olean" "$OUT/planted/PBCatcher/ReplayNegFixture.olean" || exit 2
 cp "$OUT/honest/PBCatcher/ReplayPosFixture.olean" "$OUT/planted/PBCatcher/ReplayNegFixture.olean.server" || exit 2
 printf '%s\n' PBCatcher PBCatcher.ReplayNegFixture > "$OUT/forged.list"
 printf '%s\n' PBCatcher PBCatcher.ReplayNegFixture > "$OUT/planted.list"
 printf '%s\n' PBCatcher PBCatcher.ReplayPosFixture > "$OUT/honest.list"
+printf '%s\n' PBCatcher PBCatcher.ReplayPosFixture > "$OUT/foreign.list"
+printf '%s\n' PBCatcher > "$OUT/unlisted.list"
+printf '%s\n' PBCatcher.ReplayPosFixture > "$OUT/noroot.list"
 
 # leanchecker DIR MODULE LOG: run leanchecker as replay.sh runs it.
 leanchecker_in() {
@@ -158,9 +177,15 @@ if ! has "$OUT/log_forged/PBCatcher.ReplayNegFixture.out" "(kernel) declaration 
 fi
 run_replay planted 1 "FAIL: module-system part files"
 run_replay honest 0 "replay: OK"
+run_replay foreign 1 "FAIL: .olean files of modules that are neither project modules nor AxiomAudit: Foreign"
+run_replay unlisted 1 "FAIL: the modules listed by the audit (<) differ from the project .olean files (>):"
+run_replay noroot 1 "FAIL: the root module PBCatcher is not in "
+if has "$OUT/replay_noroot.out" "differ from the project .olean files"; then
+  fail "replay.sh on noroot reports a difference between list and .olean files (the case must test the root rule alone)"
+fi
 
 if [ "$status" -eq 0 ]; then
-  echo "replay_neg: OK (replay.sh rejects the forged and the planted directory with exit 1 and accepts the honest one; leanchecker exits 1 on the forged module)"
+  echo "replay_neg: OK (replay.sh rejects with exit 1 (a) forged, (b) planted part file, (d) foreign .olean, (e) unlisted project module, (f) list without the root, and accepts (c) honest; leanchecker exits 1 on the forged module)"
 else
   echo "replay_neg: FAILED"
 fi

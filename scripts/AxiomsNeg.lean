@@ -74,11 +74,12 @@ Further controls cover the other decision functions of the audit
   with the `.olean` file that the search path gives for it (the file that the
   import used, when run with `lake env lean`, without `--setup`) and counts at
   least one toolchain module.
-* U1-U5, X2, X3, C6, C7, V1-V3: `unsafeRecDefect?` rejects U1 a hand-written
+* U1-U6, X2, X3, C6, C7, V1-V3: `unsafeRecDefect?` rejects U1 a hand-written
   `unsafe def f._unsafe_rec` beside a total `def f`, U2 a non-recursive
   `partial def f._unsafe_rec` (a safe definition), U4 the name without a base,
-  and accepts U3 the `_unsafe_rec` that Lean generates for a recursive `partial
-  def` and U5 the project's; `nativeImplAttrs` reports X2 an `@[export]` and finds
+  U6 an `opaque f._unsafe_rec` beside a total `def f`, and accepts U3 the
+  `_unsafe_rec` that Lean generates for a recursive `partial def` and U5 the
+  project's; `nativeImplAttrs` reports X2 an `@[export]` and finds
   X3 none in the project; `csimpEntryDefect?` rejects C6 a `@[csimp]` entry of
   this module for a toolchain theorem and accepts C7 the entries of the project
   modules; `projectAxiomDefect?` rejects V1 an unused axiom that is not a native
@@ -101,16 +102,19 @@ Further controls cover the other decision functions of the audit
   `nativeImplAttrs`, and the module filter `isProjectModule` excludes this
   script and the audit library.
 * K (the rule `ctorIdxPairDefect?` for constructor-index functions of the
-  form Lean generates), each control with its expected reason, for the listed
-  rejection cases (no control for a type without `casesOn` or whose `casesOn`
-  does not eliminate into `Type`): N1 a hand-written `T.ctorIdx` (a `match`, the same
+  form Lean generates), each control with its expected reason, for every
+  rejection case: N1 a hand-written `T.ctorIdx` (a `match`, the same
   function as the generator's term); N2 a type that is not inductive; N3
   another `_impl` name; N4 a one-constructor type with the generator's terms;
   N5 an `_impl` returning 0; N6, N7 a generated pair with `@[extern]` on
   `T.ctorIdx` or on `_impl`; N8 `@[export]` on `_impl`; N9 swapped level
   parameters; N10 `T.ctorIdx` opaque; N11 `T.ctorIdx` unsafe; N12 `_impl`
   opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 a
-  `T.ctorIdx` type other than the generator's; N16 a proposition; B1 a
+  `T.ctorIdx` type other than the generator's; N16 a proposition; N17 level
+  parameters swapped on `_impl` only; N18 `@[export]` on `T.ctorIdx`; N19 an
+  inductive type added by `addDecl` without `casesOn`; N20 the same with a
+  definition `T.casesOn` that has no extra universe level (an elaborated
+  inductive type in `Type` always has a large `casesOn`); B1 a
   runtime builtin type (`Nat`); I2 the fixture `innocent`. Accepted: P1 a
   pair built with the generator's terms, and generated pairs G1
   (`Sat.PB.Literal`), G2 (`Option`), G3 (universe-polymorphic, with an
@@ -557,6 +561,10 @@ partial def u3Loop (n : Nat) : Nat := if n == 0 then 0 else u3Loop (n - 1)
 -- U4: the name without a base constant.
 unsafe def u4NoBase._unsafe_rec : Nat := 0
 
+-- U6: an `opaque` under the name beside a total `def f` (kind other than a definition).
+def u6F : Unit → Bool := fun _ => false
+opaque u6F._unsafe_rec : Unit → Bool
+
 -- X2: an exported definition that is not part of a constructor-index pair.
 @[export lean_axiomsneg_x2] def x2Exported (n : Nat) : Nat := n
 
@@ -576,7 +584,7 @@ run_meta do
   let mut projConsts : Array Name := #[]
   for (_, idx) in projectModules env do
     projConsts := projConsts ++ env.header.moduleData[idx]!.constNames
-  -- U1-U4: `unsafeRecDefect?`, with the exact message
+  -- U1-U4, U6: `unsafeRecDefect?`, with the exact message
   let uControls : List (String × Name × Option String) :=
     [("U1", ``u1F._unsafe_rec,
         some s!"`{``u1F._unsafe_rec}` has kind unsafe def, not a partial definition"),
@@ -584,7 +592,9 @@ run_meta do
         some s!"`{``u2F._unsafe_rec}` has kind def, not a partial definition"),
      ("U3", `AxiomsNeg.u3Loop._unsafe_rec, none),
      ("U4", ``u4NoBase._unsafe_rec,
-        some s!"{``u4NoBase._unsafe_rec} has no base constant {`AxiomsNeg.u4NoBase}")]
+        some s!"{``u4NoBase._unsafe_rec} has no base constant {`AxiomsNeg.u4NoBase}"),
+     ("U6", ``u6F._unsafe_rec,
+        some s!"`{``u6F._unsafe_rec}` has kind opaque, not a partial definition")]
   for (code, c, expect) in uControls do
     let r := unsafeRecDefect? env c
     lines := lines.push m!"{code}: {c}: {r.getD "accepted"}"
@@ -764,6 +774,8 @@ structure PairSpec where
   implIdType : Bool := false
   /-- the types of both constants are `id (generator's type)` -/
   bothIdType : Bool := false
+  /-- level parameters of `_impl` only (default: `lps`) -/
+  implLps : Option (List Name) := none
 
 /-- Add `T.ctorIdx` and `T.ctorIdx._impl` with the generator's terms, deviating as `sp`
 says, and set `@[implemented_by T.ctorIdx._impl] T.ctorIdx`. -/
@@ -784,8 +796,9 @@ def addPair (T : Name) (sp : PairSpec := {}) : MetaM Unit := do
   let cDef : DefinitionVal := { name := c, levelParams := lps, type := ty, value := v, hints := .abbrev, safety := cSafety }
   -- an `opaque` `_impl` (N12) gets a safe body that returns 0
   let zero ← Meta.forallTelescope ty0 fun xs _ => Meta.mkLambdaFVars xs (mkNatLit 0)
-  let iOpq : OpaqueVal := { name := impl, levelParams := lps, type := ity, value := zero, isUnsafe := false }
-  let iDef : DefinitionVal := { name := impl, levelParams := lps, type := ity, value := iv, hints := .opaque, safety := iSafety }
+  let ilps := sp.implLps.getD lps
+  let iOpq : OpaqueVal := { name := impl, levelParams := ilps, type := ity, value := zero, isUnsafe := false }
+  let iDef : DefinitionVal := { name := impl, levelParams := ilps, type := ity, value := iv, hints := .opaque, safety := iSafety }
   addDecl (if sp.ctorOpaque then .opaqueDecl cOpq else .defnDecl cDef)
   addDecl (if sp.implOpaque then .opaqueDecl iOpq else .defnDecl iDef)
   setImplementedBy c impl
@@ -835,10 +848,43 @@ inductive KExpI where
   | a (n : Nat) | b (n : Nat)
 attribute [export lean_axiomsneg_exp_i] KExpI.ctorIdx._impl
 
+-- N18: a generated pair, then `@[export]` on `T.ctorIdx` itself.
+inductive KExpC where
+  | a (n : Nat) | b (n : Nat)
+attribute [export lean_axiomsneg_exp_c] KExpC.ctorIdx
+
+-- N19, N20: inductive types added by `addDecl` alone, which generates no `casesOn` (the
+-- elaborator adds it): N19 without one, N20 with a definition `T.casesOn` without the extra
+-- universe level, so that `casesOn` does not eliminate into `Type`. Each gets a pair with
+-- `@[implemented_by]`; the rule rejects it before it looks at the values.
+run_meta do
+  for (T, fake) in [(`AxiomsNeg.KNoCases, false), (`AxiomsNeg.KFakeCases, true)] do
+    let ty := mkConst T
+    let ctors : List Constructor := [{ name := T ++ `a, type := ty }, { name := T ++ `b, type := ty }]
+    let indTy : InductiveType := { name := T, type := mkSort levelOne, ctors := ctors }
+    addDecl (.inductDecl [] 0 [indTy] false)
+    if fake then
+      let cases : DefinitionVal :=
+        { name := mkCasesOnName T, levelParams := [], type := mkConst ``Nat,
+          value := mkNatLit 0, hints := .abbrev, safety := .safe }
+      addDecl (.defnDecl cases)
+    let c := Name.str T "ctorIdx"
+    let fnTy := mkForall `x .default ty (mkConst ``Nat)
+    let zero := mkLambda `x .default ty (mkNatLit 0)
+    let cDef : DefinitionVal :=
+      { name := c, levelParams := [], type := fnTy, value := zero,
+        hints := .abbrev, safety := .safe }
+    let iDef : DefinitionVal :=
+      { name := Name.str c "_impl", levelParams := [], type := fnTy, value := zero,
+        hints := .opaque, safety := .unsafe }
+    addDecl (.defnDecl cDef)
+    addDecl (.defnDecl iDef)
+    setImplementedBy c (Name.str c "_impl")
+
 -- Programmatic pairs, all with `genCtorIdx` off: P1 exact; N4 one constructor; N5 `_impl`
 -- returns 0; N9 swapped level parameters; N10 `T.ctorIdx` opaque; N11 `T.ctorIdx` unsafe;
 -- N12 `_impl` opaque; N13 `_impl` safe; N14 `_impl` of another (defeq) type; N15 both of a
--- type other than the generator's (defeq).
+-- type other than the generator's (defeq); N17 level parameters swapped on `_impl` only.
 set_option genCtorIdx false in
 inductive PosF where
   | a | b
@@ -870,6 +916,10 @@ inductive KImplTy where
 set_option genCtorIdx false in
 inductive KCtorTy where
   | a | b
+set_option genCtorIdx false in
+inductive KLevI.{u, v} (α : Type u) (β : Type v) where
+  | a : α → KLevI α β
+  | b : β → KLevI α β
 
 run_meta do
   addPair ``PosF
@@ -882,6 +932,7 @@ run_meta do
   addPair ``KImplSafe { implSafe := true }
   addPair ``KImplTy { implIdType := true }
   addPair ``KCtorTy { bothIdType := true }
+  addPair ``KLevI { implLps := [Name.mkSimple "v", Name.mkSimple "u"] }
 
 -- G3-G7: generated pairs of other shapes: universe-polymorphic with parameters and an index,
 -- mutual, nested, zero constructors.
@@ -903,8 +954,7 @@ inductive KNest where
 inductive KEmpty : Type where
 
 -- K: each control with its expected outcome (`none`: accepted; `some s`: rejected with a
--- reason containing `s`), so that the listed rejection cases of `ctorIdxPairDefect?` are hit
--- (no control for a type without `casesOn` or whose `casesOn` does not eliminate into `Type`).
+-- reason containing `s`), so that the listed rejection cases of `ctorIdxPairDefect?` are hit.
 run_meta do
   let mut failures : Array MessageData := #[]
   let mut lines : Array MessageData := #[]
@@ -925,6 +975,11 @@ run_meta do
      ("N14", ``KImplTy.ctorIdx, ``KImplTy.ctorIdx._impl, some "another type than T.ctorIdx"),
      ("N15", ``KCtorTy.ctorIdx, ``KCtorTy.ctorIdx._impl, some "type of T.ctorIdx is not the generator's"),
      ("N16", ``KProp.ctorIdx, ``KProp.ctorIdx._impl, some "proposition former"),
+     ("N17", ``KLevI.ctorIdx, ``KLevI.ctorIdx._impl, some "level parameters differ"),
+     ("N18", ``KExpC.ctorIdx, ``KExpC.ctorIdx._impl, some "KExpC.ctorIdx carries @[export]"),
+     ("N19", `AxiomsNeg.KNoCases.ctorIdx, `AxiomsNeg.KNoCases.ctorIdx._impl, some "T has no casesOn"),
+     ("N20", `AxiomsNeg.KFakeCases.ctorIdx, `AxiomsNeg.KFakeCases.ctorIdx._impl,
+        some "T.casesOn does not eliminate into Type"),
      ("B1", ``Nat.ctorIdx, Name.str ``Nat.ctorIdx "_impl", some "runtime builtin type"),
      ("I2", ``innocent, ``innocentImpl, some "not named T.ctorIdx"),
      ("P1", ``PosF.ctorIdx, ``PosF.ctorIdx._impl, none),
