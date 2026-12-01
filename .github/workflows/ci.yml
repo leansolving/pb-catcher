@@ -31,7 +31,7 @@ jobs:
         run: lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.so scripts/Axioms.lean
       - name: Axiom audit self-test (forged and wrapped native axioms are rejected)
         run: lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.so scripts/AxiomsNeg.lean
-      - name: Native-evaluation consistency test (compiled-code dependencies of the checker entry points and of the terms that the registered application theorems evaluate natively; every project opaque made by partial def; for one UNSAT certificate the contradicting evaluations refused; for it and one BOUNDS certificate the statements state the checked text)
+      - name: Native-evaluation consistency test (compiled-code dependencies, opaques, refusals, statements)
         run: lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.so scripts/NativeConsistency.lean
       - name: Kernel replay of the project modules with leanchecker
         # Replays the modules that the axiom audit lists in

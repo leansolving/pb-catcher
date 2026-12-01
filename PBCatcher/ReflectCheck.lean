@@ -438,7 +438,7 @@ def constrInDB (c : Constr) (db : Std.HashMap Nat Constr) : Bool :=
 
 /-! ### Syntactic implication
 
-VeriPB's and CakePB's implication check (MEM_039 §1), used by `ia` and to
+VeriPB's and CakePB's implication check, used by `ia` and to
 discharge redundance goals. For a source `S = Σ s_l l ≥ A` and a target
 `T = Σ t_l l ≥ B`: `S` implies `T` if `B = 0`, or `S` is contradictory, or
 `B + Σ_{l ∈ S} cost(l) ≤ A`, where `cost(l) = s_l` if `l` does not occur
@@ -509,8 +509,8 @@ def trivialByPair (G : Constr) : Bool :=
 
 /-! ### Redundance goals (`red`, checked `delc`)
 
-The goals of a redundance step `C : ω` follow CakePB `check_red`
-(MEM_039 §2): `#1` is `C|ω`, `#2` the objective goal `f - f|ω ≥ 0` (when
+The goals of a redundance step `C : ω` follow CakePB `check_red`:
+`#1` is `C|ω`, `#2` the objective goal `f - f|ω ≥ 0` (when
 there is an objective), and every database constraint `D` touched by `ω`
 gives a goal `D|ω`. All goal constraints are normalized. -/
 
@@ -665,7 +665,7 @@ def checkSolutionVals (F : Array Constr) (obj curObj : Objective)
 /-- The value written after a logged solution (`sol`/`soli lits : v`) must
 equal the OPB value of the solution under the current objective,
 `b' + offset` where `b'` is its `objVal` (VeriPB `SolutionIncorrectValue`,
-CakePB likewise; MEM_039 §7). No value written: nothing to check. On an
+CakePB likewise). No value written: nothing to check. On an
 instance without objective the value must be 0 (CakePB; VeriPB rejects
 any value there, `SolutionValueHintNoObjective`). -/
 def solValueOk (offset : Int) (b' : Nat) (value : Option Int) : Bool :=
@@ -708,8 +708,8 @@ def objiConstr (obj : Objective) (offset v : Int) : Constr :=
 
 /-! ### Objective statements (`obju`, `eobj`)
 
-Semantics: testcampaign/p2b/semantics.md §2.2-2.3 (VeriPB `objective_update.rs`,
-`equal_objective.rs`; CakePB `check_change_obj`, `eq_obj`). -/
+Semantics: VeriPB `objective_update.rs`, `equal_objective.rs`; CakePB
+`check_change_obj`, `eq_obj`. -/
 
 /-- A proof objective (`obju`, `eobj`: integer coefficients plus a constant)
 as nonnegative terms plus the constant, as the OPB parser reads an
@@ -810,8 +810,7 @@ def isOutputStep : PBCatcher.ProofStep → Bool
 /-! ### Conclusions: UNSAT, SAT, BOUNDS
 
 The acceptance rules follow CakePB's `check_hconcl` (npbc_checkScript.sml)
-and VeriPB's `conclusion.rs` where the two agree; see MEM_039 §6 and the
-P2a report for the citations and deviations. A conclusion is evaluated on
+and VeriPB's `conclusion.rs` where the two agree. A conclusion is evaluated on
 the final state of the step loop. -/
 
 /-- What a proof's conclusion certifies; `PBCatcher.Reflect.Claim.holds` gives
@@ -901,8 +900,8 @@ def BoolCheckState.conclCtx (s : BoolCheckState) : ConclCtx :=
     curOffset := s.curOffset, best := s.best, bestWit := s.bestWit,
     chk := s.chk }
 
-/-- The output step of the footer (CakePB `check_output`, bound side only;
-testcampaign/p2b/semantics.md §2.4): `output NONE` needs nothing; `output G
+/-- The output step of the footer (CakePB `check_output`, bound side only):
+`output NONE` needs nothing; `output G
 FILE` needs, for `DERIVABLE`, no logged value (`best = none`); for
 `EQUISATISFIABLE`, no logged and no witnessed value and checked deletion
 still on; for `EQUIOPTIMAL`, an objective, checked deletion still on and the
@@ -985,7 +984,7 @@ def conclusionClaim (getC : Nat → Option Constr) (F : Array Constr)
 
 /-! ### Orders (`def_order`, `load_order`)
 
-Semantics: design.md §5 (testcampaign/p3), CakePB `StoreOrder`/`LoadOrder`
+Semantics: CakePB `StoreOrder`/`LoadOrder`
 (npbc_checkScript.sml `check_spec`, `check_good_aord`, `check_transitivity`,
 `check_reflexivity`, `guard_ord_t`). The order variables are global variable
 indices; the checks run on local databases and allocate no global id. -/

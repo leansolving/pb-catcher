@@ -717,7 +717,7 @@ unless `c` is a definition with safety `partial` and `base` exists, the kind tha
 4.36 generates for recursive and `partial` definitions. A hand-written `unsafe def` or a
 non-recursive `partial def` under that name (which Lean adds as a safe definition)
 replaces the compiled code of a total `base` without `@[implemented_by]`
-(`proflogs/review/g9/scratch_R4/`). The rule is by name and kind; it does not compare
+(control U1 of `scripts/AxiomsNeg.lean`). The rule is by name and kind; it does not compare
 the code of `c` with `base`. -/
 def unsafeRecDefect? (env : Environment) (c : Name) : Option String :=
   match Compiler.isUnsafeRecName? c with

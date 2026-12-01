@@ -11,8 +11,8 @@ the `@[csimp]` form `@f = @g`, and its value `Eq.refl (forgedF ())` uses no
 with an unknown constant. `usesForged` is an honest theorem that uses it to derive
 `False`, checked by the kernel when this file is compiled. Both are theorems
 without axioms that no check of the axiom audit rejects (`collectAxioms`,
-`csimpUnlisted`, `kindFailures`; evaluated in
-`proflogs/review/g9/mut2/X4Eval.lean`); only the replay rejects them.
+`csimpUnlisted`, `kindFailures`; evaluated with a fixture kept outside the
+repository); only the replay rejects them.
 -/
 import Lean
 

@@ -248,8 +248,8 @@ def parseTerms (s : String) : Except String (List Term) := do
 /-- The cases of `Tests/data/polcut/parity.tsv`: random normalized constraints
 and divisors whose results under `k c`, `k n`, `k m` were computed from
 CakePB's definitions (`var_divide`, `mir`, `var_mir`) and validated by
-VeriPB 3.0.1 and CakePB with an exact equality step (`e`); see
-`testcampaign/t3b/parity.py`. The verified and the fast executor must give
+VeriPB 3.0.1 and CakePB with an exact equality step (`e`). The verified
+and the fast executor must give
 exactly these terms in this order, with CakePB's integer degree truncated
 at `0`. -/
 def runParity (path : String) : IO Unit := do

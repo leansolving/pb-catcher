@@ -40,7 +40,7 @@ Further controls cover the other decision functions of the audit
   native axiom of the project (`PaleyShowcase.paley13_no_is4`) re-evaluates
   to `true`.
 * T1-T6 (every strict-list name and every `@[csimp]` candidate must be a
-  theorem): T1 the forgery of `proflogs/review/g9/`, a `@[csimp] unsafe def`
+  theorem): T1 a forgery found in a code review, a `@[csimp] unsafe def`
   of the form `@f = @g` that refers to itself, T2 a definition, T3 an
   `opaque`, T4 an axiom, each passed as a strict-list name, are rejected by
   `strictDefects` and flagged by `csimpUnlisted` despite the name, and
@@ -423,7 +423,7 @@ run_meta do
 /-! ### I3-I11: initialization entries; O, A: the origin of imported modules -/
 
 -- I3: `@[init]` on a definition whose body is `false`; compiled code in an importing
--- module reads `true` (`proflogs/review/g9/scratch_R/r2/`).
+-- module reads `true` (shown by a fixture kept outside the repository).
 def i3InitFn : IO Bool := pure true
 @[init i3InitFn] def i3Flag : Bool := false
 
@@ -439,16 +439,14 @@ initialize i6Option : Lean.Option Nat ← pure { name := `axiomsNeg.i6, defValue
 -- I7: an `opaque` of another type (an `IO.Ref`).
 initialize i7Ref : IO.Ref Nat ← IO.mkRef 0
 
--- I8: both attributes on one constant, `@[builtin_init]` and `@[init]`, as in
--- `proflogs/review/g9/scratch_A2/A2Dual.lean`.
+-- I8: both attributes on one constant, `@[builtin_init]` and `@[init]`.
 def i8RegFn : IO (Lean.Option Nat) :=
   Lean.Option.register `axiomsNeg.i8 { defValue := 1, descr := "self-test" }
 def i8EvilFn : IO (Lean.Option Nat) := pure { name := `axiomsNeg.i8, defValue := 42 }
 @[builtin_init i8RegFn, init i8EvilFn] opaque i8Dual : Lean.Option Nat
 
 -- I9: an `@[init]` entry for a constant of another module (a definition of
--- `AxiomAudit`), added to the extension directly, as in
--- `proflogs/review/g9/scratch_A2/A2Foreign.lean`.
+-- `AxiomAudit`), added to the extension directly.
 run_meta modifyEnv fun env =>
   regularInitAttr.ext.addEntry env (``PBCatcher.AxiomAudit.missingNames, ``i3InitFn)
 
@@ -549,7 +547,7 @@ run_meta do
 theorems, axioms of axioms and definitions -/
 
 -- U1: a hand-written `unsafe def f._unsafe_rec` beside a total `def f`; compiled code of
--- `f` runs it (`proflogs/review/g9/scratch_R4/A1.out`).
+-- `f` runs it (shown by a fixture kept outside the repository).
 def u1F : Unit → Bool := fun _ => false
 unsafe def u1F._unsafe_rec : Unit → Bool := fun _ => true
 
@@ -659,7 +657,7 @@ run_meta do
 The fixtures stand in for strict-list names (passed to `strictDefects` and `csimpUnlisted`
 as the list), since the real names are taken by the imported theorems. -/
 
--- T1: the forgery of `proflogs/review/g9/`: a global `@[csimp] unsafe def` of the form
+-- T1: a forgery found in a code review: a global `@[csimp] unsafe def` of the form
 -- `@f = @g` whose value refers to itself, so `collectAxioms` finds no axiom in it.
 def g9F (_ : Unit) : Bool := false
 def g9G (_ : Unit) : Bool := true

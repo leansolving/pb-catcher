@@ -416,8 +416,8 @@ def delcCheckedStep
             some { state with db := rest, coreIds := core', nextId := fid }
   | _, _ => none
 
-/-- `obju new|diff f : subproof items qed ;` (CakePB `check_change_obj`,
-semantics.md §2.3): needs an objective and no closing `qed : id`; the
+/-- `obju new|diff f : subproof items qed ;` (CakePB `check_change_obj`):
+needs an objective and no closing `qed : id`; the
 goals `#1` (`f_new ≥ f_old`) and `#2` (`f_old ≥ f_new`) are discharged
 over the CORE constraints by `proofgoal` blocks, or trivially; the ids the
 subproof consumed stay consumed, the database is unchanged, and the

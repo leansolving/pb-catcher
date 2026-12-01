@@ -551,7 +551,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
                                                 -- (both references accept the trivial goal)
     runOne n (od ++ o ++ ".opb") (od ++ n ++ ".pbp") (expectReject := some k)
   -- pol cuts `k c`, `k n`, `k m` (Tests/data/polcut, written by
-  -- testcampaign/t3b/handgen.py). polcut_ok applies every cut to five
+  -- a generator kept outside the repository). polcut_ok applies every cut to five
   -- constraints (negative variable-form degree, remainder 0, k = 1, k above
   -- every coefficient) for k in {1,2,3,4,8} and checks each result with `ia`
   -- against CakePB's value; the polcut_unsat proofs refute a constraint
@@ -672,8 +672,8 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   runExpect "php21_obj_unsat" (d ++ "php21_obj.opb") (d ++ "php21_kernel.pbp")
     (some Claim.unsat)
 
--- interactions of the dominance statements (Tests/data/inter, design §7 B4;
--- notes testcampaign/p3/tests2/NOTES.md). Verdicts of VeriPB 3.0.1 / CakePB
+-- interactions of the dominance statements (Tests/data/inter, design §7 B4).
+-- Verdicts of VeriPB 3.0.1 / CakePB
 -- in the comments; PBLean agrees with CakePB everywhere except c1_red and
 -- c1_dom (PARITY C1, accept side) and goalid_01_dom, goalid_02_red,
 -- goalid_03_obj (PARITY B3, reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
