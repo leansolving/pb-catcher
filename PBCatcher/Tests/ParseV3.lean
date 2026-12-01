@@ -3,7 +3,7 @@ Copyright (c) 2026 Stefan Szeider. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Stefan Szeider
 -/
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Parser test: VeriPB 3 kernel format
@@ -19,7 +19,7 @@ OPB constraint values and check that malformed OPB and proof input is
 rejected. The last test runs
 `veripb_reflect` on a small instance with named (non-`x<N>`) variables, so
 that the name table reaches the proof parser (`parseOPBNamed` →
-`checkProofBool`).
+`Fast.checkOPBBoolFast` → `Fast.checkProofBoolFast`).
 -/
 
 namespace PBCatcher.Tests.ParseV3
@@ -108,9 +108,10 @@ def expectConstrs (name : String) (cs : Array Sat.PB.Constr)
   if got != expected then
     throw (IO.userError s!"{name}: constraints {repr got}, expected {repr expected}")
 
-/-- Parse a proof whose formula has only `x<N>` variables. -/
+/-- Parse a proof whose formula has only `x<N>` variables, with the formula
+line `f 0 ;` before `body` (the parser requires it). -/
 def parseProof (body : String) : Except String VeriPBProof :=
-  parseVeriPBProof s!"pseudo-Boolean proof version 3.0\n{body}end pseudo-Boolean proof ;\n"
+  parseVeriPBProof s!"pseudo-Boolean proof version 3.0\nf 0 ;\n{body}end pseudo-Boolean proof ;\n"
 
 end PBCatcher.Tests.ParseV3
 
@@ -207,39 +208,71 @@ open PBCatcher PBCatcher.Tests.ParseV3 in
   match parseProof "conclusion SAT : ;\n" with
   | .ok p =>
     match p.steps.toList with
-    | [.conclusionSat (some [])] => pure ()
+    | [.formulaSize 0, .conclusionSat (some [])] => pure ()
     | _ => throw (IO.userError "conclusion SAT : ; not parsed as the all-false assignment")
   | .error e => throw (IO.userError s!"conclusion SAT : ;: {e}")
   match parseProof "conclusion BOUNDS 3 5 : ;\n" with
   | .ok p =>
     match p.steps.toList with
-    | [.conclusionBounds (.finite 3) none (.finite 5) (some [])] => pure ()
+    | [.formulaSize 0, .conclusionBounds (.finite 3) none (.finite 5) (some [])] => pure ()
     | _ => throw (IO.userError "conclusion BOUNDS 3 5 : ; not parsed as the all-false assignment")
   | .error e => throw (IO.userError s!"conclusion BOUNDS 3 5 : ;: {e}")
   -- a solution hint is kept
   match parseProof "conclusion SAT : x1 ~x2 ;\n" with
   | .ok p =>
     match p.steps.toList with
-    | [.conclusionSat (some [.pos "x1", .neg "x2"])] => pure ()
+    | [.formulaSize 0, .conclusionSat (some [.pos "x1", .neg "x2"])] => pure ()
     | _ => throw (IO.userError "conclusion SAT hint lost")
   | .error e => throw (IO.userError s!"conclusion SAT : x1 ~x2 ;: {e}")
-  -- variable indices are bounded by the token count (13 tokens here)
+  -- variable indices are bounded by the token count (16 tokens here)
   match parseProof "sol x10 aa bb ;\n" with
   | .ok p =>
     if p.numVars != 12 then throw (IO.userError s!"sol x10 aa bb: {p.numVars} variables")
   | .error e => throw (IO.userError s!"sol x10 aa bb: {e}")
-  -- malformed proofs are rejected
-  for (what, body) in [
-      ("huge variable index", "pol 1 x99999999999 + ;\n"),
-      -- 12 tokens: `x12` (index 11) fits, the fresh `aa` would get index 12
-      ("fresh name beyond the bound", "sol x12 aa ;\n"),
-      ("digit separator in an ID", "pol 1_0 1 + ;\n"),
-      ("digit separator in a rup hint", "rup 1 x1 >= 1 : 1_0 ;\n"),
-      ("double sign", "rup +-3 x1 >= 1 : ;\n")] do
+  -- 15 tokens: `x15` (index 14) fits, and the fresh `aa` gets index 15, below
+  -- the bound (one above the largest `x<N>` index plus the token count)
+  match parseProof "sol x15 aa ;\n" with
+  | .ok p =>
+    if p.numVars != 16 then throw (IO.userError s!"sol x15 aa: {p.numVars} variables")
+  | .error e => throw (IO.userError s!"sol x15 aa: {e}")
+  -- malformed proofs are rejected; the two index cases by the index check
+  -- (`expect`: a text the message must contain)
+  for (what, body, expect) in [
+      ("huge variable index", "pol 1 x99999999999 + ;\n",
+        "variable index of 'x99999999999' too large"),
+      -- 15 tokens: `x16` (index 15) is at the formula's count 0 plus the token count
+      ("variable index at the bound", "sol x16 aa ;\n",
+        "variable index of 'x16' too large (the proof has 15 tokens)"),
+      ("digit separator in an ID", "pol 1_0 1 + ;\n", ""),
+      ("digit separator in a rup hint", "rup 1 x1 >= 1 : 1_0 ;\n", ""),
+      ("double sign", "rup +-3 x1 >= 1 : ;\n", "")] do
     match parseProof body with
     | .ok _ => throw (IO.userError s!"proof {what}: accepted")
-    | .error _ => pure ()
+    | .error e =>
+      unless expect.isEmpty || (e.splitOn expect).length > 1 do
+        throw (IO.userError s!"proof {what}: rejected for '{e}', expected '{expect}'")
   IO.println "parser strictness checks passed"
+
+open PBCatcher in
+#eval show IO Unit from do
+  -- the formula line `f N ;` must directly follow the header and occur once
+  -- (CakePB); these proofs bypass `parseProof`, which adds `f 0 ;`
+  let hdr := "pseudo-Boolean proof version 3.0\n"
+  let ftr := "end pseudo-Boolean proof ;\n"
+  for (what, proof, expected) in [
+      ("no f line", s!"{hdr}rup 1 x1 >= 1 : ;\n{ftr}",
+        "expected the formula line 'f N ;' after the header (at token 4)"),
+      ("second f line after a step", s!"{hdr}f 1 ;\nrup 1 x1 >= 1 : ;\nf 1 ;\n{ftr}",
+        "the formula line 'f N ;' is allowed only directly after the header (at token 15)"),
+      ("f line inside a pbc subproof",
+        s!"{hdr}f 1 ;\npbc 1 x1 >= 1 : subproof\nf 1 ;\nqed : 2 ;\n{ftr}",
+        "the formula line 'f N ;' is allowed only directly after the header (at token 15)")] do
+    match parseVeriPBProof proof with
+    | .ok _ => throw (IO.userError s!"proof with {what}: accepted")
+    | .error e =>
+      if e != expected then
+        throw (IO.userError s!"proof with {what}: error '{e}', expected '{expected}'")
+  IO.println "formula line checks passed"
 
 namespace PBCatcher.Tests.ParseV3
 

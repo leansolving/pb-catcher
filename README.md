@@ -1,45 +1,90 @@
 # pb-catcher: VeriPB Proof Certificates for Lean 4
 
 [![CI](https://github.com/leansolving/pb-catcher/actions/workflows/ci.yml/badge.svg)](https://github.com/leansolving/pb-catcher/actions/workflows/ci.yml)
-[![Lean](https://img.shields.io/badge/Lean-v4.30.0-blue)](https://github.com/leanprover/lean4/releases/tag/v4.30.0)
+[![Lean](https://img.shields.io/badge/Lean-v4.36.0-blue)](https://github.com/leanprover/lean4/releases/tag/v4.36.0)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-**pb-catcher** provides verified pseudo-Boolean proof checking in Lean 4. Reads [VeriPB](https://gitlab.com/MIAOresearch/software/VeriPB) kernel-format proofs and produces Lean theorems, analogous to `Std.Tactic.BVDecide` (LRAT) but for pseudo-Boolean reasoning. VeriPB's kernel format is the fully-elaborated proof format produced by `veripb --elaborate`, in which every inference step is made explicit. Standalone Lean 4 project with no Mathlib dependency.
+**pb-catcher** provides verified pseudo-Boolean (PB) proof checking in Lean 4 (a pseudo-Boolean constraint is a linear inequality over 0/1 literals). It reads certificates in the kernel format of [VeriPB](https://gitlab.com/MIAOresearch/software/VeriPB) and produces Lean theorems. VeriPB is a checker of pseudo-Boolean certificates of unsatisfiability, satisfiability and optimality bounds. pb-catcher is analogous to `Std.Tactic.BVDecide` (the library of Lean's `bv_decide` tactic, which checks LRAT certificates), but for pseudo-Boolean reasoning. VeriPB's kernel format is the fully elaborated proof format produced by `veripb --elaborate`, in which every inference step is made explicit; in this README, a file in this format is called a certificate. The checker runs as compiled native code, so the Lean compiler is trusted (see [Trust](#trust)). The command `veripb_reflect` states its theorems about the text of the OPB file (the input instance in the OPB text format of pseudo-Boolean solvers). pb-catcher is a standalone Lean 4 project with no Mathlib dependency.
 
-**Paper:** S. Szeider. *PBLean: Pseudo-Boolean Proof Certificates for Lean 4.* [arXiv:2602.08692](https://arxiv.org/abs/2602.08692), 2026. The tool was called PBLean until v0.6.0; it is part of the catcher family with [lrat-catcher](https://github.com/leansolving/lrat-catcher) and [count-catcher](https://github.com/leansolving/count-catcher).
+<p align="center"><img src="docs/overview.svg" alt="A pseudo-Boolean solver solves the OPB file, veripb --elaborate turns its log into a certificate, and veripb_reflect runs the fast checker, which is proved equal to the verified checker, and produces a Lean theorem about the OPB text that the Lean kernel checks, with the Lean compiler trusted for the native run." width="880"></p>
 
-## Architecture
+The verdict of the fast checker, the function that is compiled and run, is included in the proof as one native axiom (the axiom that `Lean.Meta.nativeEqTrue` records for one native evaluation), so the Lean compiler is trusted, and the Lean kernel checks everything else.
 
-Three-layer design mirroring LRAT:
+**Paper:** [arXiv:2602.08692](https://arxiv.org/abs/2602.08692). The tool was called PBLean until v0.6.0; it is part of the catcher family with [lrat-catcher](https://github.com/leansolving/lrat-catcher) and [count-catcher](https://github.com/leansolving/count-catcher).
 
-| Layer | File | Description |
-|-------|------|-------------|
-| Kernel | `PBCatcher/PseudoBoolean.lean` | PB constraint types, evaluation, soundness lemmas |
-| Kernel | `PBCatcher/Dominance.lean` | Order semantics and soundness theorems of the dominance rule |
-| Metaprogram | `PBCatcher/FromVeriPB.lean` | Parser, normalization, `Expr`-level proof construction |
-| Reflection | `PBCatcher/ReflectCheck.lean` | Verified checker definitions (pol, RUP, redundance, dominance and order goals) |
-| Reflection | `PBCatcher/ReflectFast.lean` | Runtime implementation of the checker (`@[implemented_by]`) |
-| Reflection | `PBCatcher/Reflect.lean` | `checkProofBool`, `proofClaim?`, soundness proofs, `veripb_reflect`, `mkFormulaUnsatProof` |
+## Building
 
-Verification uses reflection: a Boolean checker with a proved soundness theorem, executed as compiled native code via `native_decide` (same trade-off as `bv_decide`). The verified checker is written over lists for provability; at runtime `@[implemented_by]` swaps in an array-based implementation that must be extensionally equal to it. That equality is tested, not proved: `Tests/Normalize.lean` and `Tests/FastConstr.lean` compare the runtime operations against verbatim copies of the verified definitions on random inputs, and `Tests/Differential.lean` (and `applications/difftest.lean` for the large proofs) runs both checkers side by side and requires identical constraint databases after every proof step.
+Building requires [elan](https://github.com/leanprover/elan). The exact Lean version is set in the `lean-toolchain` file.
 
-Downstream projects that produce `formulaUnsat` theorems from their own encodings can call `PBCatcher.Reflect.mkFormulaUnsatProof` to build the reflection bridge term instead of assembling it by hand.
+```
+lake build                 # build everything
+lake build PBCatcherKernel    # build the checker modules and the tests
+```
 
-`veripb_reflect name "f.opb" "p.pbp"` registers a theorem that matches the proof's conclusion: `formulaUnsat F` for `conclusion UNSAT`, `formulaSatisfiable F` for `conclusion SAT`, and `formulaBounds F obj offset lb ub` for `conclusion BOUNDS lb : id ub` (every solution has objective value at least `lb`, some solution has value at most `ub`; `none` stands for `INF`). The objective in the statement is the normalized min-form objective `objVal obj v + offset` (normalized nonnegative terms `obj`, constant `offset`). For `max: f` the parser negates the objective, as VeriPB does, so the statement is about `−f`: `lb` gives `f ≤ −lb` for every solution and `ub` gives a solution with `f ≥ −ub`. `formulaBounds_optimum` turns equal bounds into the optimum. The conclusion must close the proof as in VeriPB and CakePB: the only `output` line (`output NONE ;`, or an output claim `output DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL FILE ;` accepted under CakePB's bound-side conditions; the claim about the output formula is not certified, and the message says so), then the only `conclusion` line, then the end line.
+The checker modules are precompiled to native code (`precompileModules`, like `bv_decide`), so during `lake build` all certificate checks run compiled rather than interpreted.
 
-## Supported VeriPB rules
+**Checks and tests**
 
-`pol` (polynomial arithmetic: `+`, `*`, `d`, `s`, `w` weakening, `-`, `c` division in variable form, `n`/`m` mixed-integer rounding), `rup` (reverse unit propagation), `ia` (implication), `pbc`/`subproof`/`qed` (proof by contradiction), `red` (redundance-based strengthening with explicit subproofs and proof goals), `deld`/`delc` (deletion, including checked core deletion `delc id : witness : subproof`), `core`, `strengthening_to_core`, `sol`/`soli`/`obji` (solution logging and objective-improvement assertions), `eobj`/`obju new|diff` (objective equality and objective updates with core-only subproofs), `f` (formula size), `output NONE` and `output DERIVABLE/EQUISATISFIABLE/EQUIOPTIMAL FILE` (accepted as footers under CakePB's bound-side preconditions; the claim about the output formula itself is not certified, the registered theorem is the conclusion's), `conclusion UNSAT/SAT/BOUNDS/NONE`, `def_order` (spec, transitivity and reflexivity proofs checked, with CakePB's fresh-variable conditions), `load_order`, `dom` (dominance-based strengthening under a loaded order, with `scope leq`/`scope geq` blocks and CakePB's fresh-variable conditions), and `red`, checked `delc` and `obju` while an order is loaded (`red` and checked `delc` with the order goals, `scope leq` and CakePB's fresh-variable conditions). Parsed but rejected by the checker: `output ... IMPLICIT/PERMUTATION/CONSTRAINTS`.
+After `lake build`, the following commands run the CI checks in CI order, then the differential test on the certificates of the [application modules](#application-modules), which takes a few minutes:
+```
+lake build PBCatcherReflect:shared    # link the checker library that the scripts load
+lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/Axioms.lean
+lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/AxiomsNeg.lean
+lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/NativeConsistency.lean
+sh scripts/replay.sh                  # replays the modules that scripts/Axioms.lean lists
+sh scripts/replay_neg.sh
+sh scripts/tripwire.sh
+lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib applications/difftest.lean
+```
+The library file is `.dylib` on macOS and `.so` on Linux, where CI also puts the toolchain's library directory (`lean --print-libdir`) on `LD_LIBRARY_PATH`.
 
-Known differences to VeriPB 3 and CakePB. pb-catcher rejects some proofs that VeriPB and CakePB accept: all `rup` hint ids are resolved before propagation, so an unknown id after the conflicting hint rejects the step; `dom` follows CakePB: it needs a loaded order, its core, order and objective goals need a proof or a syntactic discharge, and its strict goal needs an explicit `proofgoal` outside any scope or in `scope geq` (VeriPB autoproves missing goals and accepts `dom` without an order); under a loaded order `red` and checked `delc` need their order goals (unless the witness maps no variable of the loaded literals) and their objective goal proved or syntactically discharged (VeriPB autoproves them), and a plain `delc` needs every constraint in the core (CakePB; VeriPB accepts); under `strengthening_to_core`, every constraint joins the core at `on`, and the `red` goals of core constraints need a proof or a syntactic discharge (CakePB; VeriPB only sets a flag and autoproves missing goals); a goal id with a leading zero (`#01`) never counts as proved (CakePB accepts it, VeriPB 3.0.2 rejects it as a syntax error); a witness that maps a variable twice to different targets is rejected (both references use the last entry); `scope leq` in a `red` without a loaded order is rejected (CakePB accepts it with no premises); the order's aux variables must not occur in the database, the constraint, the objective or the witness image at every `dom`, and at a `red` or checked `delc` that uses a scope or touches the loaded literals and does not close with `qed : id` (CakePB; VeriPB checks none of these conditions and accepts such proofs); a `def_order` without a reflexivity block is rejected (CakePB; VeriPB accepts it when every reflexivity goal is trivial), and so are `load_order ;` with no order loaded, a `spec` block with a step other than `red`, and transitivity fresh variables that overlap the order's variables (all CakePB; VeriPB accepts); an `obju` without `: subproof`, with a closing `qed : id`, or with an unproved non-trivial goal is rejected (VeriPB autoproves such goals, CakePB rejects them). An OPB objective without terms counts as absent, so `obji`/`eobj`/`obju` on it are rejected (both references accept), and an objective without terms, also one that `obju` reduced to a constant, has no objective goal in `red` and `dom`: a `proofgoal` for `#k+2` (`#2` without an order) is then rejected (CakePB has the goal, trivially true). Output claims `output G FILE` are accepted without the output formula when the bound-side conditions hold (CakePB rejects `EQUISATISFIABLE`/`EQUIOPTIMAL` without the file); `sol : v` on an instance without objective is accepted with `v = 0` (CakePB; VeriPB rejects). pb-catcher accepts some proofs that VeriPB rejects, without losing soundness: a negative degree is clamped to 0, which gives a stronger constraint; checked deletion under strengthening-to-core does not require an empty witness (CakePB accepts this too); and a database goal of `red` or a core goal of `dom` may be discharged by equality with any proved goal of compatible scope, also one whose own goal CakePB skips as trivial (CakePB then rejects). Conclusions follow CakePB: an upper bound above the best solution value and `conclusion SAT`/`UNSAT` on an instance with an objective are accepted (VeriPB rejects them), and the lower bound of `conclusion BOUNDS` needs its hint `lb : id`, whose constraint must imply the bound even when the database contains a contradiction elsewhere (VeriPB searches the database). `conclusion UNSAT` after a logged solution and `scope geq` in a `red` are rejected, as by both references. `conclusion SAT : ;` is read as the all-false assignment, as CakePB does; VeriPB reads it as no hint (likewise an upper bound `ub : ;`).
+The differential tests are regression tests for the fast checker, which works on arrays, and the verified checker, which is written over lists so that proofs about it are easier (both described under [Architecture](docs/reference.md#architecture)):
 
-In `veripb_reflect`, `rup C : hints` is checked by verified PB unit propagation as CakePB checks it: one pass over the hints in order, the negated target through an explicit `~`. The Expr-level `veripb_proof` path keeps its addition-based certificate.
+- `Tests/Normalize.lean` and `Tests/FastConstr.lean` compare the operations of the fast checker against verbatim copies of the verified definitions on random inputs.
+- `Tests/Differential.lean` runs both checkers side by side and requires identical constraint databases after every certificate step.
+- `applications/difftest.lean` does the same for the large certificates, with the whole database compared at the start, every 2,000 steps and at the end. In between, it compares the database size, the id counter, the objective fields, the core (VeriPB's core set, a marked subset of the constraint database), the orders (preorders on assignments that a certificate defines) and the newest constraint.
+- `Tests/OPBParse.lean` (and `applications/difftest_opb.lean` for large OPB files) compares the byte-level OPB parser with the string-based parser `parseOPBNamedRef` on every OPB file of the repository, on edge cases and on random OPB texts and mutations.
+
+When it is run as in the differential tests, the verified checker uses the proved `@[csimp]` replacement of its normalizer (a proved equation `f = g` by which compiled code runs `g` for `f`). See "Compiled replacements" in [Architecture](docs/reference.md#architecture) for this replacement.
+
+## Usage
+
+`veripb_reflect name "f.opb" "p.pbp"` registers a theorem about the text of the OPB file (a string literal `s` in the statement) that matches the certificate's conclusion. For example, the following file contains a proof that the pigeonhole instance PHP(2,1) of the tests (`PBCatcher/Tests/Reflect.lean`) is unsatisfiable:
+
+```lean
+import PBCatcher
+
+veripb_reflect php21_reflect
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/php21_kernel.pbp"
+```
+
+**Statement forms**
+
+- The statement is `OPBUnsat s` for `conclusion UNSAT` and `OPBSatisfiable s` for `conclusion SAT`.
+- For `conclusion BOUNDS lb : id ub`, the statement gives bounds on the objective. For `min: f` it is `OPBMinBounds s lb ub` (every solution has `f ≥ lb`, some solution has `f ≤ ub`). For `max: f` it is `OPBMaxBounds s (−ub) (−lb)` (every solution has `f ≤ −lb`, some solution has `f ≥ −ub`; VeriPB's bounds are on `−f`). `none` stands for `INF`.
+- For `conclusion NONE` the checker checks every step, but there is no claim (what a certificate's conclusion certifies). So the command registers no theorem and reports the error "VeriPB reflection checker rejected the proof".
+- `veripb_reflect_array` states the theorem about the parsed constraint array: `formulaUnsat F`, `formulaSatisfiable F` or `formulaBounds F obj offset lb ub` with the normalized objective in minimization form `objVal obj v + offset` (for `max: f` about `−f`).
+- For `veripb_reflect_array` statements, the optimum follows from equal bounds by `formulaBounds_optimum`.
+
+**Input and limits**
+
+- `veripb_reflect` refuses a BOUNDS conclusion about a file without an objective (`veripb_reflect_array` accepts it).
+- As in VeriPB and CakePB, the certificate must end with the only `output` line, then the only `conclusion` line, then the end line. CakePB is the formally verified proof checker for VeriPB certificates and is built with CakeML ([repository](https://gitlab.com/MIAOresearch/software/cakepb)).
+- The OPB dialect is that of VeriPB 3 with restrictions, which include the following. An `x`-name must be canonical (`x0`, `x01` are rejected, since a competition-format reader would read `x01` as `x1`). There is at most one objective, and it must be the first OPB statement. An OPB statement must have nothing but blanks after its `;` (VeriPB ignores such trailing content).
+- The differences from the general and the competition OPB formats are listed in `PBCatcher/OPBSpecCore.lean`.
+- The text is part of the statement and of the `.olean`, so files above 16,000,000 bytes are refused. Pass a larger limit with the optional trailing argument `(maxOPBBytes := n)`, as in `veripb_reflect name "f.opb" "p.pbp" (maxOPBBytes := 20000000)`, or use `veripb_reflect_array`.
+
+**Subject of the theorems**
+
+- The theorems of `veripb_reflect` are about the OPB text (see the statement forms above).
+- The application commands (such as `independent_set_reflect`, see [Application modules](#application-modules)) state theorems about Lean encoding terms.
 
 ## Application modules
 
-Each module provides a trusted PB encoding and soundness theorems for a combinatorial problem. The `applications/` directory contains the corresponding OPB encodings and VeriPB kernel proofs, loaded at elaboration time. Naming convention: `Paley_97.opb` (encoding) and `Paley_97_kernel.pbp` (kernel proof).
+Each module contains a trusted PB encoding and soundness theorems for a combinatorial problem. The `applications/` directory contains the corresponding OPB encodings and certificates, loaded at elaboration time. Files are named as in `Paley_97.opb` (encoding) and `Paley_97_kernel.pbp` (certificate).
 
-**Independent set** (`IndependentSet.lean`) — Independence number of Paley graphs for all primes p ≡ 1 (mod 4) from 13 to 101. (Paley(5) is omitted as α(K₅) = 1 is trivial.)
+**Independent set** (`IndependentSet.lean`). The independence number of Paley graphs is proved for all primes p ≡ 1 (mod 4) from 13 to 101. (Paley(5) is the 5-cycle, with α = 2; it is omitted as trivial.)
 ```lean
 theorem paley13_alpha  : independenceNumber (paley 13)  3
 theorem paley17_alpha  : independenceNumber (paley 17)  3
@@ -54,16 +99,15 @@ theorem paley97_alpha  : independenceNumber (paley 97)  6
 theorem paley101_alpha : independenceNumber (paley 101) 5
 ```
 
-The same eleven independence numbers are also proved from one *optimization* proof each (`independent_set_opt_reflect`, namespace `PaleyOptShowcase`): RoundingSat minimizes `-1 x1 ... -1 xp` over the edge constraints and its elaborated proof ends with `conclusion BOUNDS -k : id -k : solution`, which the bridge theorem `independenceNumber_of_bounds` turns into `independenceNumber (paley p) k`, both directions from a single certificate (the decision route above needs an UNSAT proof plus a witness checked by `native_decide`). All eleven take about 13 s together.
+The same eleven independence numbers are also proved from one *optimization* certificate each (`independent_set_opt_reflect`, namespace `PaleyOptShowcase`). RoundingSat ([repository](https://gitlab.com/MIAOresearch/software/roundingsat)) is a pseudo-Boolean solver that writes VeriPB proofs. It minimizes `-1 x1 ... -1 xp` over the edge constraints, and VeriPB elaborates its proof into a certificate that ends with `conclusion BOUNDS -k : id -k : solution`. By the theorem `independenceNumber_of_bounds`, this conclusion implies `independenceNumber (paley p) k`. Here pb-catcher proves both directions from a single certificate. In the decision form above, pb-catcher needs an UNSAT certificate plus a witness for each theorem, and the Lean kernel checks the witness.
 
-The data yields a formally verified non-monotonicity result: α(Paley(97)) = 6 > 5 = α(Paley(101)).
+The theorem below states the formally verified values α(Paley(97)) = 6 and α(Paley(101)) = 5. Since 6 > 5, α of Paley graphs is not monotone in p.
 ```lean
 theorem paley_alpha_not_monotone :
-    ∃ p q : Nat, p < q ∧ ∃ a b : Nat,
-      independenceNumber (paley p) a ∧ independenceNumber (paley q) b ∧ a > b
+    independenceNumber (paley 97) 6 ∧ independenceNumber (paley 101) 5
 ```
 
-**Langford pairing** (`Langford.lean`) — No Langford pairing of orders 6, 9 and 10 exists. The order-10 proof is satsuma's symmetry breaking (`def_order`, `load_order`, one `dom` step) followed by CaDiCaL's core lemmas as `rup` steps.
+**Langford pairing** (`Langford.lean`). No Langford pairing of orders 6, 9 and 10 exists. The order-10 certificate starts with the symmetry breaking (`def_order`, `load_order`, one `dom` step) of satsuma, a symmetry-breaking tool for CNF formulas. It continues with the lemmas of CaDiCaL's refutation as `rup` steps.
 ```lean
 -- Langford namespace
 theorem langford6_impossible : ¬hasLangfordPairing 6
@@ -71,40 +115,37 @@ theorem langford9_impossible : ¬hasLangfordPairing 9
 theorem langford10_impossible : ¬hasLangfordPairing 10
 ```
 
-**Schur number** (`Schur.lean`) — S(2) = 4: {1,...,4} has a Schur-free 2-coloring but {1,...,5} does not. Generalized to k-coloring: S(3) = 13 verified via one-hot encoding.
+**Schur number** (`Schur.lean`). S(2) = 4: {1,...,4} has a Schur-free 2-coloring but {1,...,5} does not. The module also covers k colors with a direct encoding (at-least-one color per element plus no monochromatic triple). It contains a proof of S(3) = 13. The set {1,...,13} has a Schur-free 3-coloring, which the Lean kernel checks, and {1,...,14} has none.
 ```lean
 -- Schur namespace
 theorem schur_number_2 : schurNumber 4
 theorem schur14_impossible : ¬hasKSchurFreeColoring 3 14
+theorem schur_number_3 : hasKSchurFreeColoring 3 13 ∧ ¬hasKSchurFreeColoring 3 14
 ```
 
-**Van der Waerden number** (`VanDerWaerden.lean`) — W(2,3) = 9: {1,...,8} has an AP-free 2-coloring but {1,...,9} does not. Generalized to k-term APs: W(2,4) = 35 verified.
+**Van der Waerden number** (`VanDerWaerden.lean`). W(2,3) = 9: {1,...,8} has a 2-coloring without a monochromatic 3-term arithmetic progression (AP) but {1,...,9} does not. The module also covers k-term APs and contains a proof of W(2,4) = 35. The set {1,...,34} has a 2-coloring without a monochromatic 4-term AP, which the Lean kernel checks, and {1,...,35} has none.
 ```lean
 -- VanDerWaerden namespace
-theorem vdw_number_2_3 : vanDerWaerdenNumber 8
+theorem vdw_number_2_3 : vanDerWaerdenNumber 9
 theorem vdw35_impossible : ¬hasKAPFreeColoring 4 35
+theorem vdw_number_2_4 : hasKAPFreeColoring 4 34 ∧ ¬hasKAPFreeColoring 4 35
 ```
 
-**Ramsey number** (`Ramsey.lean`) — R(3,3) = 6: K₅ has a triangle-free 2-coloring but K₆ does not. Generalized to asymmetric R(s,t): R(3,4) ≤ 9 and R(3,5) ≤ 14 verified. The R(3,5) proof breaks the vertex symmetry with satsuma's dominance steps (13 `dom` steps under a lexicographic order) before the CDCL refutation; plain CDCL does not refute the unbroken K₁₄ formula within 20 minutes.
+**Ramsey number** (`Ramsey.lean`). R(3,3) = 6: K₅ has a 2-coloring without a monochromatic triangle but K₆ does not. The module also covers asymmetric R(s,t) and contains proofs of R(3,4) ≤ 9 and R(3,5) ≤ 14. In the R(3,5) certificate, the vertex symmetry is broken by satsuma's dominance steps (13 `dom` steps under a lexicographic order; the dominance rule may drop solutions that have a smaller solution in the order, Bogaerts et al., see [References](#references)) before the CDCL refutation.
 ```lean
 -- Ramsey namespace
-theorem ramsey_3_3 : ramseyNumber 5
+theorem ramsey_3_3 : ramseyNumber 6
 theorem ramsey9_34_impossible : ¬hasAsymRamseyFreeColoring 9 3 4
 theorem ramsey14_35_impossible : ¬hasAsymRamseyFreeColoring 14 3 5
 ```
 
-**Equitable coloring** (`EquitableColoring.lean`) — The equitable chromatic number of K_{3,3,1} is 5.
+**Equitable coloring** (`EquitableColoring.lean`). The equitable chromatic number of K_{3,3,1} is 5.
 ```lean
--- EquitableColoring namespace
+-- EqColoringShowcase namespace
 theorem k331_eq_chromatic : equitableChromaticNumber k331 5
 ```
 
-**Pigeonhole principle** (`Tests/Reflect.lean`, `applications/php/`) — PHP(3,2) is unsatisfiable. Exercises the `red` rule for symmetry breaking via a cyclic substitution witness.
-```lean
-theorem php32_red_reflect : formulaUnsat
-```
-
-**Bin packing** (`BinPacking.lean`) — 12 items of sizes [10,9,8,8,6,5,4,4,4,4,4,4] do not fit into 5 bins of capacity 14. The total size equals 5×14 = 70 (not refutable by weight alone); unsatisfiability follows from a rounding argument on the capacity constraints. The optimization form (`binpack_opt_reflect`, bin-use variables `y_j`, objective `min: Σ y_j`) proves that 6 bins are the minimum from one proof with 6 or with 7 bins available.
+**Bin packing** (`BinPacking.lean`). 12 items of sizes [10,9,8,8,6,5,4,4,4,4,4,4] do not fit into 5 bins of capacity 14. The total size equals 5×14 = 70, so a comparison of total size and total capacity does not refute a packing. Unsatisfiability follows from a rounding argument on the capacity constraints. The optimization form (`binpack_opt_reflect`) has bin-use variables `y_j` and the objective `min: Σ y_j`. In this form, pb-catcher proves the minimum of 6 bins from one certificate, once with 6 and once with 7 bins available.
 ```lean
 -- BinPacking namespace
 theorem bp12_5_impossible : ¬hasPacking inst12_5
@@ -112,7 +153,7 @@ theorem bp12_m6_minBins : minBins inst12_m6 6
 theorem bp12_m7_minBins : minBins inst12_m7 6
 ```
 
-**Vertex cover** (`VertexCover.lean`) — Minimum vertex covers from one optimization proof each (`vertex_cover_reflect`): the Petersen graph needs 6 vertices, Paley(13), Paley(17) and Paley(29) need 10, 14 and 25.
+**Vertex cover** (`VertexCover.lean`). Minimum vertex covers are proved from one optimization certificate each (`vertex_cover_reflect`). The Petersen graph needs 6 vertices, and Paley(13), Paley(17) and Paley(29) need 10, 14 and 25.
 ```lean
 -- VertexCoverShowcase namespace
 theorem petersen_tau : vertexCoverNumber petersen 6
@@ -121,55 +162,59 @@ theorem paley17_tau  : vertexCoverNumber (paley 17) 14
 theorem paley29_tau  : vertexCoverNumber (paley 29) 25
 ```
 
-**Chromatic number** (`Chromatic.lean`) — Colour-class variables with colour-use indicators, objective `min: Σ y_c` (`chromatic_reflect g k c` with `k` colours available): the Petersen graph has chromatic number 3 and the Grötzsch graph (Mycielski of C₅) has chromatic number 4.
+**Chromatic number** (`Chromatic.lean`). The encoding has color-class variables with color-use indicators and the objective `min: Σ y_c` (`chromatic_reflect g k c` with `k` colors available). The Petersen graph has chromatic number 3 and the Grötzsch graph (Mycielski of C₅) has chromatic number 4.
 ```lean
 -- ChromaticShowcase namespace
 theorem petersen_chi  : chromaticNumber petersen 3
 theorem groetzsch_chi : chromaticNumber groetzsch 4
 ```
 
-**Predicate convention:** Each predicate `fooNumber n` asserts that `n` is the largest value for which the feasibility condition holds. For example, `ramseyNumber 5` means K₅ admits a Ramsey-free 2-coloring but K₆ does not, hence R(3,3) = 6.
-
-## Trust base
-
-Standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) plus, per theorem, one native-evaluation axiom (`_native.<command>.ax_<n>`, the same mechanism `native_decide` uses) asserting that the compiled checker run returned `true`.
-
-## Building
-
-Requires [elan](https://github.com/leanprover/elan). The `lean-toolchain` file pins the exact Lean version.
-
-```
-lake build                 # build everything (~40 sec)
-lake build PBCatcherKernel    # build kernel + tests only (~20 sec)
+**Pigeonhole principle** (`Tests/Reflect.lean`, `applications/php/`, a test without an encoding module). PHP(3,2) is unsatisfiable. The test exercises the `red` rule for symmetry breaking via a cyclic substitution witness.
+```lean
+theorem php32_red_reflect : OPBUnsat s  -- s: the text of applications/php/php32.opb
 ```
 
-The checker modules are precompiled to native code (`precompileModules`, like `bv_decide`), so all certificate checks — including the 11 Paley graph independence numbers in `IndependentSet.lean` — run compiled rather than interpreted.
+**Predicate convention:** `schurNumber n` and `independenceNumber G n` assert that `n` is the largest value for which the feasibility condition holds (it holds for `n` and fails for `n + 1`). `vanDerWaerdenNumber n` and `ramseyNumber n` state the number itself, which is the least size without a coloring of the required kind. They assert that `0 < n` and that the condition holds for `n - 1` and fails for `n`. `vertexCoverNumber G n`, `chromaticNumber G n`, `equitableChromaticNumber G n` and `minBins inst n` assert that `n` is the least value for which the condition holds.
+
+**Writing your own**
+
+The theorems of each module are registered by commands such as this one from `PBCatcher/IndependentSet.lean`, which proves that Paley(13) has no independent set of size 4:
+```lean
+independent_set_reflect paley13_no_is4 (paley 13) 4
+  "applications/paley/Paley_13_kernel.pbp"
+```
+The code blocks above contain the statements of the produced theorems. These theorems are built from such commands and from witnesses checked by the Lean kernel.
+
+Downstream projects that produce `formulaUnsat` theorems from their own encodings can call `PBCatcher.Reflect.mkFormulaUnsatProof` to build the proof term by reflection instead of assembling it by hand. The function is in `PBCatcher.ReflectCmd` (import that module or `PBCatcher`).
+
+## Trust
+
+Below is a summary of the trust base and the verdicts of pb-catcher.
+
+- A produced theorem depends on the standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) plus one native axiom for each checker run in its proof.
+- The fast checker that runs is proved equal to the verified checker, and the proof term of each produced theorem contains this equality, which the Lean kernel checks.
+- The Lean compiler, the runtime and the core-library primitives are trusted, and so are the specification `PBCatcher/OPBSpecCore.lean` as the meaning of an OPB text (for `veripb_reflect`) and the Lean encodings (for the application commands). The certificate parser needs no trust, since the soundness theorem applies to every parser output.
+- CI runs the axiom audit with its negative controls, the check of the compiled-code dependencies, the Lean kernel replay and the tripwire (a search of the project sources for meta code). These checks apply to the project as CI builds it, not to theorems that users produce in their own files.
+- pb-catcher's verdict differs from that of VeriPB and CakePB on some certificates. It follows CakePB on the formula line and on `rup` (reverse unit propagation), and `veripb_reflect` rejects every `deld` (deletion) inside a subproof, as VeriPB does.
+
+The reference file contains the [architecture](docs/reference.md#architecture), the [supported VeriPB rules](docs/reference.md#supported-veripb-rules), the [full list of differences](docs/reference.md#known-differences-to-veripb-3-and-cakepb) and the [trust base](docs/reference.md#trust-base).
 
 ## Benchmarks
 
-`applications/benchmark.py` measures end-to-end verification times (one `veripb_reflect` command per instance, in a fresh `lean` process) for all showcase theorems; `applications/timing.lean` times the checker alone.
+`applications/benchmark.py` measures end-to-end verification times (one `veripb_reflect` command per instance, in a fresh `lean` process) for five combinatorial certificates (Langford L(2,6), Schur S(2), van der Waerden W(2,3), Ramsey R(3,3), the equitable coloring of K_{3,3,1}) and the eleven Paley decision certificates. With `--mis` it measures these times for the Paley optimization certificates instead. `applications/timing.lean` times the checker alone.
 ```
 python3 applications/benchmark.py           # Lean verification times
 python3 applications/benchmark.py --full    # Also re-solve + re-elaborate
 ```
-The `--full` mode requires [RoundingSat](https://gitlab.com/MIAOresearch/software/roundingsat) and [VeriPB](https://gitlab.com/MIAOresearch/software/VeriPB) in PATH. Both scripts load the precompiled checker libraries; a plain `lake env lean` run does not, and then the checker executes in Lean's IR interpreter, about 20x slower.
+The `--full` mode requires [RoundingSat](https://gitlab.com/MIAOresearch/software/roundingsat) and [VeriPB](https://gitlab.com/MIAOresearch/software/VeriPB) in PATH. `applications/benchmark.py` passes the precompiled checker library to `lean` (`--load-dynlib`); `applications/timing.lean` must be run with that flag (the command is in its header). A plain `lake env lean` run does not load it, and then the checker executes in Lean's IR interpreter, which is about 17 times slower on the Paley(101) certificate.
 
-Independence numbers of Paley graphs, v0.4.0 on an Apple M2 (Lean 4.30.0):
+**Performance limit**
 
-| p | proof lines | `checkProofBool` | of which parsing | `veripb_reflect` end-to-end |
-|---|---|---|---|---|
-| 53 | 1,848 | 28 ms | 8 ms | 0.97 s |
-| 73 | 9,808 | 176 ms | 45 ms | 1.29 s |
-| 89 | 36,795 | 787 ms | 174 ms | 2.06 s |
-| 101 | 62,924 | 1.33 s | 0.29 s | 2.83 s |
-
-The end-to-end time includes about 0.7 s of Lean startup and, for Paley(101), 0.6 s for compiling the auxiliary definition that `nativeEqTrue` evaluates (the constraint array as a Lean term). The native VeriPB checker verifies the Paley(101) proof in 0.23 s.
-
-The paper reports 200 s for Paley(101) with v0.3.1. That figure was a benchmarking error: the script ran the checker in Lean's IR interpreter instead of the precompiled native code that `lake build` uses. Measured correctly, v0.3.1 took 9.3 s; v0.4.0 brings this to 2.8 s (checker 6.2 s to 1.3 s) through the array-based runtime checker and the byte-level parser. The paper's conclusion that PBLean is about 200x slower than VeriPB should read about 12x end-to-end, or 6x for the checker alone.
+- Certificates whose additions produce many blocked cancellations of complementary pairs are normalized by a routine that is cubic in the constraint length in the worst case.
 
 ## References
 
-- S. Szeider. *PBLean: Pseudo-Boolean Proof Certificates for Lean 4.* [arXiv:2602.08692](https://arxiv.org/abs/2602.08692), 2026.
+- S. Szeider. *PBLean: Pseudo-Boolean Proof Certificates for Lean 4.* [arXiv:2602.08692](https://arxiv.org/abs/2602.08692), 2026. Erratum: the paper reports 200 s for Paley(101) with v0.3.1, a benchmarking error (the script ran the checker in Lean's IR interpreter instead of the precompiled native code), and measured correctly v0.3.1 took 9.3 s.
 - [VeriPB proof system](https://gitlab.com/MIAOresearch/software/VeriPB)
 - B. Bogaerts, S. Gocht, C. McCreesh, J. Nordström. *Certified Symmetry and Dominance Breaking for Combinatorial Optimisation.* AAAI 2022.
 - [RoundingSat PB solver](https://gitlab.com/MIAOresearch/software/roundingsat)

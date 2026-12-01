@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Independent Set Encoding
@@ -131,12 +131,12 @@ theorem evalSum_posLits (f : Valuation) (n : Nat) :
     evalSum f ((List.range n).map fun i => (1, Literal.pos i)) =
     countTrue f n := by
   induction n with
-  | zero => simp [evalSum, countTrue]
+  | zero => simp [evalSum, countTrue]; rfl
   | succ n ih =>
     simp only [List.range_succ, List.map_append, List.map]
     rw [evalSum_append, ih]
     simp only [evalSum, evalLit]
-    rw [countTrue_succ]
+    rw [countTrue_succ (f := f)]
     cases f n <;> simp
 
 theorem cardConstr_sat_implies_bound (n target : Nat) (f : Valuation)
@@ -197,7 +197,7 @@ theorem no_large_indset_of_unsat (g : Graph) (target : Nat)
   · -- c is the cardinality constraint
     apply hnsat
     simp only [mkCardConstr, Constr.sat]
-    rw [evalSum_posLits]
+    rw [evalSum_posLits (f := f)]
     exact hcount
 
 -- Bridge theorem for connecting PB refutation to mathematical statement
@@ -266,6 +266,35 @@ theorem witness_indset (g : Graph) (k : Nat) (f : Nat → Bool)
     (hsize : checkSize g.numVerts k f = true) :
     hasIndependentSet g k :=
   ⟨f, checkIndependent_spec g f hindep, checkSize_spec g.numVerts k f hsize⟩
+
+/-- Independence check for `paley p` that the kernel evaluates cheaply: it tests
+    only the pairs of selected vertices instead of building the edge list
+    (`checkIndependent (paley 101) f` by `decide +kernel` takes about 13 s). -/
+private def paleyIndepCheck (p : Nat) (f : Nat → Bool) : Bool :=
+  let s := (List.range p).filter f
+  s.all fun i => s.all fun j => !(i < j && isQuadResidue ((p + j - i) % p) p)
+
+private theorem checkIndependent_paley (p : Nat) (f : Nat → Bool)
+    (h : paleyIndepCheck p f = true) : checkIndependent (paley p) f = true := by
+  simp only [paleyIndepCheck, List.all_eq_true, List.mem_filter, List.mem_range] at h
+  simp only [checkIndependent, paley, List.all_eq_true, List.mem_flatMap, List.mem_range,
+    List.mem_filterMap]
+  rintro ⟨u, v⟩ ⟨i, hi, j, hj, hij⟩
+  split at hij
+  · rename_i hc
+    cases hij
+    cases hu : f u <;> cases hv : f v <;> simp
+    have := h u ⟨hi, hu⟩ v ⟨hj, hv⟩
+    simp [hc] at this
+  · cases hij
+
+/-- Witness for a lower bound on the independence number of a Paley graph,
+    checked by kernel evaluation of `paleyIndepCheck`. -/
+private theorem witness_indset_paley (p k : Nat) (f : Nat → Bool)
+    (hindep : paleyIndepCheck p f = true)
+    (hsize : checkSize (paley p).numVerts k f = true) :
+    hasIndependentSet (paley p) k :=
+  witness_indset (paley p) k f (checkIndependent_paley p f hindep) hsize
 
 -- Elaboration command
 
@@ -385,7 +414,8 @@ elab "independent_set_decide " n:ident ppSpace gExpr:term:max
     }
     Lean.logInfo m!"Registered {name} : ¬ hasIndependentSet G {target} (fully verified)"
 
--- Reflection-based verification (scalable, uses native_decide)
+-- Reflection-based verification: native evaluation of the fast checker
+-- (`Lean.Meta.nativeEqTrue`, one axiom `_native.independent_set_reflect.ax_*` per use)
 -- Proves ¬hasIndependentSet g target from a pre-computed kernel proof file.
 elab "independent_set_reflect " n:ident ppSpace gExpr:term:max
     ppSpace targetTerm:num ppSpace proofFile:str : command => do
@@ -397,37 +427,24 @@ elab "independent_set_reflect " n:ident ppSpace gExpr:term:max
     let target := targetTerm.getNat
     let targetVal := mkRawNatLit target
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
-    -- Build Exprs symbolically (native_decide evaluates at compile time)
+    -- Build Exprs symbolically (computed by the native evaluation of the fast checker,
+    -- `Lean.Meta.nativeEqTrue`)
     let constrsExpr := mkApp2 (mkConst ``encode) gVal targetVal
     let numVarsExpr := mkApp (mkConst ``Graph.numVerts) gVal
-    let proofStrExpr := mkStrLit proofStr
-    -- checkProofBool (encode g target) numVerts proofStr
-    let checkExpr := mkApp5 (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `independent_set_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    -- checkProof_sound → formulaUnsat (encode g target)
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `independent_set_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     -- no_large_indset_of_unsat → ¬hasIndependentSet g target
     let finalProof := mkApp3 (mkConst ``no_large_indset_of_unsat)
       gVal targetVal unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasIndependentSet) gVal targetVal)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasIndependentSet (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      "¬ hasIndependentSet"
 
 /-! ### Optimization form: the independence number from one proof
 
@@ -451,10 +468,10 @@ theorem evalSum_negLits (f : Valuation) (n : Nat) :
     evalSum f ((List.range n).map fun i => (1, Literal.neg i)) + countTrue f n
       = n := by
   induction n with
-  | zero => simp [evalSum, countTrue]
+  | zero => simp [evalSum, countTrue]; rfl
   | succ n ih =>
     simp only [List.range_succ, List.map_append, List.map]
-    rw [evalSum_append, countTrue_succ]
+    rw [evalSum_append, countTrue_succ (f := f)]
     simp only [evalSum, evalLit]
     cases f n <;> simp <;> omega
 
@@ -498,13 +515,14 @@ theorem independenceNumber_of_bounds (g : Graph) (k : Nat)
     have hv := hlb f (indset_sat_encodeOpt g f hindep)
     have hv' : -(k : Int) ≤ PBCatcher.Reflect.opbVal (misObjective g) (misOffset g) f :=
       hv
-    rw [misObjective_opbVal] at hv'
+    rw [misObjective_opbVal (f := f)] at hv'
     omega
 
 /-- `independent_set_opt_reflect name g k "proof.pbp"`: the independence
 number `k` of `g` from one VeriPB optimization proof of
 `min: -1 x_1 ... -1 x_n` over the edge constraints (`conclusion BOUNDS
-−k : id −k : solution`), by native evaluation of `checkProofClaimBool`. This records a per-use axiom `checkProofClaimBool ... = true` (`_native.independent_set_opt_reflect.ax_*`, the same mechanism as `native_decide`; see `mkFormulaUnsatProof`). -/
+−k : id −k : solution`), by native evaluation of the fast claim checker
+(`mkClaimProof`). This records a per-use axiom `Fast.checkProofClaimBoolFast ... = true` (`_native.independent_set_opt_reflect.ax_*`, the same mechanism as `native_decide`; see `mkFormulaUnsatProof`). The natively evaluated term also contains the encoder applied to the instance (`encodeOpt g`), which the compiler evaluates too. -/
 elab "independent_set_opt_reflect " n:ident ppSpace gExpr:term:max
     ppSpace kTerm:num ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId
@@ -526,36 +544,28 @@ elab "independent_set_opt_reflect " n:ident ppSpace gExpr:term:max
     let finalProof := mkApp3 (mkConst ``independenceNumber_of_bounds) gVal kVal
       boundsProof
     let finalType := mkApp2 (mkConst ``independenceNumber) gVal kVal
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : independenceNumber G {k} (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"independenceNumber G {k}"
 
 end IndependentSet
 
 -- ============================================================
 -- Paley graph independence numbers
 -- Upper bounds via reflection checker (pre-computed OPB + kernel proofs).
--- Lower bounds via explicit witnesses checked by native_decide.
+-- Lower bounds via explicit witnesses checked by kernel evaluation (`decide`).
 -- ============================================================
 
 namespace PaleyShowcase
 
 section PaleyOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet
 
 -- Paley(13): α = 3
 independent_set_reflect paley13_no_is4 (paley 13) 4
   "applications/paley/Paley_13_kernel.pbp"
 theorem paley13_has_is3 : hasIndependentSet (paley 13) 3 :=
-  witness_indset (paley 13) 3 (fun | 0 | 2 | 8 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 13 3 (fun | 0 | 2 | 8 => true | _ => false)
+    (by decide) (by decide)
 theorem paley13_alpha : independenceNumber (paley 13) 3 :=
   ⟨paley13_has_is3, paley13_no_is4⟩
 
@@ -563,8 +573,8 @@ theorem paley13_alpha : independenceNumber (paley 13) 3 :=
 independent_set_reflect paley17_no_is4 (paley 17) 4
   "applications/paley/Paley_17_kernel.pbp"
 theorem paley17_has_is3 : hasIndependentSet (paley 17) 3 :=
-  witness_indset (paley 17) 3 (fun | 10 | 13 | 16 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 17 3 (fun | 10 | 13 | 16 => true | _ => false)
+    (by decide) (by decide)
 theorem paley17_alpha : independenceNumber (paley 17) 3 :=
   ⟨paley17_has_is3, paley17_no_is4⟩
 
@@ -572,8 +582,8 @@ theorem paley17_alpha : independenceNumber (paley 17) 3 :=
 independent_set_reflect paley29_no_is5 (paley 29) 5
   "applications/paley/Paley_29_kernel.pbp"
 theorem paley29_has_is4 : hasIndependentSet (paley 29) 4 :=
-  witness_indset (paley 29) 4 (fun | 1 | 12 | 15 | 27 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 29 4 (fun | 1 | 12 | 15 | 27 => true | _ => false)
+    (by decide) (by decide)
 theorem paley29_alpha : independenceNumber (paley 29) 4 :=
   ⟨paley29_has_is4, paley29_no_is5⟩
 
@@ -581,8 +591,8 @@ theorem paley29_alpha : independenceNumber (paley 29) 4 :=
 independent_set_reflect paley37_no_is5 (paley 37) 5
   "applications/paley/Paley_37_kernel.pbp"
 theorem paley37_has_is4 : hasIndependentSet (paley 37) 4 :=
-  witness_indset (paley 37) 4 (fun | 22 | 28 | 30 | 36 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 37 4 (fun | 22 | 28 | 30 | 36 => true | _ => false)
+    (by decide) (by decide)
 theorem paley37_alpha : independenceNumber (paley 37) 4 :=
   ⟨paley37_has_is4, paley37_no_is5⟩
 
@@ -590,8 +600,8 @@ theorem paley37_alpha : independenceNumber (paley 37) 4 :=
 independent_set_reflect paley41_no_is6 (paley 41) 6
   "applications/paley/Paley_41_kernel.pbp"
 theorem paley41_has_is5 : hasIndependentSet (paley 41) 5 :=
-  witness_indset (paley 41) 5 (fun | 7 | 20 | 31 | 34 | 37 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 41 5 (fun | 7 | 20 | 31 | 34 | 37 => true | _ => false)
+    (by decide) (by decide)
 theorem paley41_alpha : independenceNumber (paley 41) 5 :=
   ⟨paley41_has_is5, paley41_no_is6⟩
 
@@ -599,8 +609,8 @@ theorem paley41_alpha : independenceNumber (paley 41) 5 :=
 independent_set_reflect paley53_no_is6 (paley 53) 6
   "applications/paley/Paley_53_kernel.pbp"
 theorem paley53_has_is5 : hasIndependentSet (paley 53) 5 :=
-  witness_indset (paley 53) 5 (fun | 16 | 24 | 43 | 46 | 51 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 53 5 (fun | 16 | 24 | 43 | 46 | 51 => true | _ => false)
+    (by decide) (by decide)
 theorem paley53_alpha : independenceNumber (paley 53) 5 :=
   ⟨paley53_has_is5, paley53_no_is6⟩
 
@@ -608,8 +618,8 @@ theorem paley53_alpha : independenceNumber (paley 53) 5 :=
 independent_set_reflect paley61_no_is6 (paley 61) 6
   "applications/paley/Paley_61_kernel.pbp"
 theorem paley61_has_is5 : hasIndependentSet (paley 61) 5 :=
-  witness_indset (paley 61) 5 (fun | 1 | 9 | 33 | 39 | 41 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 61 5 (fun | 1 | 9 | 33 | 39 | 41 => true | _ => false)
+    (by decide) (by decide)
 theorem paley61_alpha : independenceNumber (paley 61) 5 :=
   ⟨paley61_has_is5, paley61_no_is6⟩
 
@@ -617,8 +627,8 @@ theorem paley61_alpha : independenceNumber (paley 61) 5 :=
 independent_set_reflect paley73_no_is6 (paley 73) 6
   "applications/paley/Paley_73_kernel.pbp"
 theorem paley73_has_is5 : hasIndependentSet (paley 73) 5 :=
-  witness_indset (paley 73) 5 (fun | 0 | 5 | 10 | 15 | 20 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 73 5 (fun | 0 | 5 | 10 | 15 | 20 => true | _ => false)
+    (by decide) (by decide)
 theorem paley73_alpha : independenceNumber (paley 73) 5 :=
   ⟨paley73_has_is5, paley73_no_is6⟩
 
@@ -626,8 +636,8 @@ theorem paley73_alpha : independenceNumber (paley 73) 5 :=
 independent_set_reflect paley89_no_is6 (paley 89) 6
   "applications/paley/Paley_89_kernel.pbp"
 theorem paley89_has_is5 : hasIndependentSet (paley 89) 5 :=
-  witness_indset (paley 89) 5 (fun | 0 | 3 | 6 | 29 | 41 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 89 5 (fun | 0 | 3 | 6 | 29 | 41 => true | _ => false)
+    (by decide) (by decide)
 theorem paley89_alpha : independenceNumber (paley 89) 5 :=
   ⟨paley89_has_is5, paley89_no_is6⟩
 
@@ -635,8 +645,8 @@ theorem paley89_alpha : independenceNumber (paley 89) 5 :=
 independent_set_reflect paley97_no_is7 (paley 97) 7
   "applications/paley/Paley_97_kernel.pbp"
 theorem paley97_has_is6 : hasIndependentSet (paley 97) 6 :=
-  witness_indset (paley 97) 6 (fun | 0 | 5 | 15 | 20 | 34 | 57 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 97 6 (fun | 0 | 5 | 15 | 20 | 34 | 57 => true | _ => false)
+    (by decide) (by decide)
 theorem paley97_alpha : independenceNumber (paley 97) 6 :=
   ⟨paley97_has_is6, paley97_no_is7⟩
 
@@ -644,17 +654,16 @@ theorem paley97_alpha : independenceNumber (paley 97) 6 :=
 independent_set_reflect paley101_no_is6 (paley 101) 6
   "applications/paley/Paley_101_kernel.pbp"
 theorem paley101_has_is5 : hasIndependentSet (paley 101) 5 :=
-  witness_indset (paley 101) 5 (fun | 74 | 82 | 89 | 92 | 100 => true | _ => false)
-    (by native_decide) (by native_decide)
+  witness_indset_paley 101 5 (fun | 74 | 82 | 89 | 92 | 100 => true | _ => false)
+    (by decide) (by decide)
 theorem paley101_alpha : independenceNumber (paley 101) 5 :=
   ⟨paley101_has_is5, paley101_no_is6⟩
 
--- The independence number of Paley graphs is not monotone in p:
--- α(Paley(97)) = 6 > 5 = α(Paley(101)) despite 97 < 101.
+/-- α(Paley(97)) = 6 > 5 = α(Paley(101)), so α of Paley graphs is not monotone
+    in p. -/
 theorem paley_alpha_not_monotone :
-    ∃ p q : Nat, p < q ∧ ∃ a b : Nat,
-      independenceNumber (paley p) a ∧ independenceNumber (paley q) b ∧ a > b :=
-  ⟨97, 101, by omega, 6, 5, paley97_alpha, paley101_alpha, by omega⟩
+    independenceNumber (paley 97) 6 ∧ independenceNumber (paley 101) 5 :=
+  ⟨paley97_alpha, paley101_alpha⟩
 
 end PaleyOptions
 
@@ -669,9 +678,6 @@ end PaleyShowcase
 namespace PaleyOptShowcase
 
 section PaleyOptOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet
 
 independent_set_opt_reflect paley13_alpha (paley 13) 3
@@ -763,8 +769,8 @@ theorem countTrue_lt_const (a n : Nat) :
   | succ n ih =>
     rw [countTrue_succ, ih]
     rcases Nat.lt_or_ge n a with h | h
-    · rw [if_pos (by simpa using h)]; omega
-    · rw [if_neg (by simpa using h)]; omega
+    · rw [ite_eq_left (by simpa using h)]; omega
+    · rw [ite_eq_right (by simpa using h)]; omega
 
 /-- The objective `Σ_{i<n} x_{b+i}` counts the true variables in the block. -/
 theorem evalSum_posLits_shift (f : Valuation) (b n : Nat) :

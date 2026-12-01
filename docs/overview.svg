@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 270" width="880" height="270" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker>
+    <style>
+      .b{fill:#f6f8fa;stroke:#57606a;stroke-width:1.3}
+      .p{fill:#ddf4ff;stroke:#0969da;stroke-width:1.3}
+      .r{fill:#dafbe1;stroke:#1a7f37;stroke-width:1.5}
+      .t{fill:#1f2328;text-anchor:middle}
+      .s{fill:#57606a;font-size:12px;text-anchor:middle}
+      .l{stroke:#57606a;stroke-width:1.3;fill:none}
+      .g{fill:#8250df;font-size:12px;font-weight:600}
+    </style>
+  </defs>
+  <rect x="1" y="1" width="878" height="268" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="20" y="26" class="g" fill="#57606a" style="fill:#57606a">OUTSIDE LEAN</text>
+  <text x="20" y="250" class="g" style="fill:#0969da">PB-CATCHER, IN LEAN</text>
+
+  <rect class="b" x="20" y="40" width="150" height="50" rx="6"/><text class="t" x="95" y="70">OPB file</text>
+  <rect class="b" x="220" y="40" width="150" height="50" rx="6"/><text class="t" x="295" y="70">PB solver</text>
+  <rect class="b" x="430" y="40" width="170" height="50" rx="6"/><text class="t" x="515" y="70">veripb --elaborate</text>
+  <path class="l" d="M170 65 H218" marker-end="url(#a)"/>
+  <path class="l" d="M370 65 H428" marker-end="url(#a)"/><text class="s" x="399" y="58">log</text>
+
+  <rect class="p" x="20" y="165" width="150" height="60" rx="6"/><text class="t" x="95" y="200" font-family="ui-monospace, Menlo, monospace" font-size="13">veripb_reflect</text>
+  <rect class="p" x="220" y="165" width="170" height="60" rx="6"/><text class="t" x="305" y="191">fast checker</text><text class="s" x="305" y="210">runs as native code</text>
+  <rect class="p" x="470" y="165" width="170" height="60" rx="6"/><text class="t" x="555" y="191">verified checker</text><text class="s" x="555" y="210">soundness theorem</text>
+  <rect class="r" x="700" y="165" width="160" height="60" rx="30"/><text class="t" x="780" y="191">Lean theorem</text><text class="s" x="780" y="210">about the OPB text</text>
+
+  <path class="l" d="M40 90 V163" marker-end="url(#a)"/><text class="s" x="96" y="146">same file</text>
+  <path class="l" d="M515 90 V112 H152 V163" marker-end="url(#a)"/><text class="s" x="330" y="106">certificate</text>
+  <path class="l" d="M170 195 H218" marker-end="url(#a)"/>
+  <path class="l" d="M390 195 H470" stroke-dasharray="5 4"/><text class="s" x="430" y="188">proved</text><text class="s" x="430" y="212">equal</text>
+  <path class="l" d="M640 195 H698" marker-end="url(#a)"/>
+
+  <text class="s" x="780" y="62">checked by the Lean kernel</text>
+  <text class="s" x="780" y="80">trusted: the Lean compiler</text>
+  <text class="s" x="780" y="96">(for the native run)</text>
+  <path class="l" d="M780 104 V163" stroke-dasharray="3 4" marker-end="url(#a)"/>
+</svg>

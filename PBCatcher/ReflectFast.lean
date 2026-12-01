@@ -9,19 +9,47 @@ import PBCatcher.ReflectCheck
 # Fast reflection checker (runtime replacement)
 
 Runtime implementation of the verified reflection checker
-(`PBCatcher.Reflect.checkProofBool`, see `Reflect.lean`), installed via
-`@[implemented_by Fast.checkProofBoolFast]`. Nothing in this file is used
-by any proof.
+(`PBCatcher.Reflect.checkProofBool` and `PBCatcher.Reflect.proofClaim?`, see
+`Reflect.lean`). The theorem-producing commands (`ReflectCmd.lean` and the
+application modules) evaluate the functions of this file natively, under
+their own names: `checkProofBoolFast` and `checkProofClaimBoolFast`, and
+for `veripb_reflect` the entry points on the OPB text `checkOPBBoolFast` and
+`checkOPBClaimBoolFast` (`Reflect.lean`), which parse the text and call them.
 
-**Extensional equality is the trust requirement.** The `nativeEqTrue` axiom
-produced by `veripb_reflect` asserts that the *verified* `checkProofBool`
-returns `true`; the code here must therefore accept exactly the proofs the
-verified definition accepts. Every operation below mirrors its verified
-counterpart in `ReflectCheck.lean` step by step, including term order:
-normalization happens at the same points, produces the same term order
-(`PBCatcher.normalizeArrays` is an exact simulation of `PBCatcher.normalizeConstr`),
-weakening normalizes and then removes every term of the variable, and RUP
-propagation makes the same single pass over the same hint constraints.
+**Proved equal to the verified checker.** The `nativeEqTrue` axiom
+produced by `veripb_reflect_array` states that `Fast.checkProofBoolFast` (or
+`Fast.checkProofClaimBoolFast`) returns `true` on the given input. The
+produced proof term rewrites this with `StepRefine.checkProofBoolFast_eq`
+(or `StepRefine.checkProofClaimBoolFast_eq`) to the statement about the
+verified checker and applies its soundness theorem, so the kernel checks the
+link. No project-level `@[implemented_by]` remains other than
+constructor-index functions `T.ctorIdx` of the form that Lean generates for
+inductive types (the audit checks each against the generator's terms), and
+no `@[extern]`.
+The verified normalizer `PBCatcher.normalizeConstr` (called here and in
+shared functions such as `rupNegate`, `substGoal` and `conclusionClaim`)
+runs as `normalizeConstrFast` in compiled code through the `@[csimp]` rule
+`NormRefine.normalizeConstr_eq_fast` (`NormalizeRefine.lean`, imported via
+`ReflectCheck.lean`): Lean accepts a rule for any constant of type
+`@f = @g`; the audit (`scripts/Axioms.lean`) requires each rule to
+be a theorem in its strict list, which the kernel checks.
+
+The fast path computes the same results as the verified loop (proved, see
+above) and takes the same steps; it carries some of them out differently: a
+run of consecutive weakenings in a pol step is normalized once and done in one
+pass on a block (`weakenRunF`), the solution check at the conclusion uses a
+hash set (`conclusionClaimF`), the goal tests of `red`, `dom` and `obju` on
+long goals use hash tables (`trivialByPairF`, `impliesSyntacticL`), a subproof
+runs on the database itself and erases its ids afterwards when its steps pass
+the frame tests (section "Subproofs on the live database"), the goals of a
+`red`/`dom` subproof are looked up in a table built before it (`goalTable`),
+and the RUP check keeps its assignment in a byte array or, for a few far-apart
+variables, in a hash map (`rupDense`). Otherwise every operation below mirrors its verified
+counterpart in `ReflectCheck.lean`, including term order: normalization
+happens at the same points and produces the same term order
+(`PBCatcher.normalizeArrays` is an exact simulation of
+`PBCatcher.normalizeConstr`), and RUP propagation makes the same single pass
+over the same hint constraints.
 
 **Representation.** A constraint is stored as two parallel `Array Nat`
 fields: coefficients and literal codes (`2*v` for `x_v`, `2*v+1` for
@@ -80,7 +108,7 @@ structure FBoolCheckState where
   ord : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal) := none
   /-- Lazily built indices over `db` for the database goals of `red`, checked
   `delc` and `dom` (`extendIdx`): the ids of the constraints containing a
-  variable, the ids of the constraints with a normalized key (`constrKey`),
+  variable, the ids of the constraints by the key of their normal form (`hashKey`),
   the bound below which every id present in `db` is indexed (`0`: nothing
   is), and the number of ids indexed since the last rebuild. An id is never
   reused and the constraint at an id never changes, so an entry stays valid
@@ -94,9 +122,9 @@ structure FBoolCheckState where
   idxCount : Nat := 0
   deriving Inhabited
 
-/-- `true` iff the term list is a block: no zero coefficient, no repeated
-literal, no complementary pair. -/
-def isBlock (coeffs lits : Array Nat) : Bool := Id.run do
+/-- `isBlock` on literal codes below `n² + 8` (a bitmap of size `maxLit + 2`),
+otherwise a pairwise O(n²) scan. -/
+def isBlockDense (coeffs lits : Array Nat) : Bool := Id.run do
   let n := coeffs.size
   if n == 0 then return true
   let mut maxLit := 0
@@ -116,6 +144,27 @@ def isBlock (coeffs lits : Array Nat) : Bool := Id.run do
     if seen[l]! || seen[l ^^^ 1]! then return false
     seen := seen.set! l true
   return true
+
+/-- Largest literal code (`0` for none). -/
+def maxCode (lits : Array Nat) : Nat := lits.foldl max 0
+
+/-- `true` iff the literal codes of a constraint with `n` terms are used
+directly by `isBlock`: few terms, or codes dense enough for a bitmap of
+size `maxCode + 2`.
+Otherwise the codes are renamed densely first (`PBCatcher.denseRename`). -/
+@[inline] def keepCodes (n : Nat) (lits : Array Nat) : Bool :=
+  n < PBCatcher.normRenameMinLen || n != lits.size ||
+    PBCatcher.normDenseOk n (maxCode lits + 2)
+
+/-- `true` iff the term list is a block: no zero coefficient, no repeated
+literal, no complementary pair. Sparse literal codes are renamed densely
+(`PBCatcher.denseRename`), which keeps equality and complementarity of the
+codes, so the test is linear in the number of terms. -/
+def isBlock (coeffs lits : Array Nat) : Bool :=
+  if keepCodes coeffs.size lits then isBlockDense coeffs lits
+  else match PBCatcher.denseRename lits with
+    | some (ds, _) => isBlockDense coeffs ds
+    | none => isBlockDense coeffs lits
 
 /-- `split` value for a term list: `size` if it is a block, else `0`. -/
 def blockOf (coeffs lits : Array Nat) : Nat :=
@@ -181,10 +230,11 @@ def divFConstr (c : FConstr) (k : Nat) : FConstr :=
     if k == 0 then 0 else c.split⟩
 
 /-- Saturation keeps blocks blocks unless the degree is `0`, which zeroes
-every coefficient. -/
+every coefficient. (The degree is bound first, so that the map does not
+capture `c` and can update `c.coeffs` in place.) -/
 def saturateFConstr (c : FConstr) : FConstr :=
-  ⟨c.coeffs.map (min · c.degree), c.lits, c.degree,
-    if c.degree == 0 then 0 else c.split⟩
+  let d := c.degree
+  ⟨c.coeffs.map (min · d), c.lits, d, if d == 0 then 0 else c.split⟩
 
 /-- Remove every term of variable `varIdx` and subtract the removed
 coefficients from the degree, truncated at 0 (mirrors
@@ -268,7 +318,9 @@ def normalizeGeneralF (c : FConstr) : FConstr :=
   let (cs, ls, d, isBlk) := PBCatcher.normalizeArraysCore c.coeffs c.lits c.degree
   ⟨cs, ls, d, if isBlk then cs.size else blockOf cs ls⟩
 
-/-- Exact normalization of a two-block constraint (see `FConstr.split`).
+/-- Exact normalization of a two-block constraint (see `FConstr.split`),
+given the position `look l` of each literal `l` in the second block
+(`c.coeffs.size` if it does not occur there).
 
 On `c1 ++ c2` with both parts blocks, the verified normalizer
 (`PBCatcher.normalizeConstr`) proceeds as follows: for each term of `c1` in
@@ -278,23 +330,14 @@ reduced, otherwise the process is blocked (handled by the general
 algorithm). No term of `c2` has a complement after it. Then like terms are
 merged into their first occurrence, i.e. each `c2` term whose literal occurs
 in `c1` is added to that `c1` term. The result lists the surviving `c1`
-terms in order, then the surviving `c2` terms in order. A blocked pair, or
-sparse literal codes, fall back to `PBCatcher.normalizeArraysCore` on the
-unmodified constraint; partial cancellations are discarded. -/
-def normalizeTwoBlocks (c : FConstr) : FConstr := Id.run do
+terms in order, then the surviving `c2` terms in order. A blocked pair
+falls back to `PBCatcher.normalizeArraysCore` on the unmodified constraint;
+partial cancellations are discarded. -/
+@[specialize] def normalizeTwoBlocksLook (look : Nat → Nat) (c : FConstr) : FConstr := Id.run do
   let n := c.coeffs.size
   let split := c.split
   let n2 := n - split
-  let mut maxLit := 0
-  for i in [:n] do
-    if c.lits[i]! > maxLit then maxLit := c.lits[i]!
-  if maxLit + 2 > n * n + 8 then
-    return normalizeGeneralF c
   let noIdx := n
-  -- index of each c2 literal
-  let mut idx : Array Nat := Array.replicate (maxLit + 2) noIdx
-  for j in [split:n] do
-    idx := idx.set! c.lits[j]! j
   -- remaining c2 coefficients after cancellation / merging (0 = consumed)
   let mut rem : Array Nat := Array.mkEmpty n2
   for j in [split:n] do
@@ -305,7 +348,7 @@ def normalizeTwoBlocks (c : FConstr) : FConstr := Id.run do
   for i in [:split] do
     let l := c.lits[i]!
     let mut a := c.coeffs[i]!
-    let j := idx[l ^^^ 1]!
+    let j := look (l ^^^ 1)
     if j != noIdx then
       let b := rem[j - split]!
       let m := min a b
@@ -316,7 +359,7 @@ def normalizeTwoBlocks (c : FConstr) : FConstr := Id.run do
       rem := rem.set! (j - split) (b - m)
       deg := deg - m
     if a > 0 then
-      let j' := idx[l]!
+      let j' := look l
       if j' != noIdx then
         a := a + rem[j' - split]!
         rem := rem.set! (j' - split) 0
@@ -328,6 +371,59 @@ def normalizeTwoBlocks (c : FConstr) : FConstr := Id.run do
       outC := outC.push b
       outL := outL.push c.lits[j]!
   return ⟨outC, outL, deg, outC.size⟩
+
+/-- `normalizeTwoBlocksLook` with an index array of size `maxLit + 2` as the
+lookup. Literal codes too sparse for it (`PBCatcher.normDenseOk`) are handed
+to `sparse` (see `normalizeTwoBlocks`), so the largest code is computed once,
+in the first pass. -/
+def normalizeTwoBlocksWith (sparse : Unit → FConstr) (c : FConstr) : FConstr := Id.run do
+  let n := c.coeffs.size
+  let split := c.split
+  let mut maxLit := 0
+  for i in [:n] do
+    if c.lits[i]! > maxLit then maxLit := c.lits[i]!
+  if !PBCatcher.normDenseOk n (maxLit + 2) then
+    return sparse ()
+  let noIdx := n
+  -- index of each c2 literal
+  let mut idx : Array Nat := Array.replicate (maxLit + 2) noIdx
+  for j in [split:n] do
+    idx := idx.set! c.lits[j]! j
+  return normalizeTwoBlocksLook (fun l => idx[l]!) c
+
+/-- `normalizeTwoBlocksWith` with the general algorithm for sparse codes. -/
+def normalizeTwoBlocksDense (c : FConstr) : FConstr :=
+  normalizeTwoBlocksWith (fun _ => normalizeGeneralF c) c
+
+/-- The first position `j' ≥ j` below `n` holding the literal code `l`, else `n`. -/
+def twoScanPos (lits : Array Nat) (l n j : Nat) : Nat :=
+  if _ : j < n then (if lits[j]! == l then j else twoScanPos lits l n (j + 1)) else n
+termination_by n - j
+
+/-- Term count below which `normalizeTwoBlocksSparse` finds the second-block
+positions by a linear scan of the second block (`twoScanPos`, O(n₁ n₂)
+comparisons and no scratch array) instead of renaming the literal codes. -/
+def twoScanMaxLen : Nat := 40
+
+/-- Sparse fallback of `normalizeTwoBlocks`: below `twoScanMaxLen` terms the
+merge with a linear scan of the second block as the lookup; otherwise
+`normalizeTwoBlocksDense` on densely renamed literal codes (the output codes
+are mapped back), so the time is linear in the number of terms plus the
+renaming (`PBCatcher.denseRename`). -/
+def normalizeTwoBlocksSparse (c : FConstr) : FConstr :=
+  if c.coeffs.size < twoScanMaxLen then
+    normalizeTwoBlocksLook (fun l => twoScanPos c.lits l c.coeffs.size c.split) c
+  else match PBCatcher.denseRename c.lits with
+    | some (ds, inv) =>
+      let r := normalizeTwoBlocksDense { c with lits := ds }
+      { r with lits := r.lits.map (PBCatcher.renCode inv) }
+    | none => normalizeGeneralF c
+
+/-- Exact normalization of a two-block constraint: the linear merge on dense
+literal codes, `normalizeTwoBlocksSparse` (a scan of the second block below
+`twoScanMaxLen` terms, else renaming) on sparse ones. -/
+def normalizeTwoBlocks (c : FConstr) : FConstr :=
+  normalizeTwoBlocksWith (fun _ => normalizeTwoBlocksSparse c) c
 
 /-- Exact simulation of `PBCatcher.normalizeConstr`, dispatching on the known
 structure: identity on a block, linear merge for two blocks, otherwise the
@@ -408,13 +504,92 @@ def execFPolOne (db : Std.HashMap Nat FConstr)
       else some (.constr (mirVarFConstr (normalizeFConstr c) k) :: rest)
     | _ => none
 
+/-! ### Runs of weakenings
+
+A `pol` step may weaken the same stack top by thousands of variables in a
+row (`x1 w x2 w …`). The verified `execPolOne` normalizes before each
+weakening and `weakenFConstr` copies both arrays, so a run of `k` weakenings
+of an `n`-term constraint costs `k · n`. `execFPolOps` instead hands a
+maximal run of valid weakenings (`weakVarOf?`) to `weakenRunF`, which
+normalizes once and, when the normalized constraint is a block (the flag
+`split = size`), removes the terms of all the run's variables in one pass
+(`weakenByF`). A block has no zero coefficient, no repeated literal and no
+complementary pair, the verified normalizer is the identity on it
+(`FConstrRefine.normalizeConstr_blk`), and removing terms keeps it a
+block, so every intermediate normalization of the sequential semantics is
+the identity. The degree after the run is the degree minus the sum of the
+removed coefficients, truncated at `0`, as after the sequential steps
+(`(d - a) - b = d - (a + b)` in `Nat`). A variable weakened twice, or
+absent from the constraint, removes nothing; a variable occurring with both
+signs cannot occur in a block. A normalized constraint that is not a block
+(it keeps a complementary pair blocked by the degree guard) is weakened
+step by step, exactly as before. `FConstrRefine.execFPolOps_eq` proves the
+result equal to the verified sequential semantics. -/
+
+/-- The variable index of a weakening operation `xN w` that `execFPolOne`
+accepts (`N > 0`, index `N - 1`); `none` for every other operation. -/
+def weakVarOf? : PBCatcher.PolOp → Option Nat
+  | .weaken varName =>
+    if varName.startsWith "x" then
+      match (varName.drop 1).toString.toNat? with
+      | some n => if n > 0 then some (n - 1) else none
+      | none => none
+    else none
+  | _ => none
+
+/-- Remove every term whose variable satisfies `rm` and subtract the removed
+coefficients from the degree, truncated at 0: `weakenFConstr` for a set of
+variables (one pass). The block flag is adjusted as in `weakenFConstr`. -/
+def weakenByF (c : FConstr) (rm : Nat → Bool) : FConstr := Id.run do
+  let n := c.lits.size
+  let mut cs : Array Nat := Array.mkEmpty n
+  let mut ls : Array Nat := Array.mkEmpty n
+  let mut removed := 0
+  let mut removedBefore := 0  -- removed terms with index < c.split
+  for i in [:n] do
+    if rm (c.lits[i]! / 2) then
+      removed := removed + c.coeffs[i]!
+      if i < c.split then removedBefore := removedBefore + 1
+    else
+      cs := cs.push c.coeffs[i]!
+      ls := ls.push c.lits[i]!
+  let split := if c.split == 0 then 0 else c.split - removedBefore
+  return ⟨cs, ls, c.degree - removed, split⟩
+
+/-- The weakenings by `v` and then by each of `vs`, each applied to the
+normalized operand (the sequential semantics of `execFPolOne`). -/
+def weakenRunF (c : FConstr) (v : Nat) (vs : List Nat) : FConstr :=
+  let c0 := normalizeFConstr c
+  if c0.split == c0.coeffs.size then
+    let s : Std.HashSet Nat := (v :: vs).foldl (fun s x => s.insert x) {}
+    weakenByF c0 (fun x => s.contains x)
+  else
+    vs.foldl (fun c x => weakenFConstr (normalizeFConstr c) x) (weakenFConstr c0 v)
+
+/-- Runs `execFPolOne` over the operations, except that a maximal run of
+valid weakenings of the stack top is executed by `weakenRunF`. -/
 def execFPolOps (db : Std.HashMap Nat FConstr) :
     List PBCatcher.PolOp → List FStackElem → Option (List FStackElem)
   | [], stack => some stack
   | op :: rest, stack =>
-    match execFPolOne db stack op with
-    | some s => execFPolOps db rest s
-    | none => none
+    match weakVarOf? op with
+    | some v =>
+      match stack with
+      | .constr c :: st =>
+        let p : PBCatcher.PolOp → Bool := fun o => (weakVarOf? o).isSome
+        let vs := (rest.takeWhile p).filterMap weakVarOf?
+        execFPolOps db (rest.dropWhile p) (.constr (weakenRunF c v vs) :: st)
+      | _ => none
+    | none =>
+      match execFPolOne db stack op with
+      | some s => execFPolOps db rest s
+      | none => none
+termination_by ops => ops.length
+decreasing_by
+  all_goals simp_wf
+  all_goals
+    have := (List.dropWhile_suffix (l := rest) (p := fun o => (weakVarOf? o).isSome)).length_le
+    omega
 
 def execFPolRPNBool (ops : List PBCatcher.PolOp)
     (db : Std.HashMap Nat FConstr) : Option FConstr :=
@@ -437,10 +612,12 @@ Within one constraint the verified checker computes the forced literals
 (unassigned, coefficient above the slack) before assigning any of them and
 reports a conflict when a forced literal is already false at its turn. Here
 the second pass decides "unassigned at the start of this constraint" on the
-fly: the only variables that change during the pass are those it assigns
-(`setVars`), so a currently assigned literal was forced iff its variable is
-in `setVars`; a forced literal that is now false is a conflict, every other
-assigned literal is skipped, exactly as in `assignLits`. -/
+fly: the only variables that change during the pass are those it assigns,
+and it marks them (byte `3` true, `4` false; listed in `setVars`), so a
+currently assigned literal was forced iff its variable is marked; a forced
+literal that is now false is a conflict, every other assigned literal is
+skipped, exactly as in `assignLits`. After the pass the marks are removed
+(`unmarkVars`). -/
 
 /-- `1 +` the largest variable of the constraints (`0` if none); mirrors
 `varBound`. -/
@@ -455,13 +632,27 @@ def varBoundF (hs : Array FConstr) : Nat := Id.run do
 @[inline] def asgnGet (asgn : ByteArray) (v : Nat) : UInt8 :=
   if h : v < asgn.size then asgn[v] else 0
 
+/-- Zero-filled byte array of size `n`, by doubling: `O(log n)` block copies
+(`ByteArray.append` is a `memcpy`) instead of `n` single-byte pushes. -/
+def zeroBytes (n : Nat) : ByteArray :=
+  if n = 0 then ByteArray.empty
+  else
+    let h := zeroBytes (n / 2)
+    if n % 2 = 0 then h ++ h else (h ++ h).push 0
+termination_by n
+decreasing_by omega
+
+/-- Removes the marks of pass 2 of `rupConflictF` (byte `3` or `4` back to
+`1` or `2`) from the listed variables. -/
+def unmarkVars (asgn : ByteArray) : List Nat → ByteArray
+  | [] => asgn
+  | v :: vs => unmarkVars (asgn.set! v (asgnGet asgn v - 2)) vs
+
 /-- One unit-propagation pass over `hs` in order from the empty assignment
 of `n` variables: `true` iff it reaches a conflict (mirrors
 `(propagateRound (Array.replicate n none) false hs).isNone`). -/
 def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
-  let mut asgn : ByteArray := ByteArray.emptyWithCapacity n
-  for _ in [:n] do
-    asgn := asgn.push 0
+  let mut asgn : ByteArray := zeroBytes n
   for c in hs do
     let k := c.lits.size
     -- pass 1: active sum (literals not false) and the largest coefficient
@@ -479,7 +670,7 @@ def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
     if act < c.degree then return true
     let slack := act - c.degree
     if maxUn > slack then
-      -- pass 2: assign the forced literals in term order
+      -- pass 2: assign the forced literals in term order, marked (`p + 3`)
       let mut setVars : List Nat := []
       for i in [:k] do
         if c.coeffs[i]! > slack then
@@ -488,10 +679,65 @@ def rupConflictF (hs : Array FConstr) (n : Nat) : Bool := Id.run do
           let p := (l % 2).toUInt8
           let x := asgnGet asgn v
           if x == 0 then
-            if v < asgn.size then asgn := asgn.set! v (p + 1)
-            setVars := v :: setVars
-          else if x == 2 - p && setVars.contains v then return true
+            if v < asgn.size then
+              asgn := asgn.set! v (p + 3)
+              setVars := v :: setVars
+          else if x == 4 - p then return true
+      asgn := unmarkVars asgn setVars
   return false
+
+/-- Value of variable `v` in a hash-map assignment (`0` unassigned). -/
+@[inline] def hGet (asgn : Std.HashMap Nat UInt8) (v : Nat) : UInt8 := asgn.getD v 0
+
+/-- `unmarkVars` for a hash-map assignment. -/
+def unmarkVarsH (asgn : Std.HashMap Nat UInt8) : List Nat → Std.HashMap Nat UInt8
+  | [] => asgn
+  | v :: vs => unmarkVarsH (asgn.insert v (hGet asgn v - 2)) vs
+
+/-- `rupConflictF` with the assignment in a hash map, whose size is the
+number of assigned variables, not the largest variable `n`. -/
+def rupConflictH (hs : Array FConstr) (n : Nat) : Bool := Id.run do
+  let mut asgn : Std.HashMap Nat UInt8 := {}
+  for c in hs do
+    let k := c.lits.size
+    let mut act := 0
+    let mut maxUn := 0
+    for i in [:k] do
+      let l := c.lits[i]!
+      let x := hGet asgn (l / 2)
+      let p := (l % 2).toUInt8
+      if x != 2 - p then
+        let a := c.coeffs[i]!
+        act := act + a
+        if x == 0 && a > maxUn then maxUn := a
+    if act < c.degree then return true
+    let slack := act - c.degree
+    if maxUn > slack then
+      let mut setVars : List Nat := []
+      for i in [:k] do
+        if c.coeffs[i]! > slack then
+          let l := c.lits[i]!
+          let v := l / 2
+          let p := (l % 2).toUInt8
+          let x := hGet asgn v
+          if x == 0 then
+            if v < n then
+              asgn := asgn.insert v (p + 3)
+              setVars := v :: setVars
+          else if x == 4 - p then return true
+      asgn := unmarkVarsH asgn setVars
+  return false
+
+/-- Number of terms of the constraints. -/
+def litCountF (hs : Array FConstr) : Nat := hs.foldl (fun s c => s + c.lits.size) 0
+
+/-- The byte-array assignment of `rupConflictF` is used when `n`, one more
+than the largest variable index of the hint constraints (`varBoundF`), is at
+most `2^16` or at most `64` times the number of terms;
+otherwise the hash-map assignment of `rupConflictH`, so that a step does not
+allocate and clear `n` bytes for a few far-apart variables. -/
+@[inline] def rupDense (hs : Array FConstr) (n : Nat) : Bool :=
+  n ≤ 65536 || n ≤ 64 * litCountF hs
 
 /-- Mirrors `resolveHints`: `none` if an id is not in the database. -/
 def rupFHintConstrs (negConstr : FConstr) (hints : List PBCatcher.RupHint)
@@ -511,7 +757,9 @@ def verifyFRupBool (negConstr : FConstr)
     (_numVars : Nat) : Bool :=
   match rupFHintConstrs negConstr hints db with
   | none => false
-  | some hs => rupConflictF hs (varBoundF hs)
+  | some hs =>
+    let n := varBoundF hs
+    if rupDense hs n then rupConflictF hs n else rupConflictH hs n
 
 /-! ### Step execution -/
 
@@ -548,9 +796,10 @@ def allCoreF (s : FBoolCheckState) : Bool :=
 
 /-- Mirrors `impliesSyntactic` on `fromFConstr S` and `fromFConstr T`: the
 target's literals are looked up in a hash map (first occurrence, as
-`coeffOf`), and the source's literals are checked for repetition with a hash
-set unless the source is flagged as a block (which has no repeated
-literal). -/
+`coeffOf`). Like `impliesSyntactic`, it does not test the source's literals
+for repetition: its only caller passes `normalizeFConstr S`, which decodes to
+`normalizeConstr` of a constraint (`normalizeFConstr_eq'`), whose literals
+are pairwise distinct (`normalizeConstr_nodup`). -/
 def impliesSyntacticF (S T : FConstr) : Bool := Id.run do
   let B := T.degree
   if B == 0 then return true
@@ -559,19 +808,96 @@ def impliesSyntacticF (S T : FConstr) : Bool := Id.run do
   for i in [:T.lits.size] do
     let l := T.lits[i]!
     if !tmap.contains l then tmap := tmap.insert l T.coeffs[i]!
-  let isBlk := S.split != 0 && S.split == S.coeffs.size
-  let mut seen : Std.HashSet Nat := {}
   let mut cost := 0
   for i in [:S.lits.size] do
     let l := S.lits[i]!
-    if !isBlk then
-      if seen.contains l then return false
-      seen := seen.insert l
     let sc := S.coeffs[i]!
     match tmap[l]? with
     | none => cost := cost + sc
     | some t => if t < sc && t < B then cost := cost + (sc - t)
   return decide (B + cost ≤ S.degree)
+
+/-! ### Goal tests in linear time
+
+The goal checks of `red`, checked `delc`, `dom` and `obju` call the verified
+tests `trivialByPair` (a pairwise scan over the goal's terms) and
+`impliesSyntactic` (a scan of the target per source term). Both are
+quadratic in the length of the goal, which dominates the check of
+certificates whose redundance goals have thousands of terms (an objective
+bound over every item of a knapsack instance). The fast path uses the
+equivalents below on long goals; each is proved equal to the verified test
+(`IndexRefine.trivialByPairF_eq`, `IndexRefine.impliesSyntacticL_eq`), and
+so are the goal tests built from them (`IndexRefine.hashGoalsCoveredF_eq`
+and the other `_eq` lemmas there). -/
+
+/-- Term count up to which `trivialByPairF` and `impliesSyntacticL` run the
+verified quadratic test (cheaper than building a hash table). -/
+def goalScanMaxLen : Nat := 16
+
+/-- `trivialByPair` in linear expected time: the literal codes of the terms
+with coefficient at least the degree go into a hash set; the goal is true by
+a pair iff the complement of one of them is in the set. Short goals use
+`trivialByPair` itself. -/
+def trivialByPairF (G : Constr) : Bool :=
+  if G.terms.length ≤ goalScanMaxLen then trivialByPair G
+  else
+    let big := (G.terms.filter fun t => decide (G.degree ≤ t.1)).map fun t => encLit t.2
+    let s : Std.HashSet Nat := Std.HashSet.ofList big
+    big.any fun c => s.contains (c ^^^ 1)
+
+/-- The parallel-array form of a constraint without the block test of
+`toFConstr` (block flag `0`, nothing known). -/
+def rawFConstr (c : Constr) : FConstr :=
+  let ts := c.terms.toArray
+  ⟨ts.map (·.1), ts.map (encLit ·.2), c.degree, 0⟩
+
+/-- `impliesSyntactic S T` through the hash-map test `impliesSyntacticF` when
+both constraints are long, else the verified test itself. -/
+def impliesSyntacticL (S T : Constr) : Bool :=
+  if S.terms.length ≤ goalScanMaxLen || T.terms.length ≤ goalScanMaxLen then
+    impliesSyntactic S T
+  else impliesSyntacticF (rawFConstr S) (rawFConstr T)
+
+/-- Mirrors `hashGoalsCovered` with the linear goal tests. -/
+def hashGoalsCoveredF (subst : List (Nat × Sat.PB.SubstVal)) (C nC : Constr)
+    (obj : Objective) (proved : List (String × Constr)) : Bool :=
+  (let G1 := substGoal subst C
+   trivialByPairF G1 ||
+   proved.any (fun p => p.1 == "#1" && constrMatchNorm G1 p.2) ||
+     impliesSyntacticL nC G1) &&
+  (!Sat.PB.termsAffected subst obj ||
+    (let G2 := objGoalConstr subst obj
+     trivialByPairF G2 ||
+     proved.any (fun p => p.1 == "#2" && constrMatchNorm G2 p.2) ||
+       impliesSyntacticL nC G2))
+
+/-- Mirrors `domHashCovered` with the linear goal tests. -/
+def domHashCoveredF (nC : Constr)
+    (proved : List (String × Constr × Option PBCatcher.ScopeKind))
+    (gid : String) (G : Constr) : Bool :=
+  trivialByPairF G ||
+    proved.any (fun p => p.1 == gid && provLeqOk p.2.2 && constrMatchNorm G p.2.1) ||
+    impliesSyntacticL nC G
+
+/-- Mirrors `domOrderGoalsCovered`. -/
+def domOrderGoalsCoveredF (nC : Constr)
+    (proved : List (String × Constr × Option PBCatcher.ScopeKind)) :
+    Nat → List Constr → Bool
+  | _, [] => true
+  | j, G :: gs => domHashCoveredF nC proved ("#" ++ toString j) G &&
+      domOrderGoalsCoveredF nC proved (j + 1) gs
+
+/-- Mirrors `domObjCovered`. -/
+def domObjCoveredF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
+    (obj : Objective) (proved : List (String × Constr × Option PBCatcher.ScopeKind))
+    (gid : String) : Bool :=
+  !Sat.PB.termsAffected subst obj || domHashCoveredF nC proved gid (objGoalConstr subst obj)
+
+/-- Mirrors `objuGoalCovered`. -/
+def objuGoalCoveredF (gid : String) (G : Constr)
+    (proved : List (String × Constr)) : Bool :=
+  G.degree == 0 || trivialByPairF G ||
+    proved.any fun p => p.1 == gid && constrMatchNorm G p.2
 
 /-- Mirrors `checkSolutionVals`: the same literal conversion, with the valuation
 `solValuation` stored as the hash set of the variables whose positive
@@ -622,6 +948,27 @@ codes, and it compares the term lists after that sort. -/
 def constrKey (c : Constr) : Nat × List (Nat × Nat) :=
   (c.degree, (c.terms.map fun t => (t.1, encLit t.2)).mergeSort fun a b => a.2 < b.2)
 
+/-- Hash of one term (coefficient, literal code) for `hashKey`. -/
+@[inline] def termHash (a code : Nat) : UInt64 :=
+  let x := (code.toUInt64 * 0x9E3779B97F4A7C15) ^^^ (a.toUInt64 * 0xC2B2AE3D27D4EB4F)
+  x ^^^ (x >>> 29)
+
+/-- Index key of a constraint, computed in one pass without sorting: the
+degree and the wrapping sum of the term hashes (independent of the term
+order). Constraints that `constrMatchNorm` accepts have equal keys
+(`IndexRefine.hashKey_eq_of_match`); the converse may fail, so every hit of
+the key index is confirmed with `constrMatchNorm` (`inDbIdx`). -/
+def hashKey (c : Constr) : Nat × List (Nat × Nat) :=
+  (c.degree, [((c.terms.foldl (fun h t => h + termHash t.1 (encLit t.2)) 0).toNat, 0)])
+
+/-- `hashKey (fromFConstr c)` on the parallel arrays, without building the
+term list (`IndexRefine.hashKeyF_eq`). -/
+def hashKeyF (c : FConstr) : Nat × List (Nat × Nat) := Id.run do
+  let mut h : UInt64 := 0
+  for i in [:c.coeffs.size] do
+    h := h + termHash c.coeffs[i]! c.lits[i]!
+  return (c.degree, [(h.toNat, 0)])
+
 /-- Adds constraint `id` to the two indices. -/
 def indexConstr (occ : Std.HashMap Nat (Array Nat))
     (nidx : Std.HashMap (Nat × List (Nat × Nat)) (Array Nat)) (id : Nat) (c : FConstr) :
@@ -632,7 +979,7 @@ def indexConstr (occ : Std.HashMap Nat (Array Nat))
       occ := occ.alter (l / 2) fun o => match o with
         | none => some #[id]
         | some a => if a.size > 0 && a[a.size - 1]! == id then some a else some (a.push id)
-    let key := constrKey (fromFConstr (normalizeFConstr c))
+    let key := hashKeyF (normalizeFConstr c)
     let nidx := nidx.alter key fun o => some ((o.getD #[]).push id)
     return (occ, nidx)
 
@@ -646,8 +993,14 @@ state the step continues from, so the work is done once per constraint. -/
 def FBoolCheckState.extendIdx (st : FBoolCheckState) : FBoolCheckState := Id.run do
   if st.idxUpTo == st.nextId then return st
   let rebuild := st.idxUpTo == 0 || st.idxCount > 2 * st.db.size + 1024
-  let mut occ := if rebuild then {} else st.occIdx
-  let mut nidx := if rebuild then {} else st.normIdx
+  -- The two indices are taken out of `st` before they are updated, so that `st`
+  -- no longer refers to them and every `alter`/`push` below works in place
+  -- (otherwise each touched occurrence array is copied once per call).
+  let occ0 := st.occIdx
+  let nidx0 := st.normIdx
+  let st := { st with occIdx := {}, normIdx := {} }
+  let mut occ := if rebuild then {} else occ0
+  let mut nidx := if rebuild then {} else nidx0
   let mut count := if rebuild then 0 else st.idxCount
   if rebuild then
     for (id, c) in st.db do
@@ -665,13 +1018,16 @@ def FBoolCheckState.extendIdx (st : FBoolCheckState) : FBoolCheckState := Id.run
   return { st with occIdx := occ, normIdx := nidx, idxUpTo := st.nextId, idxCount := count }
 
 /-- Mirrors `constrInDB nG lookupDb` for a normalized `nG` through the key
-index (`nidx` covers `lookupDb`): some constraint with the goal's key is
-present in `lookupDb`. -/
+index (`nidx` covers `lookupDb`): some constraint filed under the goal's key
+is present in `lookupDb` and matches the goal under `constrMatchNorm`, the
+test of `constrInDB` (a key collision is therefore harmless). -/
 def inDbIdx (nidx : Std.HashMap (Nat × List (Nat × Nat)) (Array Nat))
     (lookupDb : Std.HashMap Nat FConstr) (nG : Constr) : Bool :=
-  match nidx[constrKey nG]? with
+  match nidx[hashKey nG]? with
   | none => false
-  | some ids => ids.any fun id => lookupDb.contains id
+  | some ids => ids.any fun id => match lookupDb[id]? with
+    | some c => constrMatchNorm nG (PBCatcher.normalizeConstr (fromFConstr c))
+    | none => false
 
 /-- Mirrors the database-goal part of `checkRedundance`
 (`goalDb.toList.all (dbGoalCovered ... lookupDb ...)`), the goal database
@@ -710,13 +1066,81 @@ def dbGoalsCoveredF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if allTrue then continue
         let D := fromFConstr c
         let G := substGoal subst D
-        let ok := trivialByPair G ||
-          impliesSyntactic (PBCatcher.normalizeConstr D) G ||
-           impliesSyntactic nC G ||
+        let ok := trivialByPairF G ||
+          impliesSyntacticL (PBCatcher.normalizeConstr D) G ||
+           impliesSyntacticL nC G ||
           proved.any (fun p => !p.1.startsWith "#" && constrMatchNorm G p.2) ||
           inDbIdx nidx lookupDb (PBCatcher.normalizeConstr G)
         if !ok then return false
   return true
+
+/-! ### Subproofs on the live database
+
+The verified checker runs a subproof (`pbc`, a `proofgoal` of `red`/`dom`)
+on a copy of the database and continues with the database it had before.
+The fast checker runs it on the database itself and erases afterwards the
+ids the subproof used (`eraseIds`), which restores the database: every id of
+the database is below the id counter (`IndexRefine.IdxInvC.db_lt`), and the
+subproof leaves the constraints with smaller ids unchanged when each of its
+steps passes `frameStep` (`IndexRefine.execFStepsFuel_frame`). Inside a
+subproof a step other than `pol`, `rup`, `ia`, `pbc` is rejected: in a `pbc`
+or `proofgoal` body before the body runs (`innerStepForbidden`), among the
+items of a `red` or `dom` subproof or of a scope when the item is reached (an
+item list with a step that fails the frame test runs on a copy of the
+database until then). -/
+
+/-- Erases the `k` ids `lo, lo + 1, …, lo + k - 1` from `db`. -/
+def eraseIds : Std.HashMap Nat FConstr → Nat → Nat → Std.HashMap Nat FConstr
+  | db, _, 0 => db
+  | db, lo, k + 1 => eraseIds (db.erase lo) (lo + 1) k
+
+/-- A subproof step that leaves every constraint with an id below `b`
+unchanged: a derivation (`pol`, `rup`, `ia`, or a `pbc`, which restores the
+database itself) or a `deld` of ids from `b` on. -/
+def frameStep (b : Nat) : PBCatcher.ProofStep → Bool
+  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ => true
+  -- no accepted certificate reaches this arm: `deld` in a subproof is rejected
+  | .deld ids => ids.all fun id => decide (b ≤ id)
+  | _ => false
+
+/-- An item of a subproof scope that leaves every constraint with an id
+below `b` unchanged: a `proofgoal` (which restores the database itself) or a
+step that passes `frameStep b`. -/
+def frameItem (b : Nat) : PBCatcher.ProofStep → Bool
+  | .proofgoal _ _ _ => true
+  | s => frameStep b s
+
+/-- An item of a subproof with scopes (`processFScopedItems`) that leaves
+every constraint with an id below `b` unchanged: a scope (which restores the
+database itself) or an item that passes `frameItem b`. -/
+def frameScoped (b : Nat) : PBCatcher.ProofStep → Bool
+  | .scope _ _ => true
+  | s => frameItem b s
+
+/-! The goals of a `red`/`dom` subproof are looked up before the subproof
+runs (`goalTable`): a goal function that reads the database would keep a
+reference to it and force a copy at the first insertion. -/
+
+/-- The goal id of a `proofgoal` item. -/
+def proofGoalId? : PBCatcher.ProofStep → Option String
+  | .proofgoal gid _ _ => some gid
+  | _ => none
+
+/-- The goal ids of an item of a subproof: its own, or those of the proof
+goals of a scope. -/
+def scopeGoalIds : PBCatcher.ProofStep → List String
+  | .proofgoal gid _ _ => [gid]
+  | .scope _ its => its.toList.filterMap proofGoalId?
+  | _ => []
+
+/-- `goalOf` on the goal ids of `items`. -/
+def goalTable (goalOf : String → Option Constr) (items : List PBCatcher.ProofStep) :
+    Std.HashMap String (Option Constr) :=
+  (items.flatMap scopeGoalIds).foldl (fun m gid => m.insert gid (goalOf gid)) {}
+
+/-- The goal function of a table (`none` for an id not in it). -/
+def tableGoalOf (tbl : Std.HashMap String (Option Constr)) (gid : String) : Option Constr :=
+  (tbl[gid]?).getD none
 
 /-- Mirrors `processRedItems`. -/
 def processFRedItems
@@ -732,6 +1156,25 @@ def processFRedItems
       match goalOf gid with
       | none => none
       | some G =>
+        let n0 := st.nextId
+        if steps.all (frameStep n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match execFn { st with db := db.insert n0 (toFConstr (negTriv G)), nextId := n0 + 1 }
+              steps.toList with
+          | none => none
+          | some fin =>
+            match fin.db[h]? with
+            | some c =>
+              if c.isContra then
+                let f := fin.nextId
+                processFRedItems execFn goalOf
+                  { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest
+                  ((gid, G) :: proved)
+              else none
+            | none => none
+        else
         let sub := { st with
           db := st.db.insert st.nextId (toFConstr (negTriv G))
           nextId := st.nextId + 1 }
@@ -752,19 +1195,48 @@ def processFRedItems
         | none => none
       else none
 
-/-- Mirrors `checkRedundance`. -/
+/-- Mirrors `checkRedundance` with goal and lookup database `st0.db` (every
+caller passes the database of the state for both). Returns the id after the
+subproof and a database that agrees with `st0.db` id by id when every id of
+`st0.db` is below `st0.nextId` (`IndexRefine.RedSpec`): when every item passes
+`frameItem`, the subproof runs on `st0.db` itself and the database is restored
+by `eraseIds`, otherwise the subproof runs on a copy. -/
 def checkFRedundance
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
-    (st0 : FBoolCheckState) (goalDb lookupDb : Std.HashMap Nat FConstr)
-    (goalOk : Nat → Bool)
+    (st0 : FBoolCheckState) (goalOk : Nat → Bool)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
   let nC := rupNegate C
+  let n0 := st0.nextId
+  let curObj := st0.curObj
+  let occ := st0.occIdx
+  let nidx := st0.normIdx
+  let goalOf := tableGoalOf (goalTable (redGoalOfF subst C curObj st0.db) items)
+  if items.all (frameItem n0) then
+    -- on the database itself: `st0` gives up its reference first
+    let db := st0.db
+    let st0 := { st0 with db := {} }
+    match processFRedItems execFn goalOf
+        { st0 with db := db.insert n0 (rupNegateF (toFConstr C)), nextId := n0 + 1 } items [] with
+    | none => none
+    | some (fin, proved) =>
+      let f := fin.nextId
+      match qedHint with
+      | some cid =>
+        match fin.db[cid]? with
+        | some c => if c.isContra then some (f, eraseIds fin.db n0 (f - n0)) else none
+        | none => none
+      | none =>
+        let X := eraseIds fin.db n0 (f - n0)
+        if hashGoalsCoveredF subst C nC curObj proved &&
+            dbGoalsCoveredF subst nC X X goalOk occ nidx proved then some (f, X)
+        else none
+  else
   let st1 := { st0 with
-    db := st0.db.insert st0.nextId (rupNegateF (toFConstr C))
-    nextId := st0.nextId + 1 }
-  match processFRedItems execFn (redGoalOfF subst C st0.curObj lookupDb) st1
-      items [] with
+    db := st0.db.insert n0 (rupNegateF (toFConstr C))
+    nextId := n0 + 1 }
+  match processFRedItems execFn goalOf st1 items [] with
   | none => none
   | some (fin, proved) =>
     let ok := match qedHint with
@@ -772,9 +1244,9 @@ def checkFRedundance
         | some c => c.isContra
         | none => false
       | none =>
-        hashGoalsCovered subst C nC st0.curObj proved &&
-        dbGoalsCoveredF subst nC goalDb lookupDb goalOk st0.occIdx st0.normIdx proved
-    if ok then some fin.nextId else none
+        hashGoalsCoveredF subst C nC curObj proved &&
+        dbGoalsCoveredF subst nC st0.db st0.db goalOk occ nidx proved
+    if ok then some (fin.nextId, st0.db) else none
 
 /-- Mirrors `insertAll`. -/
 def insertAllF : Std.HashMap Nat FConstr → Nat → List Constr → Std.HashMap Nat FConstr
@@ -795,7 +1267,27 @@ def processFGoalItems
     match item with
     | .proofgoal gid steps (some h) =>
       if steps.any innerStepForbidden then none else
+      let n0 := st.nextId
       if strictId gid then
+        if steps.all (frameStep n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match execFn { st with
+              db := insertAllF db n0 strictPrem
+              nextId := n0 + strictPrem.length } steps.toList with
+          | none => none
+          | some fin =>
+            match fin.db[h]? with
+            | some c =>
+              if c.isContra then
+                let f := fin.nextId
+                processFGoalItems execFn goalOf strictId strictPrem cur
+                  { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest proved
+                  (cur :: contras)
+              else none
+            | none => none
+        else
         match execFn { st with
             db := insertAllF st.db st.nextId strictPrem
             nextId := st.nextId + strictPrem.length } steps.toList with
@@ -812,6 +1304,24 @@ def processFGoalItems
       match goalOf gid with
       | none => none
       | some G =>
+        if steps.all (frameStep n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match execFn { st with db := db.insert n0 (toFConstr (negTriv G)), nextId := n0 + 1 }
+              steps.toList with
+          | none => none
+          | some fin =>
+            match fin.db[h]? with
+            | some c =>
+              if c.isContra then
+                let f := fin.nextId
+                processFGoalItems execFn goalOf strictId strictPrem cur
+                  { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest
+                  ((gid, G, cur) :: proved) contras
+              else none
+            | none => none
+        else
         match execFn { st with
             db := st.db.insert st.nextId (toFConstr (negTriv G))
             nextId := st.nextId + 1 } steps.toList with
@@ -848,6 +1358,21 @@ def processFScopedItems
       match scopePrem kind with
       | none => none
       | some prem =>
+        let n0 := st.nextId
+        if items.all (frameItem n0) then
+          -- on the database itself (`eraseIds`)
+          let db := st.db
+          let st := { st with db := {} }
+          match processFGoalItems execFn goalOf strictId strictPrem (some kind)
+              { st with
+                db := insertAllF db n0 prem
+                nextId := n0 + prem.length } items.toList proved contras with
+          | none => none
+          | some (fin, proved', contras') =>
+            let f := fin.nextId
+            processFScopedItems execFn goalOf strictId strictPrem scopePrem
+              { st with db := eraseIds fin.db n0 (f - n0), nextId := f } rest proved' contras'
+        else
         match processFGoalItems execFn goalOf strictId strictPrem (some kind)
             { st with
               db := insertAllF st.db st.nextId prem
@@ -873,53 +1398,86 @@ def domFreshF (A : List Nat) (occ : Std.HashMap Nat (Array Nat))
   (A.all fun a => (occ.getD a #[]).all fun id => !db.contains id) &&
     termsAuxFree A nc.terms && termsAuxFree A obj && substAuxFree A subst
 
-/-- Mirrors `checkRedOrder`. -/
+/-- Mirrors `checkRedOrder` with goal and lookup database `st0.db`, as
+`checkFRedundance`; `fresh` is the result of the aux freshness test where
+`checkRedOrder` runs it (`checkFRedAny`). -/
 def checkFRedOrder
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
-    (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
+    (fresh : Bool) (goalOk : Nat → Bool)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
-  if qedHint.isNone && (hasScope items || !untouchedOrder z subst) &&
-      !domFreshF O.aux st0.occIdx freshDb (PBCatcher.normalizeConstr C) st0.curObj subst then
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
+  if qedHint.isNone && (hasScope items || !untouchedOrder z subst) && !fresh then
     none
   else
   let nC := rupNegate C
-  let st1 := { st0 with
-    db := st0.db.insert st0.nextId (rupNegateF (toFConstr C))
-    nextId := st0.nextId + 1 }
+  let n0 := st0.nextId
+  let curObj := st0.curObj
+  let occ := st0.occIdx
+  let nidx := st0.normIdx
   let sp : PBCatcher.ScopeKind → Option (List Constr) :=
     if hasScope items then redScopePrem O z subst else fun _ => none
-  match processFScopedItems execFn
-      (redOrdGoalOf O z subst C st0.curObj fun n => (lookupDb[n]?).map fromFConstr)
-      (fun _ => false) [] sp st1 items [] [] with
+  let goalOf := tableGoalOf
+    (goalTable (redOrdGoalOf O z subst C curObj fun n => (st0.db[n]?).map fromFConstr) items)
+  let covered (X : Std.HashMap Nat FConstr) (proved : List (String × Constr × Option PBCatcher.ScopeKind)) :
+      Bool :=
+    domHashCoveredF nC proved "#1" (substGoal subst C) &&
+      (untouchedOrder z subst ||
+        domOrderGoalsCoveredF nC proved 2
+          (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst)))) &&
+      domObjCoveredF subst nC curObj proved ("#" ++ toString (O.defs.length + 2)) &&
+      dbGoalsCoveredF subst nC X X goalOk occ nidx (leqProved proved)
+  if items.all (frameScoped n0) then
+    -- on the database itself: `st0` gives up its reference first
+    let db := st0.db
+    let st0 := { st0 with db := {} }
+    match processFScopedItems execFn goalOf (fun _ => false) [] sp
+        { st0 with db := db.insert n0 (rupNegateF (toFConstr C)), nextId := n0 + 1 }
+        items [] [] with
+    | none => none
+    | some (fin, proved, _) =>
+      let f := fin.nextId
+      match qedHint with
+      | some cid =>
+        match fin.db[cid]? with
+        | some c => if c.isContra then some (f, eraseIds fin.db n0 (f - n0)) else none
+        | none => none
+      | none =>
+        let X := eraseIds fin.db n0 (f - n0)
+        if covered X proved then some (f, X) else none
+  else
+  let st1 := { st0 with
+    db := st0.db.insert n0 (rupNegateF (toFConstr C))
+    nextId := n0 + 1 }
+  match processFScopedItems execFn goalOf (fun _ => false) [] sp st1 items [] [] with
   | none => none
   | some (fin, proved, _) =>
     let ok := match qedHint with
       | some cid => match fin.db[cid]? with
         | some c => c.isContra
         | none => false
-      | none =>
-        domHashCovered nC proved "#1" (substGoal subst C) &&
-          (untouchedOrder z subst ||
-            domOrderGoalsCovered nC proved 2
-              (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst)))) &&
-          domObjCovered subst nC st0.curObj proved ("#" ++ toString (O.defs.length + 2)) &&
-          dbGoalsCoveredF subst nC goalDb lookupDb goalOk st0.occIdx st0.normIdx
-            (leqProved proved)
-    if ok then some fin.nextId else none
+      | none => covered st0.db proved
+    if ok then some (fin.nextId, st0.db) else none
 
-/-- Mirrors `checkRedAny`. -/
+/-- Mirrors `checkRedAny`; the freshness test of `checkRedOrder` reads
+`freshDb` (`none`: `st0.db`). -/
 def checkFRedAny
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (ord : Option (Sat.PB.Dominance.OrderData × List Sat.PB.Literal))
-    (goalDb lookupDb freshDb : Std.HashMap Nat FConstr) (goalOk : Nat → Bool)
+    (freshDb : Option (Std.HashMap Nat FConstr)) (goalOk : Nat → Bool)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
   match ord with
-  | none => checkFRedundance execFn st0 goalDb lookupDb goalOk subst C items qedHint
+  | none => checkFRedundance execFn st0 goalOk subst C items qedHint
   | some (O, z) =>
-    checkFRedOrder execFn st0 O z goalDb lookupDb freshDb goalOk subst C items qedHint
+    let fresh :=
+      if qedHint.isNone && (hasScope items || !untouchedOrder z subst) then
+        domFreshF O.aux st0.occIdx (freshDb.getD st0.db) (PBCatcher.normalizeConstr C)
+          st0.curObj subst
+      else true
+    checkFRedOrder execFn st0 O z fresh goalOk subst C items qedHint
 
 /-- Mirrors `redStep`. -/
 def redFStep
@@ -935,14 +1493,18 @@ def redFStep
     | .ok subst =>
       -- with `qed : id` neither the database goals nor the freshness test read the indices
       let state := if qedHint.isNone then state.extendIdx else state
+      let core := state.coreIds
       let goalOk : Nat → Bool :=
-        if state.s2c then fun id => state.coreIds.contains id else fun _ => true
-      match checkFRedAny execFn state state.ord state.db state.db state.db goalOk subst C
+        if state.s2c then fun id => core.contains id else fun _ => true
+      -- the check takes the database and returns it (restored)
+      let db := state.db
+      let state := { state with db := {} }
+      match checkFRedAny execFn { state with db := db } state.ord none goalOk subst C
           items qedHint with
       | none => none
-      | some fid =>
+      | some (fid, X) =>
         some { state with
-          db := state.db.insert fid (normalizeFConstr (toFConstr C))
+          db := X.insert fid (normalizeFConstr (toFConstr C))
           nextId := fid + 1
           coreIds := if state.s2c then state.coreIds.insert fid else state.coreIds }
 
@@ -966,9 +1528,30 @@ def objuFStep
         { state with db := coreDb, coreOnly := true } items [] with
     | none => none
     | some (fin, proved) =>
-      if objuGoalCovered "#1" G1 proved && objuGoalCovered "#2" G2 proved then
+      if objuGoalCoveredF "#1" G1 proved && objuGoalCoveredF "#2" G2 proved then
         some { state with curObj := nw.1, curOffset := nw.2, nextId := fin.nextId }
       else none
+
+/-- A `rup` hint that reads a core constraint (`core`) or one derived in the
+subproof (an id from `b` on). -/
+def viewHint (core : Std.HashSet Nat) (b : Nat) : PBCatcher.RupHint → Bool
+  | .negC => true
+  | .id n => core.contains n || decide (b ≤ n)
+
+/-- A checked-deletion subproof that reads only core constraints and its own
+(`rup` steps whose hints pass `viewHint`, closed by `qed : cid` with `cid`
+derived in the subproof, from id `b` on). On the database it gives the same
+result as on the core of the database: the same id
+(`StepRefine.checkFRedAny_view`), and the returned database is the database
+restored (`IndexRefine.RedSpec`), so the core need not be built. -/
+def delcViewOk (core : Std.HashSet Nat) (b : Nat) (items : List PBCatcher.ProofStep)
+    (qedHint : Option Nat) : Bool :=
+  (match qedHint with
+    | some cid => decide (b ≤ cid)
+    | none => false) &&
+  items.all fun it => match it with
+    | .rup _ hints => hints.all (viewHint core b)
+    | _ => false
 
 /-- Mirrors `delcCheckedStep`. -/
 def delcCheckedFStep
@@ -988,15 +1571,32 @@ def delcCheckedFStep
         | none => none
         | some D =>
           let state := if qedHint.isNone then state.extendIdx else state
-          let rest := state.db.erase did
-          let core' := state.coreIds.erase did
+          -- `state` gives up its database and core set first, so that both
+          -- erasures work in place
+          let db := state.db
+          let core := state.coreIds
+          let state := { state with db := {}, coreIds := {} }
+          let rest := db.erase did
+          let core' := core.erase did
+          if delcViewOk core' state.nextId items.toList qedHint then
+            -- the subproof reads only core constraints and its own: it runs on the
+            -- database itself as on the core (`delcViewOk`)
+            match checkFRedAny execFn
+                { state with db := rest, coreIds := core', coreOnly := true } state.ord
+                none (fun _ => true) subst
+                (fromFConstr D) items.toList qedHint with
+            | none => none
+            | some (fid, X) =>
+              some { state with db := X, coreIds := core', nextId := fid }
+          else
+          -- the subproof runs on the core (a new map)
           let coreDb := rest.filter fun id _ => core'.contains id
           match checkFRedAny execFn
               { state with db := coreDb, coreIds := core', coreOnly := true } state.ord
-              coreDb coreDb rest (fun _ => true) subst
+              (some rest) (fun _ => true) subst
               (fromFConstr D) items.toList qedHint with
           | none => none
-          | some fid =>
+          | some (fid, _) =>
             some { state with db := rest, coreIds := core', nextId := fid }
   | _, _ => none
 
@@ -1034,9 +1634,9 @@ def dbGoalsCoveredDomF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if allTrue then continue
         let D := fromFConstr c
         let G := substGoal subst D
-        let ok := trivialByPair G ||
-          impliesSyntactic (PBCatcher.normalizeConstr D) G ||
-           impliesSyntactic nC G ||
+        let ok := trivialByPairF G ||
+          impliesSyntacticL (PBCatcher.normalizeConstr D) G ||
+           impliesSyntacticL nC G ||
           proved.any (fun p => provLeqOk p.2.2 &&
             (!p.1.startsWith "#" && match p.1.toNat? with
               | some n => goalDb.contains n && goalOk n
@@ -1046,18 +1646,57 @@ def dbGoalsCoveredDomF (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
         if !ok then return false
   return true
 
-/-- Mirrors `checkDominance`. -/
+/-- Mirrors `checkDominance`. Returns the id after the subproof and a
+database that agrees with `st0.db` id by id when every id of `st0.db` is
+below `st0.nextId` (`IndexRefine.RedSpec`), as `checkFRedundance` (the
+subproof runs on `st0.db` itself when every item passes `frameScoped`). -/
 def checkFDominance
     (execFn : FBoolCheckState → List PBCatcher.ProofStep → Option FBoolCheckState)
     (st0 : FBoolCheckState) (O : Sat.PB.Dominance.OrderData) (z : List Sat.PB.Literal)
     (subst : List (Nat × Sat.PB.SubstVal)) (C : Constr)
-    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) : Option Nat :=
+    (items : List PBCatcher.ProofStep) (qedHint : Option Nat) :
+    Option (Nat × Std.HashMap Nat FConstr) :=
   let nC := rupNegate C
-  let st1 := { st0 with
-    db := st0.db.insert st0.nextId (rupNegateF (toFConstr C))
-    nextId := st0.nextId + 1 }
+  let n0 := st0.nextId
   let k := O.defs.length
-  match processFScopedItems execFn (domGoalOf O z subst st0.curObj fun n => (st0.db[n]?).map fromFConstr)
+  let curObj := st0.curObj
+  let occ := st0.occIdx
+  let nidx := st0.normIdx
+  let core := st0.coreIds
+  let goalOf := tableGoalOf
+    (goalTable (domGoalOf O z subst curObj fun n => (st0.db[n]?).map fromFConstr) items)
+  let covered (X : Std.HashMap Nat FConstr) (proved : List (String × Constr × Option PBCatcher.ScopeKind))
+      (contras : List (Option PBCatcher.ScopeKind)) : Bool :=
+    domOrderGoalsCoveredF nC proved 1
+        (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst))) &&
+      contras.any provGeqOk &&
+      domObjCoveredF subst nC curObj proved ("#" ++ toString (k + 2)) &&
+      dbGoalsCoveredDomF subst nC X X (fun id => core.contains id) occ nidx proved
+  if items.all (frameScoped n0) then
+    -- on the database itself: `st0` gives up its reference first
+    let db := st0.db
+    let st0 := { st0 with db := {} }
+    match processFScopedItems execFn goalOf
+        (domStrictId k) (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst)))
+        (domScopePrem O z subst)
+        { st0 with db := db.insert n0 (rupNegateF (toFConstr C)), nextId := n0 + 1 }
+        items [] [] with
+    | none => none
+    | some (fin, proved, contras) =>
+      let f := fin.nextId
+      match qedHint with
+      | some cid =>
+        match fin.db[cid]? with
+        | some c => if c.isContra then some (f, eraseIds fin.db n0 (f - n0)) else none
+        | none => none
+      | none =>
+        let X := eraseIds fin.db n0 (f - n0)
+        if covered X proved contras then some (f, X) else none
+  else
+  let st1 := { st0 with
+    db := st0.db.insert n0 (rupNegateF (toFConstr C))
+    nextId := n0 + 1 }
+  match processFScopedItems execFn goalOf
       (domStrictId k) (O.defs.map (substGoal (Sat.PB.Dominance.sigmaGeq O z subst)))
       (domScopePrem O z subst) st1 items [] [] with
   | none => none
@@ -1066,14 +1705,8 @@ def checkFDominance
       | some cid => match fin.db[cid]? with
         | some c => c.isContra
         | none => false
-      | none =>
-        domOrderGoalsCovered nC proved 1
-            (O.defs.map (substGoal (Sat.PB.Dominance.sigmaLeq O z subst))) &&
-          contras.any provGeqOk &&
-          domObjCovered subst nC st0.curObj proved ("#" ++ toString (k + 2)) &&
-          dbGoalsCoveredDomF subst nC st0.db st0.db (fun id => st0.coreIds.contains id)
-            st0.occIdx st0.normIdx proved
-    if ok then some fin.nextId else none
+      | none => covered st0.db proved contras
+    if ok then some (fin.nextId, st0.db) else none
 
 /-- Mirrors `domStep`. -/
 def domFStep
@@ -1095,11 +1728,14 @@ def domFStep
             subst then
           none
         else
-        match checkFDominance execFn state O z subst C items qedHint with
+        -- the check takes the database and returns it (restored)
+        let db := state.db
+        let state := { state with db := {} }
+        match checkFDominance execFn { state with db := db } O z subst C items qedHint with
         | none => none
-        | some fid =>
+        | some (fid, X) =>
           some { state with
-            db := state.db.insert fid (normalizeFConstr (toFConstr C))
+            db := X.insert fid (normalizeFConstr (toFConstr C))
             nextId := fid + 1
             coreIds := if state.s2c then state.coreIds.insert fid else state.coreIds }
 
@@ -1145,12 +1781,15 @@ def checkSpecChainF
           if !(subst.all fun p => decide (p.1 ∈ aux)) then none
           else
           let st := if qedHint.isNone then st.extendIdx else st
-          match checkFRedundance execFn st st.db st.db (fun _ => true) subst C items
+          -- the check takes the database and returns it (restored)
+          let db := st.db
+          let st := { st with db := {} }
+          match checkFRedundance execFn { st with db := db } (fun _ => true) subst C items
               qedHint with
             | none => none
-            | some fid =>
+            | some (fid, X) =>
               match checkSpecChainF execFn aux
-                  { st with db := st.db.insert fid (normalizeFConstr (toFConstr C))
+                  { st with db := X.insert fid (normalizeFConstr (toFConstr C))
                             nextId := fid + 1 } rest with
               | none => none
               | some steps => some ((PBCatcher.normalizeConstr C, subst) :: steps)
@@ -1247,8 +1886,31 @@ def execFStepsFuel (fuel : Nat) (state : FBoolCheckState)
             let cs := fc.coeffSum
             if fc.degree > cs then none
             else
-              let savedDb := state.db
               let negId := state.nextId
+              if innerSteps.all (frameStep negId) then
+                -- on the database itself: `state` gives up its reference first, so
+                -- that the insertions below work in place
+                let db := state.db
+                let state := { state with db := {} }
+                let subState : FBoolCheckState :=
+                  { state with
+                    db := db.insert negId (normalizeFConstr (fc.negateWith cs))
+                    nextId := negId + 1 }
+                match execFStepsFuel n subState innerSteps.toList with
+                | some finalSub =>
+                  match finalSub.db[resultId]? with
+                  | some c =>
+                    if !c.isContra then none
+                    else
+                      let fin := finalSub.nextId
+                      some { state with
+                        db := (eraseIds finalSub.db negId (fin - negId)).insert fin
+                          (normalizeFConstr fc)
+                        nextId := fin + 1 }
+                  | none => none
+                | none => none
+              else
+              let savedDb := state.db
               let dbWithNeg := state.db.insert negId
                 (normalizeFConstr (fc.negateWith cs))
               let subState : FBoolCheckState :=
@@ -1310,6 +1972,10 @@ def execFStepsFuel (fuel : Nat) (state : FBoolCheckState)
         | 0 => none
         | n + 1 => delcCheckedFStep (execFStepsFuel n) state ids substPairs sub
       | .deld ids =>
+        -- the `coreOnly` disjunct decides no verdict any more: `isLStep` and
+        -- `innerStepForbidden` reject `deld` in every subproof before the
+        -- step loop runs it; it is kept so that the definition and its
+        -- proofs stay as they are
         if ids.any state.coreIds.contains ||
             (state.coreOnly && ids.any state.db.contains) then none
         else some { state with
@@ -1411,47 +2077,176 @@ def hasFUnsatConclusion (steps : Array PBCatcher.ProofStep)
         | none => false
     | _ => false
 
-/-- Runtime implementation of `PBCatcher.Reflect.checkProofBool`. -/
+/-- `hasFUnsatConclusion` with the footer `(o, concl)` (the value of
+`lastFooter`) given (`StepRefine.hasFUnsatConclusion_footer`). -/
+def footerUnsatF (o concl : PBCatcher.ProofStep) (state : FBoolCheckState) : Bool :=
+  state.best.isNone && match concl with
+    | .conclusion id =>
+      outputClaimOk state.conclCtx o && match state.db[id]? with
+        | some c => c.isContra
+        | none => false
+    | _ => false
+
+/-! ### The fused check
+
+`checkProofBoolFast` and `proofClaimFast?` never hold the parsed steps. They
+read the certificate once with the proof driver `PBCatcher.parseProofFold`,
+run each top-level step as soon as it is parsed (`fuseStep`) and keep of the
+steps only the last two, for the footer (`FooterTr`). The variable count of
+the checker state is the parser's bound `init.varBound`, known before the
+first step, as in `checkProofBool`. A parse error is found when the fold
+reaches it, after the steps before it have been checked. `StepRefine` proves
+that this is the check of the collected steps (`parseProofFold_eq`,
+`foldl_fuseStep`, `FooterTr.footer_foldl`). The fuel of the step loop is the
+byte length of the certificate plus one, as in `checkProofBool`. -/
+
+/-- An output or conclusion step: `lastFooter` allows these only as the last
+two steps. -/
+@[inline] def footerStep (st : PBCatcher.ProofStep) : Bool :=
+  isConclusionStep st || isOutputStep st
+
+/-- The footer tracker: the last two steps pushed and whether a step before
+them is an output or conclusion step. -/
+structure FooterTr where
+  last : Option PBCatcher.ProofStep := none
+  prev : Option PBCatcher.ProofStep := none
+  bad : Bool := false
+
+/-- Push the next step onto the tracker. -/
+def FooterTr.push (t : FooterTr) (st : PBCatcher.ProofStep) : FooterTr :=
+  { last := some st, prev := t.last,
+    bad := t.bad || match t.prev with
+      | some p => footerStep p
+      | none => false }
+
+/-- `lastFooter` of the steps pushed (`StepRefine.FooterTr.footer_foldl`). -/
+def FooterTr.footer (t : FooterTr) : Option (PBCatcher.ProofStep × PBCatcher.ProofStep) :=
+  match t.last, t.prev with
+  | some c, some o =>
+    if isConclusionStep c && isOutputStep o && !t.bad then some (o, c) else none
+  | _, _ => none
+
+/-- One step of the fused check: run the step on the state (after a failed
+step the state stays `none`) and push it onto the footer tracker. -/
+def fuseStep (fuel : Nat) (acc : Option FBoolCheckState × FooterTr)
+    (st : PBCatcher.ProofStep) : Option FBoolCheckState × FooterTr :=
+  match acc with
+  | (some s, t) => (execFStepsFuel fuel s [st], t.push st)
+  | (none, t) => (none, t.push st)
+
+/-- Runtime implementation of `PBCatcher.Reflect.checkProofBool`, fused: no
+array or list of all steps exists (see above). -/
 def checkProofBoolFast (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat))
     (proofStr : String) : Bool :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
   | .error _ => false
-  | .ok proofData =>
-    let initState := FBoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective
-    let stepsList := proofData.steps.toList
-    let fuel := pbcDepth stepsList + 1
-    match execFStepsFuel fuel initState stepsList with
-    | some finalState =>
-      hasFUnsatConclusion proofData.steps finalState
-    | none => false
+  | .ok init =>
+    let initState := FBoolCheckState.fromConstrs constrs init.varBound objective
+    -- every step run as soon as it is parsed
+    match PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+        (fuseStep (proofStr.utf8ByteSize + 1)) (some initState, {}) init with
+    | .ok (some finalState, t) _ =>
+      match t.footer with
+      | some (o, concl) => footerUnsatF o concl finalState
+      | none => false
+    | _ => false
+
+/-! ### Conclusion claims with the hash-set solution check
+
+`conclusionClaim` checks a witness `conclusion SAT : lits` (and the
+upper-bound witness of `conclusion BOUNDS … ub : lits`) with `checkSolution`,
+whose valuation `solValuation` looks a variable up in the literal list: time
+(formula size) × (witness length). The functions below are `satOk`,
+`upperBoundOk` and `conclusionClaim` with `checkSolution` replaced by
+`checkSolutionF`, the hash-set check of the `sol` steps
+(`checkSolutionValsF`); `StepRefine.conclusionClaimF_eq` proves them equal. -/
+
+/-- Mirrors `checkSolution` (`checkSolutionValsF` with an empty second
+objective). -/
+def checkSolutionF (F : Array Constr) (obj : Objective)
+    (lits : List PBCatcher.OPBLit) : Option Nat :=
+  (checkSolutionValsF F obj [] lits).map (·.1)
+
+/-- Mirrors `satOk`. -/
+def satOkF (F : Array Constr) (obj : Objective) (bestWit : Option Int)
+    (lits : Option (List PBCatcher.OPBLit)) : Bool :=
+  match lits with
+  | none => bestWit.isSome
+  | some ls => (checkSolutionF F obj ls).isSome
+
+/-- Mirrors `upperBoundOk`. -/
+def upperBoundOkF (F : Array Constr) (obj : Objective) (offset : Int)
+    (bestWit : Option Int) (ub : Option Int)
+    (lits : Option (List PBCatcher.OPBLit)) : Bool :=
+  match ub with
+  | none => true
+  | some u =>
+    match lits with
+    | none => match bestWit with
+      | none => false
+      | some b => decide (b ≤ u)
+    | some ls => match checkSolutionF F obj ls with
+      | none => false
+      | some val => decide ((val : Int) + offset ≤ u)
+
+/-- Mirrors `conclusionClaim`. -/
+def conclusionClaimF (getC : Nat → Option Constr) (F : Array Constr)
+    (ctx : ConclCtx) : PBCatcher.ProofStep → Option Claim
+  | .conclusion id =>
+    match getC id with
+    | some c =>
+      if c.isContra then
+        match ctx.best with
+        | none => some .unsat
+        | some _ => none
+      else none
+    | none => none
+  | .conclusionSat lits =>
+    if satOkF F ctx.objective ctx.bestWit lits then some .sat else none
+  | .conclusionBounds lb hint ub lits =>
+    if lowerBoundOk getC ctx.curObj ctx.curOffset ctx.best (boundOpt lb)
+        hint &&
+        upperBoundOkF F ctx.objective ctx.offset ctx.bestWit (boundOpt ub)
+          lits then
+      some (.bounds (boundOpt lb) (boundOpt ub))
+    else none
+  | _ => none
 
 /-- Runtime implementation of `PBCatcher.Reflect.proofClaim?`: the fast step
-loop, then the shared `conclusionClaim` on the final state (database
-entries converted back with `fromFConstr`). -/
+loop, then `conclusionClaimF` (the claim check of `conclusionClaim` with the
+hash-set solution check) on the final state (database entries converted back
+with `fromFConstr`). Fused as `checkProofBoolFast`: no array or list of all
+steps exists. -/
 def proofClaimFast? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
   | .error _ => none
-  | .ok proofData =>
-    let initState := FBoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective offset
-    let stepsList := proofData.steps.toList
-    let fuel := pbcDepth stepsList + 1
-    match execFStepsFuel fuel initState stepsList with
-    | some s =>
-      let ctx := s.conclCtx
-      match lastFooter proofData.steps with
+  | .ok init =>
+    let initState := FBoolCheckState.fromConstrs constrs init.varBound objective
+      offset
+    -- every step run as soon as it is parsed
+    match PBCatcher.parseProofFold (proofStr.utf8ByteSize + 1)
+        (fuseStep (proofStr.utf8ByteSize + 1)) (some initState, {}) init with
+    | .ok (some s, t) _ =>
+      match t.footer with
       | some (o, step) =>
+        let ctx := s.conclCtx
         if outputClaimOk ctx o then
-          conclusionClaim (fun id => (s.db[id]?).map fromFConstr) constrs ctx
+          conclusionClaimF (fun id => (s.db[id]?).map fromFConstr) constrs ctx
             step
         else none
       | none => none
-    | none => none
+    | _ => none
+
+/-- Boolean entry point for native evaluation of claims: the fast checker
+certifies `claim`. Fast counterpart of `PBCatcher.Reflect.checkProofClaimBool`,
+proved equal to it by `StepRefine.checkProofClaimBoolFast_eq`. -/
+def checkProofClaimBoolFast (constrs : Array Constr) (numVars : Nat)
+    (objective : Objective) (offset : Int) (names : List (String × Nat))
+    (proofStr : String) (claim : Claim) : Bool :=
+  decide (proofClaimFast? constrs numVars objective offset names proofStr =
+    some claim)
 
 end PBCatcher.Reflect.Fast

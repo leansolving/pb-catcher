@@ -257,3 +257,19 @@ conclusion UNSAT : 3;
 end pseudo-Boolean proof;"
 
 end PBCatcher.Tests
+
+-- DIMACS parser: a clause token that is not an integer is an error (it was skipped);
+-- `c` comment lines before and after the header are accepted.
+open PBCatcher in
+#eval show IO Unit from do
+  for src in ["p cnf 2 1\n1 2x 0\n", "p cnf 2 1\n1 - 2 0\n", "p cnf 1 1\n1 - 2 0\n"] do
+    match parseDimacs src with
+    | .ok f => throw (IO.userError s!"DIMACS accepted {repr src}: {repr f.clauses}")
+    | .error _ => pure ()
+  let valid := "c a comment\nc\np cnf 3 2\nc a comment between clauses\n1 -2 0\n-3\n 2 0\n"
+  match parseDimacs valid with
+  | .ok f =>
+    unless f.numVars == 3 && f.numClauses == 2 && f.clauses == #[[1, -2], [-3, 2]] do
+      throw (IO.userError s!"DIMACS with comments: {repr f}")
+  | .error e => throw (IO.userError s!"DIMACS with comments rejected: {e}")
+  IO.println "DIMACS: 3 malformed inputs rejected, the file with comments accepted"

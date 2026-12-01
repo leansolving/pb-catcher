@@ -7,6 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
+import PBCatcher.NormalizeRefine
 import PBCatcher.Dominance
 
 /-!
@@ -23,6 +24,14 @@ next to its soundness proofs in `PBCatcher.Reflect`, because those
 proofs rewrite with hypotheses about the `match` expressions inside it and
 Lean's matcher cache is not shared across modules.  The array-based runtime
 replacement lives in `PBCatcher.ReflectFast`.
+
+`PBCatcher.NormalizeRefine` is imported for its `@[csimp]` theorem
+`NormRefine.normalizeConstr_eq_fast`: the compiled code of the functions
+below (and of every module that imports this one) runs the array normalizer
+`normalizeConstrFast` where the definitions call `normalizeConstr`. The
+import must stay: code compiled without the rule in scope runs the list
+normalizer, which is correct but roughly cubic, and `scripts/Axioms.lean`
+fails if compiled project code calls it.
 -/
 
 namespace PBCatcher.Reflect
@@ -36,8 +45,9 @@ abbrev Valuation := Sat.PB.Valuation
 /-! ## Boolean checker
 
 The checker functions in this module are total and pure (structural or
-fuel recursion) to enable formal verification; only the fuel measure
-`pbcDepth` is `partial` (it is not part of the soundness proof).
+fuel recursion) to enable formal verification; only the nesting depth
+`pbcDepth` is `partial`. The checkers no longer use it (their fuel is the byte
+length of the certificate plus one); the test harnesses still do.
 -/
 
 /-- Objective function to minimize: nonnegative coefficients over literals,
@@ -94,11 +104,16 @@ structure BoolCheckState where
   /-- Inside a core-only subproof (checked `delc`, `obju`): every constraint
   of the database counts as core, so `deld` is rejected (VeriPB adds the
   subproof's derivations to the core, CakePB `insert_fml T`). Parity only;
-  no soundness proof uses it. -/
+  no soundness proof uses it. It decides no verdict any more: `isLStep` and
+  `innerStepForbidden` reject `deld` in every subproof before the step loop
+  runs it; the field is kept so that the definitions and their proofs stay as
+  they are. -/
   coreOnly : Bool := false
   /-- Next available constraint ID -/
   nextId : Nat
-  /-- Number of variables -/
+  /-- Upper bound on every variable index of the proof (`PBCatcher.parseInit`'s
+  `varBound`, not the number of variables); read only by the witness range
+  check of `PBCatcher.parseSubstPairs`. Size no array by it. -/
   numVars : Nat
   /-- Expected formula size -/
   formulaSize : Nat
@@ -127,6 +142,30 @@ structure BoolCheckState where
 def mkDBRec : List Constr → Nat → Std.HashMap Nat Constr
   | [], _ => {}
   | c :: rest, i => (mkDBRec rest (i + 1)).insert i c
+
+/-- Runtime form of `mkDBRec`: the same insertions in the same order (last
+element first), by a right fold, which the compiler runs without recursion
+(`List.foldr_eq_foldrTR`). `mkDBRec` recurses once per list element, and
+its compiled code overflowed the stack on a formula of 300,000 constraints. -/
+def mkDBTR (l : List Constr) (i : Nat) : Std.HashMap Nat Constr :=
+  (l.foldr (fun c (p : Std.HashMap Nat Constr × Nat) => (p.1.insert (p.2 - 1) c, p.2 - 1))
+    ({}, i + l.length)).1
+
+theorem mkDBTR_foldr : ∀ (l : List Constr) (i : Nat),
+    l.foldr (fun c (p : Std.HashMap Nat Constr × Nat) => (p.1.insert (p.2 - 1) c, p.2 - 1))
+      ({}, i + l.length) = (mkDBRec l i, i)
+  | [], i => rfl
+  | c :: rest, i => by
+    rw [List.foldr_cons, List.length_cons, show i + (rest.length + 1) = (i + 1) + rest.length by omega,
+      mkDBTR_foldr rest (i + 1)]
+    rfl
+
+/-- Compiler replacement rule: compiled code runs `mkDBTR` in place of
+`mkDBRec` (kernel-checked equality). -/
+@[csimp] theorem mkDBRec_eq_tr : @mkDBRec = @mkDBTR := by
+  funext l i
+  unfold mkDBTR
+  rw [mkDBTR_foldr]
 
 /-- Initialize check state from an array of constraints and an objective. -/
 def BoolCheckState.fromConstrs (constrs : Array Constr) (numVars : Nat)
@@ -399,14 +438,22 @@ def constrInDB (c : Constr) (db : Std.HashMap Nat Constr) : Bool :=
 
 /-! ### Syntactic implication
 
-VeriPB's and CakePB's implication check (MEM_039 §1), used by `ia` and to
+VeriPB's and CakePB's implication check, used by `ia` and to
 discharge redundance goals. For a source `S = Σ s_l l ≥ A` and a target
 `T = Σ t_l l ≥ B`: `S` implies `T` if `B = 0`, or `S` is contradictory, or
 `B + Σ_{l ∈ S} cost(l) ≤ A`, where `cost(l) = s_l` if `l` does not occur
 in `T` (weakened away) and `s_l - t_l` if it occurs with `t_l < s_l` and
 `t_l < B` (the excess, free by saturation), else `0`. The literals of `S`
-must be pairwise distinct (true for normalized constraints; checked, since
-a repeated literal would make the cost count a target coefficient twice). -/
+must be pairwise distinct, since a repeated literal would make the cost
+count a target coefficient twice. This is not tested at runtime: every
+caller passes `normalizeConstr D` or `rupNegate C` as the source, whose
+literals are pairwise distinct by `normalizeConstr_nodup` and
+`rupNegate_nodup` (Reflect.lean), and `impliesSyntactic_sound` takes the
+property as a hypothesis. `impliesSyntactic_eq_checked` (Reflect.lean)
+records that the earlier version with the test agrees on these sources. The
+normalizer that compiled code runs in place of `normalizeConstr`,
+`normalizeConstrFast`, is proved equal to it, and the replacement itself is
+the kernel-checked `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast`. -/
 
 /-- Coefficient of the first occurrence of literal `l` in a term list. -/
 def coeffOf (l : Sat.PB.Literal) : List Sat.PB.Term → Option Nat
@@ -425,13 +472,24 @@ def impCostSum (T : List Sat.PB.Term) (B : Nat) : List Sat.PB.Term → Nat
   | [] => 0
   | (s, l) :: rest => impCost T B s l + impCostSum T B rest
 
-/-- The literals of a constraint are pairwise distinct. -/
-def litsNodup (c : Constr) : Bool := decide (c.terms.map Prod.snd).Nodup
+/-- Runtime form of `impCostSum`: a left fold (stack depth independent of the
+length of the source, see `Sat.PB.evalSumTR`). -/
+def impCostSumTR (T : List Sat.PB.Term) (B : Nat) (ss : List Sat.PB.Term) : Nat :=
+  ss.foldl (fun acc t => acc + impCost T B t.1 t.2) 0
+
+theorem impCostSum_foldl (T : List Sat.PB.Term) (B : Nat) : ∀ (ss : List Sat.PB.Term) (acc : Nat),
+    ss.foldl (fun acc t => acc + impCost T B t.1 t.2) acc = acc + impCostSum T B ss
+  | [], acc => by simp [impCostSum]
+  | (s, l) :: rest, acc => by
+    rw [List.foldl_cons, impCostSum_foldl T B rest, impCostSum]; dsimp only; omega
+
+@[csimp] theorem impCostSum_eq_tr : @impCostSum = @impCostSumTR := by
+  funext T B ss; rw [impCostSumTR, impCostSum_foldl]; simp
 
 /-- Syntactic implication `S ⊢ T` (VeriPB `implies`, CakePB `imp`). -/
 def impliesSyntactic (S T : Constr) : Bool :=
   T.degree == 0 || decide (S.coeffSum < S.degree) ||
-    (litsNodup S && decide (T.degree + impCostSum T.terms T.degree S.terms ≤ S.degree))
+    decide (T.degree + impCostSum T.terms T.degree S.terms ≤ S.degree)
 
 /-- Negation of a normalized constraint for insertion into a subproof: the
 negation if the constraint is satisfiable by its coefficients, else the
@@ -451,8 +509,8 @@ def trivialByPair (G : Constr) : Bool :=
 
 /-! ### Redundance goals (`red`, checked `delc`)
 
-The goals of a redundance step `C : ω` follow CakePB `check_red`
-(MEM_039 §2): `#1` is `C|ω`, `#2` the objective goal `f - f|ω ≥ 0` (when
+The goals of a redundance step `C : ω` follow CakePB `check_red`:
+`#1` is `C|ω`, `#2` the objective goal `f - f|ω ≥ 0` (when
 there is an objective), and every database constraint `D` touched by `ω`
 gives a goal `D|ω`. All goal constraints are normalized. -/
 
@@ -542,11 +600,14 @@ def dbGoalCovered (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
      proved.any (fun p => !p.1.startsWith "#" && constrMatchNorm G p.2) ||
      constrInDB G lookupDb)
 
-/-- Steps allowed inside subproofs (`pbc`, `proofgoal`, the top level of a
-`red` or checked-deletion subproof): CakePB's `lstep`s. All of them derive
-implied constraints or delete. -/
+/-- Steps allowed inside subproofs (`pbc`, `proofgoal`, scopes, the top level
+of a `red`, `dom`, checked-deletion or `obju` subproof, the order proofs of
+`def_order`): CakePB's `lstep`s without
+`deld`. All of them derive implied constraints. `deld` is rejected inside
+every subproof, proof goal and scope, as by VeriPB 3.0.2 (CakePB accepts the
+deletion of an id at or above the subproof's first id). -/
 def isLStep : PBCatcher.ProofStep → Bool
-  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ | .deld _ => true
+  | .pol _ | .rup _ _ | .ia _ _ | .pbc _ _ _ => true
   | _ => false
 
 /-- The old `red` constructor's goals as subproof items. -/
@@ -562,7 +623,8 @@ def isSolStep : PBCatcher.ProofStep → Bool
   | _ => false
 
 /-- Steps rejected inside a subproof: everything but the `lstep`s
-(`isLStep`). In particular solution logging, conclusions and `red`. -/
+(`isLStep`). In particular solution logging, conclusions, `red` and
+`deld`. -/
 def innerStepForbidden (s : PBCatcher.ProofStep) : Bool := !isLStep s
 
 /-- Total valuation of a logged solution: a variable is true iff its
@@ -603,7 +665,7 @@ def checkSolutionVals (F : Array Constr) (obj curObj : Objective)
 /-- The value written after a logged solution (`sol`/`soli lits : v`) must
 equal the OPB value of the solution under the current objective,
 `b' + offset` where `b'` is its `objVal` (VeriPB `SolutionIncorrectValue`,
-CakePB likewise; MEM_039 §7). No value written: nothing to check. On an
+CakePB likewise). No value written: nothing to check. On an
 instance without objective the value must be 0 (CakePB; VeriPB rejects
 any value there, `SolutionValueHintNoObjective`). -/
 def solValueOk (offset : Int) (b' : Nat) (value : Option Int) : Bool :=
@@ -646,8 +708,8 @@ def objiConstr (obj : Objective) (offset v : Int) : Constr :=
 
 /-! ### Objective statements (`obju`, `eobj`)
 
-Semantics: testcampaign/p2b/semantics.md §2.2-2.3 (VeriPB `objective_update.rs`,
-`equal_objective.rs`; CakePB `check_change_obj`, `eq_obj`). -/
+Semantics: VeriPB `objective_update.rs`, `equal_objective.rs`; CakePB
+`check_change_obj`, `eq_obj`. -/
 
 /-- A proof objective (`obju`, `eobj`: integer coefficients plus a constant)
 as nonnegative terms plus the constant, as the OPB parser reads an
@@ -748,8 +810,7 @@ def isOutputStep : PBCatcher.ProofStep → Bool
 /-! ### Conclusions: UNSAT, SAT, BOUNDS
 
 The acceptance rules follow CakePB's `check_hconcl` (npbc_checkScript.sml)
-and VeriPB's `conclusion.rs` where the two agree; see MEM_039 §6 and the
-P2a report for the citations and deviations. A conclusion is evaluated on
+and VeriPB's `conclusion.rs` where the two agree. A conclusion is evaluated on
 the final state of the step loop. -/
 
 /-- What a proof's conclusion certifies; `PBCatcher.Reflect.Claim.holds` gives
@@ -839,8 +900,8 @@ def BoolCheckState.conclCtx (s : BoolCheckState) : ConclCtx :=
     curOffset := s.curOffset, best := s.best, bestWit := s.bestWit,
     chk := s.chk }
 
-/-- The output step of the footer (CakePB `check_output`, bound side only;
-testcampaign/p2b/semantics.md §2.4): `output NONE` needs nothing; `output G
+/-- The output step of the footer (CakePB `check_output`, bound side only):
+`output NONE` needs nothing; `output G
 FILE` needs, for `DERIVABLE`, no logged value (`best = none`); for
 `EQUISATISFIABLE`, no logged and no witnessed value and checked deletion
 still on; for `EQUIOPTIMAL`, an objective, checked deletion still on and the
@@ -923,7 +984,7 @@ def conclusionClaim (getC : Nat → Option Constr) (F : Array Constr)
 
 /-! ### Orders (`def_order`, `load_order`)
 
-Semantics: design.md §5 (testcampaign/p3), CakePB `StoreOrder`/`LoadOrder`
+Semantics: CakePB `StoreOrder`/`LoadOrder`
 (npbc_checkScript.sml `check_spec`, `check_good_aord`, `check_transitivity`,
 `check_reflexivity`, `guard_ord_t`). The order variables are global variable
 indices; the checks run on local databases and allocate no global id. -/
@@ -1025,7 +1086,7 @@ def BoolCheckState.withLocalDb (state : BoolCheckState) (db : Std.HashMap Nat Co
 
 /-! ### Dominance (`dom`)
 
-The goals of `dom C : ω` with the order `(O, z)` loaded (design §5, CakePB
+The goals of `dom C : ω` with the order `(O, z)` loaded (CakePB
 `dom_subgoals`), `k = |O.defs|`: `#1..#k` the order goals `Def_j[σ≤]`, `#k+1`
 the strict goal (premises `Def[σ≥]`, the block derives a contradiction),
 `#k+2` the objective goal `f|ω ≤ f` (only with an objective), and a goal
@@ -1067,7 +1128,7 @@ def substAuxFree (A : List Nat) (subst : List (Nat × Sat.PB.SubstVal)) : Bool :
   subst.all fun p => (Sat.PB.Dominance.svVars p.2).all fun j => decide (j ∉ A)
 
 /-- Freshness of the aux variables `A` of the loaded order at a `dom` step
-(CakePB `check_fresh_aspo`, design T-D2): no aux variable in any database
+(CakePB `check_fresh_aspo`): no aux variable in any database
 constraint (F1), in the new constraint `nc` (normalized, F2), in the current
 objective (F3), or in the image of the witness (F4). -/
 def domFresh (A : List Nat) (db : Std.HashMap Nat Constr) (nc : Constr)
@@ -1155,7 +1216,7 @@ def dbGoalCoveredDom (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
 
 /-! ### Redundance under a loaded order (`red`, checked `delc`)
 
-With the order `(O, z)` loaded the goals of `red C : ω` are (design §5, CakePB
+With the order `(O, z)` loaded the goals of `red C : ω` are (CakePB
 `red_subgoals`), `k = |O.defs|`: `#1` is `C|ω`, `#2..#k+1` the order goals
 `Def_j[σ≤]` (skipped when `ω` maps no variable of `z`, CakePB
 `skip_ord_subgoal`), `#k+2` the objective goal (only with an objective), and
@@ -1208,7 +1269,8 @@ def leqProved (proved : List (String × Constr × Option PBCatcher.ScopeKind)) :
     List (String × Constr) :=
   proved.filterMap fun p => if provLeqOk p.2.2 then some (p.1, p.2.1) else none
 
-/-- Subproof nesting depth for fuel computation: `pbc`, `red`/`dom`
+/-- Subproof nesting depth (the fuel the step loop needs; used by the test
+harnesses): `pbc`, `red`/`dom`
 (both forms), checked deletion with a subproof, `obju` and `def_order`
 consume one unit; `proofgoal` and `scope` blocks run at the level of their
 subproof. -/

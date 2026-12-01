@@ -304,7 +304,7 @@ private theorem countP_lt_of_witness {α : Type} {p q : α → Bool} : ∀ {l : 
       · simp [hpq a List.mem_cons_self hp]
     rcases List.mem_cons.mp hx with rfl | hx'
     · simp only [hqx, hpx]
-      simp only [Bool.false_eq_true, if_false, if_true]
+      simp only [Bool.false_eq_true, ite_false, ite_true]
       omega
     · have ih := countP_lt_of_witness hpq' ⟨x, hx', hqx, hpx⟩
       omega
@@ -558,6 +558,20 @@ theorem lookupSubst_zip_none : ∀ {k : List Nat} {v : List SubstVal} {x : Nat},
     rw [List.zip_cons_cons, lookupSubst_cons_ne _ _ (fun h => hx (by subst h; exact List.mem_cons_self))]
     exact lookupSubst_zip_none (fun h => hx (List.mem_cons_of_mem _ h))
 
+/-! `List.map` lemmas for a function of type `Valuation`. Since Lean 4.36 `rw` and `simp`
+match only up to `implicit` transparency, where `Valuation` (a plain `def`) does not unfold
+to `Nat → Bool`, so the generic `List.map_cons`/`map_append`/`length_map` do not match a
+`List.map (applyValuation s ρ)`. -/
+
+theorem mapV_cons (f : Valuation) (a : Nat) (l : List Nat) :
+    List.map f (a :: l) = f a :: List.map f l := rfl
+
+theorem mapV_append (f : Valuation) (l₁ l₂ : List Nat) :
+    List.map f (l₁ ++ l₂) = List.map f l₁ ++ List.map f l₂ := List.map_append
+
+theorem mapV_length (f : Valuation) (l : List Nat) : (List.map f l).length = l.length :=
+  List.length_map ..
+
 theorem map_applyValuation_zip {ρ : Valuation} : ∀ {k : List Nat} {v : List SubstVal},
     k.Nodup → k.length = v.length → k.map (applyValuation (k.zip v) ρ) = v.map (svEval ρ)
   | [], [], _, _ => rfl
@@ -565,7 +579,7 @@ theorem map_applyValuation_zip {ρ : Valuation} : ∀ {k : List Nat} {v : List S
   | _ :: _, [], _, h => by simp at h
   | x :: k, sv :: v, hnd, hlen => by
     have hx : x ∉ k := (List.nodup_cons.mp hnd).1
-    rw [List.zip_cons_cons, List.map_cons, List.map_cons]
+    rw [List.zip_cons_cons, mapV_cons, List.map_cons]
     congr 1
     · rw [applyValuation_eq, lookupSubst_cons_self]
     · rw [← map_applyValuation_zip (List.nodup_cons.mp hnd).2 (by simpa using hlen)]
@@ -591,7 +605,8 @@ def assign (k : List Nat) (v : List Bool) : Valuation :=
 theorem map_assign {k : List Nat} {v : List Bool} (hnd : k.Nodup)
     (hlen : k.length = v.length) : k.map (assign k v) = v := by
   unfold assign
-  rw [map_applyValuation_zip hnd (by simpa using hlen), List.map_map]
+  rw [map_applyValuation_zip (ρ := (fun _ => false : Valuation)) hnd (by simpa using hlen),
+    List.map_map]
   conv => rhs; rw [← List.map_id v]
   exact List.map_congr_left (fun b _ => svEval_constSV _ b)
 
@@ -667,7 +682,7 @@ theorem refl_of_goals {O : OrderData}
   obtain ⟨hηL, hηR⟩ := map_split hηLR (by simp [hp])
   have hag : (O.left ++ O.right ++ O.aux).map (applyValuation (sigmaRefl O) η) =
       (O.left ++ O.right ++ O.aux).map η := by
-    simp only [List.map_append]
+    simp only [mapV_append]
     have h1 : O.left.map (applyValuation (sigmaRefl O) η) = O.left.map η :=
       List.map_congr_left (fun x hx => applyValuation_zip_not_mem (hLd x hx))
     have h2 : O.right.map (applyValuation (sigmaRefl O) η) = O.right.map η := by
@@ -705,9 +720,9 @@ theorem trans_of_goals {O : OrderData} {w b c : List Nat}
       ∀ d ∈ O.defs, (applySubstConstr (sigmaUWC O w c) d).sat ρ) :
     ∀ p q r, O.Rel p q → O.Rel q r → O.Rel p r := by
   intro p q r ⟨η₁, h1L, h1R, h1s⟩ ⟨η₂, h2L, h2R, h2s⟩
-  have hp : p.length = O.left.length := by rw [← h1L, List.length_map]
-  have hq : q.length = O.right.length := by rw [← h1R, List.length_map]
-  have hr : r.length = O.right.length := by rw [← h2R, List.length_map]
+  have hp : p.length = O.left.length := by rw [← h1L, mapV_length]
+  have hq : q.length = O.right.length := by rw [← h1R, mapV_length]
+  have hr : r.length = O.right.length := by rw [← h2R, mapV_length]
   have hLRA := hwf.2
   have hLR : (O.left ++ O.right).Nodup := (List.nodup_append.mp hLRA).1
   have hAd : ∀ x ∈ O.left ++ O.right, x ∉ O.aux := fun x hx => nodup_disj hLRA hx
@@ -730,20 +745,20 @@ theorem trans_of_goals {O : OrderData} {w b c : List Nat}
     (p ++ q ++ O.aux.map η₁ ++ r ++ O.aux.map η₂ ++ O.aux.map η₃)
   have hρ : (O.left ++ O.right ++ O.aux ++ w ++ b ++ c).map ρ =
       p ++ q ++ O.aux.map η₁ ++ r ++ O.aux.map η₂ ++ O.aux.map η₃ :=
-    map_assign hfresh (by simp [hp, hq, hr, hw, hb, hc, hwf.1])
-  obtain ⟨hρ5, hρc⟩ := map_split hρ (by simp [hp, hq, hr, hw, hb, hwf.1])
-  obtain ⟨hρ4, hρb⟩ := map_split hρ5 (by simp [hp, hq, hr, hw, hwf.1])
-  obtain ⟨hρ3, hρw⟩ := map_split hρ4 (by simp [hp, hq])
+    map_assign hfresh (by simp [mapV_length, hp, hq, hr, hw, hb, hc, hwf.1])
+  obtain ⟨hρ5, hρc⟩ := map_split hρ (by simp [mapV_length, hp, hq, hr, hw, hb, hwf.1])
+  obtain ⟨hρ4, hρb⟩ := map_split hρ5 (by simp [mapV_length, hp, hq, hr, hw, hwf.1])
+  obtain ⟨hρ3, hρw⟩ := map_split hρ4 (by simp [mapV_length, hp, hq])
   obtain ⟨hρ2, hρA⟩ := map_split hρ3 (by simp [hp, hq])
   obtain ⟨hρL, hρR⟩ := map_split hρ2 (by simp [hp])
   -- agreements
   have ag1 : (O.left ++ O.right ++ O.aux).map ρ = (O.left ++ O.right ++ O.aux).map η₁ := by
-    simp only [List.map_append, hρL, hρR, hρA, h1L, h1R]
+    simp only [mapV_append, hρL, hρR, hρA, h1L, h1R]
   have ag2 : (O.left ++ O.right ++ O.aux).map (applyValuation (sigmaVWB O w b) ρ) =
       (O.left ++ O.right ++ O.aux).map η₂ := by
     unfold sigmaVWB
     rw [map_applyValuation_zip hLRA (by simp [hw, hb, hwf.1])]
-    simp only [List.map_append, map_svEval_posLit, hρR, hρw, hρb, h2L, h2R]
+    simp only [mapV_append, List.map_append, map_svEval_posLit, hρR, hρw, hρb, h2L, h2R]
   have hσ2RA : (O.right ++ O.aux).map (applyValuation (sigmaUWC O w c) ρ) =
       w.map ρ ++ c.map ρ := by
     unfold sigmaUWC
@@ -751,10 +766,10 @@ theorem trans_of_goals {O : OrderData} {w b c : List Nat}
     simp only [List.map_append, map_svEval_posLit]
   have hσ2L : O.left.map (applyValuation (sigmaUWC O w c) ρ) = O.left.map ρ :=
     List.map_congr_left (fun x hx => applyValuation_zip_not_mem (hLd x hx))
-  obtain ⟨hσ2R, hσ2A⟩ := map_split hσ2RA (by simp [hw, hwf.1])
+  obtain ⟨hσ2R, hσ2A⟩ := map_split hσ2RA (by simp [mapV_length, hw, hwf.1])
   have ag3 : (O.left ++ O.right ++ O.aux).map (applyValuation (sigmaUWC O w c) ρ) =
       (O.left ++ O.right ++ O.aux).map η₃ := by
-    simp only [List.map_append] at hσ2A ⊢
+    simp only [mapV_append] at hσ2A ⊢
     rw [hσ2L, hσ2R, hσ2A, hρL, hρw, hρc, h3L, h3R]
   -- the five premise blocks
   have hS1 : ∀ g ∈ O.spec, g.sat ρ :=
@@ -806,7 +821,7 @@ theorem paste_subst_agree {L R A : List Nat} {X Y : List SubstVal}
       (L ++ R ++ A).map η := by
   have hLR : (L ++ R).Nodup := (List.nodup_append.mp hnd).1
   have hlen : (L ++ R).length = (X ++ Y).length := by simp [hX, hY]
-  rw [List.map_append, List.map_append (l₁ := L ++ R)]
+  rw [mapV_append, mapV_append (l₁ := L ++ R)]
   congr 1
   · rw [map_applyValuation_zip hLR hlen, hη]
     exact map_svEval_congr (fun sv hsv j hj => paste_of_not_mem (hfree sv hsv j hj))
@@ -835,8 +850,9 @@ theorem exists_paste_ext {O : OrderData} {X Y : List SubstVal}
   refine ⟨paste O.aux η ρ, fun x hx => paste_of_not_mem hx,
     sat_transfer (fun c hc => hvars c (List.mem_append_left _ hc)) hag.symm hηspec, ?_⟩
   rw [← hη]
-  have := (map_split (V₁ := (O.left ++ O.right).map η) (by rw [hag, List.map_append])
-    (by simp))
+  have := (map_split (f := applyValuation ((O.left ++ O.right).zip (X ++ Y)) (paste O.aux η ρ))
+    (K₁ := O.left ++ O.right) (K₂ := O.aux) (V₁ := (O.left ++ O.right).map η)
+    (V₂ := O.aux.map η) (by rw [hag, mapV_append]) (by simp [mapV_length]))
   exact this.1
 
 /-- `ordLeq_of_goal`: the order goals `Def[σ≤]`, proved under `G ∪ Spec[σ≤]`, give
@@ -881,7 +897,7 @@ theorem ordStrict_of_goal {O : OrderData} {z : List Literal} {ω : List (Nat × 
     ∀ ρ, (∀ g ∈ G, g.sat ρ) → ¬ Leq O z ρ (applyValuation ω ρ) := by
   intro ρ hρ ⟨η, hL, hR, hsd⟩
   have hη : (O.left ++ O.right).map η = (z.map litSV ++ z.map (litSubst ω)).map (svEval ρ) := by
-    rw [List.map_append, List.map_append, hL, hR, key_eq_map_litSV, key_comp_eq_map_litSubst]
+    rw [mapV_append, List.map_append, hL, hR, key_eq_map_litSV, key_comp_eq_map_litSubst]
   have hag := paste_subst_agree hwf.2 (by simp [hz]) (by simp [hz, hwf.1])
     (vars_free_append (svVars_free_of_litSV hzaux) (litSubst_map_vars_free hzaux himg)) hη
   have hsd' := sat_transfer hvars hag.symm hsd

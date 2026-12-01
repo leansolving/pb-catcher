@@ -1,6 +1,9 @@
 name = "PBCatcher"
-version = "0.7.1"
-defaultTargets = ["PBCatcher"]
+version = "0.8.0"
+defaultTargets = ["PBCatcher", "PBCatcherAudit"]
+
+[leanOptions]
+autoImplicit = false
 
 [[lean_lib]]
 name = "PBCatcherKernel"
@@ -8,13 +11,31 @@ name = "PBCatcherKernel"
 [[lean_lib]]
 name = "PBCatcher"
 
+# Classifier of native-evaluation axioms, shared by the axiom audit
+# scripts/Axioms.lean and its self-test scripts/AxiomsNeg.lean (imports only
+# Lean, owns no PBCatcher module).
+[[lean_lib]]
+name = "PBCatcherAudit"
+srcDir = "scripts"
+roots = ["AxiomAudit"]
+
 # Precompiled checker: exposes the closed module set of the reflection
-# checker as native code so checkProofBool runs compiled (like bv_decide)
+# checker as native code so the fast checker (Fast.checkProofBoolFast) that
+# the theorem-producing commands evaluate runs compiled (like bv_decide)
 # instead of interpreted. Declared LAST: Lake resolves module ownership
-# with findSomeRev? (last lib wins), and this lib must own these six
-# modules (Dominance because ReflectCheck imports it); otherwise the PBCatcher
-# lib claims them via its root-name prefix and precompilation causes build
-# cycles through PBCatcher:shared.
+# with findSomeRev? (last lib wins), and this lib must own these seven
+# modules (Dominance and NormalizeRefine because ReflectCheck imports them);
+# otherwise the PBCatcher lib claims them via its root-name prefix and
+# precompilation causes build cycles through PBCatcher:shared.
+# The project's seven @[csimp] theorems are in modules of this lib:
+# NormalizeRefine holds normalizeConstr_eq_fast, which makes the compiled
+# checker code run normalizeConstrFast in place of normalizeConstr;
+# PseudoBoolean and ReflectCheck hold six tail-recursive runtime forms
+# (evalSum_eq_tr, coeffSumR_eq_tr, substConstSum_eq_tr,
+# substRemainingTerms_eq_tr, mkDBRec_eq_tr, impCostSum_eq_tr). No project-level @[implemented_by] remains other than
+# constructor-index functions T.ctorIdx of the form that Lean generates for
+# inductive types (the audit checks each against the generator's terms), and no
+# @[extern].
 [[lean_lib]]
 name = "PBCatcherReflect"
 roots = ["PBCatcher.Reflect"]
@@ -22,6 +43,7 @@ globs = [
   "PBCatcher.PseudoBoolean",
   "PBCatcher.Dominance",
   "PBCatcher.FromVeriPB",
+  "PBCatcher.NormalizeRefine",
   "PBCatcher.ReflectCheck",
   "PBCatcher.ReflectFast",
   "PBCatcher.Reflect",

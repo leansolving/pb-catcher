@@ -8,15 +8,17 @@ import PBCatcher.Reflect
 /-!
 # Fast checker differential test
 
-`PBCatcher.Reflect.checkProofBool` (verified, List-based) is replaced at
-runtime by `PBCatcher.Reflect.Fast.checkProofBoolFast` via `@[implemented_by]`.
-The per-use axioms of `veripb_reflect` assert facts about the verified
-definition, so the fast checker must accept exactly the same proofs. This
-test runs the verified step function `execStepsFuel` and the fast step
-function `Fast.execFStepsFuel` side by side, one proof step at a time, and
+`PBCatcher.Reflect.checkProofBool` (verified, List-based) has the soundness
+proof; `veripb_reflect` evaluates `PBCatcher.Reflect.Fast.checkProofBoolFast`
+natively and transfers the result with the proved equality
+`StepRefine.checkProofBoolFast_eq`. This regression test runs the verified
+step function `execStepsFuel` and the fast step function
+`Fast.execFStepsFuel` side by side, one proof step at a time, and
 requires identical constraint databases (ids, terms in order, degrees) after
 every step. The verified pipeline itself uses `normalizeConstr`, whose
-runtime replacement is checked separately in `Tests/Normalize.lean`.
+compiled code runs `normalizeConstrFast` through the kernel-checked
+`@[csimp]` rule `NormRefine.normalizeConstr_eq_fast` (a proved replacement);
+the array normalizer is also tested in `Tests/Normalize.lean`.
 
 The same harness on the large `applications/` proofs (up to Paley(101),
 62,922 steps) is run before releases; see `applications/difftest.lean`.
@@ -77,12 +79,11 @@ default); in between, only the size and the newly inserted constraint are
 compared. If `expectReject = some k`, both checkers must reject step `k`
 (and agree on every step before it); the test then stops there. Returns the
 claim of the last conclusion step on the final states (`none` after an
-expected rejection); the two checkers must agree on it. -/
-def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
+expected rejection); the two checkers must agree on it. This version takes
+the OPB text and the proof text; `runOneClaim` reads them from files. -/
+def runOneClaimStr (name opbStr proofStr : String) (fullEvery : Nat := 1)
     (expectReject : Option Nat := none) :
     IO (Option Claim) := do
-  let opbStr ← IO.FS.readFile opbPath
-  let proofStr ← IO.FS.readFile proofPath
   let inst ← match PBCatcher.parseOPBNamed opbStr with
     | .ok r => pure r
     | .error e => throw (IO.userError s!"{name}: OPB parse error: {e}")
@@ -97,8 +98,11 @@ def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
     | .ok p => pure p
     | .error e => throw (IO.userError s!"{name}: proof parse error: {e}")
   let constrs := inst.constrs
-  -- the variable count of `checkProofBool` (fresh proof variables included)
-  let numVars := max inst.numVars proof.numVars
+  -- the variable count of `checkProofBool`: the parser's bound
+  let numVars ← match PBCatcher.parseInit
+      (PBCatcher.VarTable.ofList inst.names inst.numVars) proofStr with
+    | .ok init => pure init.varBound
+    | .error e => throw (IO.userError s!"{name}: proof parse error: {e}")
   let steps := proof.steps.toList
   let fuel := pbcDepth steps + 1
   let mut slow := BoolCheckState.fromConstrs constrs numVars obj offset
@@ -177,7 +181,7 @@ def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
       chk := fast.chk }
   if cSlow != cFast then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, fast {repr cFast}")
-  -- the runtime entry point (`proofClaim?` is `@[implemented_by]` it)
+  -- the runtime entry point (what `veripb_reflect` evaluates natively)
   let cRun := Fast.proofClaimFast? constrs inst.numVars obj offset inst.names proofStr
   if cSlow != cRun then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, \
@@ -187,6 +191,13 @@ def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
     throw (IO.userError s!"{name}: hasUnsatConclusion {okSlow}, claim {repr cSlow}")
   IO.println s!"{name}: {k} steps identical, conclusion {okSlow}, claim {repr cSlow}"
   return cSlow
+
+/-- `runOneClaimStr` on an OPB file and a proof file. -/
+def runOneClaim (name opbPath proofPath : String) (fullEvery : Nat := 1)
+    (expectReject : Option Nat := none) :
+    IO (Option Claim) := do
+  runOneClaimStr name (← IO.FS.readFile opbPath) (← IO.FS.readFile proofPath)
+    fullEvery expectReject
 
 /-- `runOneClaim` without the claim. -/
 def runOne (name opbPath proofPath : String) (fullEvery : Nat := 1)
@@ -200,9 +211,12 @@ def runExpect (name opbPath proofPath : String) (expected : Option Claim) :
   if c != expected then
     throw (IO.userError s!"{name}: claim {repr c}, expected {repr expected}")
 
-/-- The proof must be rejected by the parser (and so by the runtime entry
-point `proofClaimFast?`). -/
-def expectParseError (name opbPath proofPath : String) : IO Unit := do
+/-- The proof must be rejected by the parser, by the reference token parser
+`parseVeriPBProofWithRef` and by the runtime entry points `proofClaimFast?` and
+`Fast.checkProofBoolFast`, with a message that contains `expectedMsg` if it is
+given. -/
+def expectParseError (name opbPath proofPath : String)
+    (expectedMsg : Option String := none) : IO Unit := do
   let opbStr ← IO.FS.readFile opbPath
   let proofStr ← IO.FS.readFile proofPath
   let inst ← match PBCatcher.parseOPBNamed opbStr with
@@ -218,6 +232,14 @@ def expectParseError (name opbPath proofPath : String) : IO Unit := do
     if (Fast.proofClaimFast? inst.constrs inst.numVars obj 0 inst.names
         proofStr).isSome then
       throw (IO.userError s!"{name}: proofClaimFast? accepts an unparsable proof")
+    if Fast.checkProofBoolFast inst.constrs inst.numVars obj inst.names proofStr then
+      throw (IO.userError s!"{name}: checkProofBoolFast accepts an unparsable proof")
+    if (PBCatcher.parseVeriPBProofWithRef
+        (PBCatcher.VarTable.ofList inst.names inst.numVars) proofStr).toBool then
+      throw (IO.userError s!"{name}: the reference parser accepts it")
+    if let some m := expectedMsg then
+      if (e.splitOn m).length < 2 then
+        throw (IO.userError s!"{name}: parse error '{e}' does not contain '{m}'")
     IO.println s!"{name}: parse error as expected: {e}"
 
 end PBCatcher.Tests.Differential
@@ -226,8 +248,24 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   let d := "PBCatcher/Tests/data/"
   for n in ["php21", "red_subproof", "red_swap", "red_const", "red_neglit", "red_basic",
-      "weaken_cases", "rup_cases", "rup_prop", "dup", "dup_pair", "dup_pbc"] do
+      "red_fresh_last", "weaken_cases", "rup_cases", "rup_prop", "dup", "dup_pair", "dup_pbc"] do
     runOne n (d ++ n ++ ".opb") (d ++ n ++ "_kernel.pbp")
+  -- `x39` at the parser's index bound (Tests/Reflect.lean, fresh_large_x_over_bad):
+  -- rejected by the parser, not by a step
+  expectParseError "fresh_large_x_over" (d ++ "fresh_large_x.opb")
+    (d ++ "fresh_large_x_over_kernel.pbp") (some "variable index of 'x39' too large")
+  -- text after the end line: only blanks, tabs and line breaks may follow
+  -- (VeriPB 3.0.2 also rejects a `%` comment there; cake_pb rejects even an
+  -- empty line); anything else is a parse error
+  for n in ["trail_footer2", "trail_tokens", "trail_step", "trail_comment",
+      "trail_comment_sameline", "trail_comment_blank", "trail_pct_eof",
+      "trail_comment_semi", "trail_formfeed"] do
+    expectParseError n (d ++ "php21.opb") (d ++ n ++ "_kernel.pbp")
+      (some "text after the end of the proof")
+  -- accepted: trailing blank lines, CRLF line ends, a comment line before the
+  -- end line, a comment between `proof` and its `;` (VeriPB accepts all four)
+  for n in ["trail_blank", "trail_crlf", "trail_comment_before", "trail_pct_in_endline"] do
+    runExpect n (d ++ "php21.opb") (d ++ n ++ "_kernel.pbp") (some .unsat)
   -- rup (CakePB semantics: one pass over the hints in order, the negated
   -- target only through an explicit `~`, no hints = reject). rup_prop: one
   -- weighted constraint forces three literals at once; accepted forms: hints
@@ -261,19 +299,41 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       "delete_core_subproof_rup", "implication_contradiction_source", "implication",
       "input_equality_with_id", "lower_rhs", "rup", "rup_php65",
       "variable_form_division", "normalized_mir_cut", "variable_form_mir_cut",
-      "rup_objective_constant_term",
-      "solution_logging_improving_optimal_optional_value", "solution_logging_max_objective",
+      "rup_objective_constant_term", "solution_logging_max_objective",
       "solution_logging_optional_value", "strengthening_to_core"] do
     runOne n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
-  -- `obji` (P2b): the bound comes from the asserted value, the witness from
+  -- its BOUNDS conclusion is checked by no theorem, so the claim is required here
+  runExpect "solution_logging_improving_optimal_optional_value"
+    (v ++ "solution_logging_improving_optimal_optional_value.opb")
+    (v ++ "solution_logging_improving_optimal_optional_value_kernel.pbp")
+    (some (.bounds (some (-2)) (some (-2))))
+  -- `obji`: the bound comes from the asserted value, the witness from
   -- the conclusion solution
   runExpect "objective_improving" (v ++ "objective_improving.opb")
     (v ++ "objective_improving_kernel.pbp") (some (.bounds (some (-2)) (some (-2))))
-  -- `obju`/`eobj` (P2b): objective updates with core-only subproofs
+  -- `obju`/`eobj`: objective updates with core-only subproofs
   for n in ["objective_update_subproof", "objective_update_diff_check",
       "objective_update_diff", "conclusion_BOUNDS_objective_change"] do
     runExpect n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
       (some (.bounds (some 2) (some 2)))
+  -- objective with constant 7 (`min: 1 x1 7 ;`, Tests/Reflect.lean): `eobj`
+  -- and `obju` that state the constant are accepted, `eobj 1 x1 ;` is
+  -- rejected at step 1, as is `eobj 1 ~x1 ;` on `min: -1 x1 ;` (normal form
+  -- `1 ~x1 - 1`)
+  for n in ["objconst_noeobj", "objconst_eobj7", "objconst_obju7"] do
+    runExpect n (d ++ "concl/objconst_off7.opb") (d ++ "concl/" ++ n ++ ".pbp") (some .unsat)
+  runOne "objconst_eobj0" (d ++ "concl/objconst_off7.opb") (d ++ "concl/objconst_eobj0.pbp")
+    (expectReject := some 1)
+  runOne "objconst_neg_eobj_noconst" (d ++ "concl/objconst_neg.opb")
+    (d ++ "concl/objconst_neg_eobj_noconst.pbp") (expectReject := some 1)
+  -- accepted twins: `eobj -1 x1 ;` on `min: -1 x1 ;` and on `max: 1 x1 ;`;
+  -- `eobj -1 x1 1 ;` on `max: 1 x1 ;` is rejected at step 1
+  runExpect "objconst_neg_eobj" (d ++ "concl/objconst_neg.opb")
+    (d ++ "concl/objconst_neg_eobj.pbp") (some .unsat)
+  runExpect "objconst_max_eobj" (d ++ "concl/objconst_max.opb")
+    (d ++ "concl/objconst_max_eobj.pbp") (some .unsat)
+  runOne "objconst_max_eobj1" (d ++ "concl/objconst_max.opb")
+    (d ++ "concl/objconst_max_eobj1.pbp") (expectReject := some 1)
   runExpect "move_to_core_indexing" (v ++ "move_to_core_indexing.opb")
     (v ++ "move_to_core_indexing_kernel.pbp") none
   -- output claims: accepted as footers (bound-side preconditions), the
@@ -302,10 +362,12 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   for n in ["dominance_simple_order", "dominance_with_aux_vars",
       "redundance_non_touching_order", "dominance_load_order_literal"] do
     runOne n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
-  -- Hand-written tests for the T3 statements (Tests/data/t3). Every accepted
+  -- Hand-written tests for `ia`, `red`, `core`, `deld`/`delc` and
+  -- `strengthening_to_core` (Tests/data/t3). Every accepted
   -- proof is accepted by VeriPB 3.0.1 and CakePB (core_range: VeriPB only,
-  -- CakePB cannot parse `core range`); every rejected one is rejected by
-  -- CakePB, and by VeriPB except where noted.
+  -- CakePB cannot parse `core range`; delc_s2c_wit: CakePB only, VeriPB
+  -- rejects it); every rejected one is rejected by CakePB, and by VeriPB
+  -- except where noted.
   let t := d ++ "t3/"
   for (o, n) in [("base4", "ia_ok"),          -- ia: weaker, scaled, extra literals, saturation
       ("base4", "delc_ok"),                   -- core id, checked delc with qed shortcut / proofgoal #1
@@ -326,7 +388,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       ("base4", "delc_derived", 2),           -- checked delc of a derived constraint
       ("base4", "delc_twoids", 1),            -- two ids with a subproof
       ("base4", "deld_core", 1),              -- deld of a core constraint
-      ("base4", "delc_s2c_noqed", 2),         -- s2c without qed : id (VeriPB accepts, F4)
+      ("base4", "delc_s2c_noqed", 2),         -- s2c without qed : id (VeriPB accepts, CakePB requires qed : id)
       ("base3", "red_goal_bad", 1),           -- proofgoal derives no contradiction
       ("base3", "red_goal_nohint", 1),        -- proofgoal without qed : id (VeriPB accepts)
       ("obj2", "obj_bad", 1),                 -- objective goal neither implied nor proved
@@ -350,7 +412,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- over the core only while it is on; the "goal already in the database"
   -- lookup sees the whole database (CakePB `check_red`). Verdicts of VeriPB
   -- 3.0.1 / CakePB in the comments; every proof is accepted by VeriPB (it
-  -- autoproves missing goals and, F1, does not move constraints to the core).
+  -- autoproves missing goals and does not move constraints to the core).
   let sc := d ++ "s2c/"
   for (o, n) in [("s2c4", "s2c_skip_derived"),  -- derived pol skipped, red result's goal proved
       ("s2c4", "s2c_moved_goal"),               -- red result derived before `on`, its goal proved
@@ -490,7 +552,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
                                                 -- (both references accept the trivial goal)
     runOne n (od ++ o ++ ".opb") (od ++ n ++ ".pbp") (expectReject := some k)
   -- pol cuts `k c`, `k n`, `k m` (Tests/data/polcut, written by
-  -- testcampaign/t3b/handgen.py). polcut_ok applies every cut to five
+  -- a generator kept outside the repository). polcut_ok applies every cut to five
   -- constraints (negative variable-form degree, remainder 0, k = 1, k above
   -- every coefficient) for k in {1,2,3,4,8} and checks each result with `ia`
   -- against CakePB's value; the polcut_unsat proofs refute a constraint
@@ -513,7 +575,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- (sound: it is the input constraint 6).
   runOne "polcut_clamp" (pc ++ "polcut.opb") (pc ++ "polcut_clamp.pbp")
   -- Conclusions SAT and BOUNDS, solution values and the objective offset
-  -- (Tests/data/concl, P2a). The expected claim is PBLean's verdict; every
+  -- (Tests/data/concl). The expected claim is PBLean's verdict; every
   -- verdict agrees with CakePB (cake_pb, CakeML master 2026-10-21), and with
   -- VeriPB 3.0.1 except where noted.
   let cd := d ++ "concl/"
@@ -580,7 +642,8 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       ("concl/ou3.opb", "ou3_obju_wrongobj", 8), ("concl/ou3.opb", "ou3_eobj_bad", 9),
       ("concl/ou3.opb", "ou3_obju_noncore", 7), ("concl/nobj3.opb", "nobj3_obji", 1),
       ("concl/nobj3.opb", "nobj3_eobj", 1),
-      -- `deld` of a constraint derived inside the core-only subproof
+      -- `deld` of a constraint derived inside the core-only subproof,
+      -- rejected by `isLStep` (no `deld` in any subproof)
       ("concl/ou3.opb", "ou3_obju_deld", 8)] do
     runOne n (d ++ o) (cd ++ n ++ ".pbp") (expectReject := some k)
   -- a wrong value after a logged solution is rejected at the soli step
@@ -610,11 +673,11 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   runExpect "php21_obj_unsat" (d ++ "php21_obj.opb") (d ++ "php21_kernel.pbp")
     (some Claim.unsat)
 
--- interactions of the dominance statements (Tests/data/inter, design §7 B4;
--- notes testcampaign/p3/tests2/NOTES.md). Verdicts of VeriPB 3.0.1 / CakePB
+-- interactions of the dominance statements (Tests/data/inter).
+-- Verdicts of VeriPB 3.0.1 / CakePB
 -- in the comments; PBLean agrees with CakePB everywhere except c1_red and
--- c1_dom (PARITY C1, accept side) and goalid_01_dom, goalid_02_red (PARITY B3,
--- reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
+-- c1_dom (accept side) and goalid_01_dom, goalid_02_red,
+-- goalid_03_obj (reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   let it := "PBCatcher/Tests/data/inter/"
@@ -639,11 +702,11 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       ("sym4", "load_comprev_ok"),              -- (c) load_order lex2 ~x1 x1 (key 2 - x1)
       ("delc2", "copy_delc_dom"),               -- (d) derived copy 3 of core c2, checked delc 2
                                                 -- with order goal, dom whose core goal equals copy 3
-      ("c1red5", "c1_red"),                     -- (e) PARITY C1: goal 2 discharged by the proved
+      ("c1red5", "c1_red"),                     -- (e) goal 2 discharged by the proved
                                                 -- goal 1 whose goal CakePB drops (c1 is a
                                                 -- contradiction); CakePB rejects, VeriPB accepts
       ("c1red5", "c1_red_goal2"),               -- twin: goal 2 proved itself
-      ("c1red5", "c1_dom"),                     -- (e) C1 for a dom core goal (CakePB rejects)
+      ("c1red5", "c1_dom"),                     -- (e) the same for a dom core goal (CakePB rejects)
       ("c1red5", "c1_dom_goal2"),               -- twin
       ("sym4", "goalid_02_strict"),             -- (f) strict goal written `#02` (numeric match;
                                                 -- VeriPB rejects at parse time)
@@ -675,9 +738,12 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
                                                 -- satisfiable formula (both reject)
       ("one1", "delc_copy_ref", 4),             -- (d) the delc goal proved from the derived copy
                                                 -- (core-only subproof; both reject)
-      ("sym4", "goalid_01_dom", 3),             -- (f) order goal written `#01`: PARITY B3
+      ("sym4", "goalid_01_dom", 3),             -- (f) order goal written `#01`: no match (string comparison)
                                                 -- (CakePB accepts, VeriPB rejects at parse time)
-      ("red3", "goalid_02_red", 3),             -- (f) red order goal written `#02`: PARITY B3
+      ("red3", "goalid_02_red", 3),             -- (f) red order goal written `#02`: no match (string comparison)
+      ("wobj6", "goalid_03_obj", 5),            -- (f) soli_dom_obj with the objective goal
+                                                -- written `#03`: no match (CakePB accepts,
+                                                -- VeriPB rejects at parse time)
       ("ou5", "obju_dom_noobju", 4),            -- (g) the OLD objective's goal #3 needs a proof
                                                 -- (CakePB rejects, VeriPB autoproves)
       ("sym4", "s2c_twodom_on", 6),             -- (h) deld of the second dom's result under s2c
@@ -693,7 +759,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
                                                 -- the second (both reject)
     runOne n (it ++ o ++ ".opb") (it ++ n ++ ".pbp") (expectReject := some k)
 
--- repeated witness entries (Tests/data/wit, found by the P3 mutation campaign):
+-- repeated witness entries (Tests/data/wit, found by a mutation campaign):
 -- a repeated entry with the same target is accepted (VeriPB and CakePB accept),
 -- a conflicting one is rejected (CakePB rejects, VeriPB keeps the first entry)
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
@@ -703,3 +769,258 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   runOne "dupwit_red_twin" (w ++ "dupwit.opb") (w ++ "dupwit_red_twin.pbp")
   runOne "dupwit_red_conflict" (w ++ "dupwit.opb") (w ++ "dupwit_red_conflict.pbp")
     (expectReject := some 1)
+
+/-! ### Long witnesses in `conclusion SAT` and `conclusion BOUNDS`
+
+`proofClaimFast?` checks the witness of `conclusion SAT : lits` and the
+upper-bound witness of `conclusion BOUNDS … ub : lits` with the hash-set
+check `checkSolutionF` (`conclusionClaimF`), `proofClaim?` with
+`checkSolution`. Generated instance: the path `x1 - x2 - … - xn` as vertex
+cover (`x_i + x_{i+1} ≥ 1`, objective `min: Σ x_i`) and the witness "odd
+vertices true" (value `⌈n/2⌉`), listed in full (`n` literals). -/
+
+namespace PBCatcher.Tests.Differential
+
+open PBCatcher.Reflect
+
+/-- The vertex-cover OPB of the path on `n` vertices. -/
+def pathOPB (n : Nat) : String := Id.run do
+  let mut s := s!"* #variable= {n} #constraint= {n - 1}\nmin:"
+  for i in [1:n+1] do s := s ++ s!" 1 x{i}"
+  s := s ++ " ;\n"
+  for i in [1:n] do s := s ++ s!"1 x{i} 1 x{i+1} >= 1 ;\n"
+  return s
+
+/-- The witness "odd vertices true" of `pathOPB n`, optionally with `x1`
+false (then the edge `x1 - x2` is uncovered) and an extra literal. -/
+def pathWitness (n : Nat) (breakFirst : Bool := false) (extra : String := "") : String := Id.run do
+  let mut s := ""
+  for i in [1:n+1] do
+    let pos := i % 2 == 1 && !(breakFirst && i == 1)
+    s := s ++ (if pos then s!" x{i}" else s!" ~x{i}")
+  return s ++ extra
+
+def footerProof (nC : Nat) (concl : String) : String :=
+  s!"pseudo-Boolean proof version 3.0\nf {nC} ;\noutput NONE ;\n{concl} ;\nend pseudo-Boolean proof ;\n"
+
+/-- `proofClaim?`, `Fast.proofClaimFast?` and the step-level harness agree on
+the proof, and the claim is `expected`. -/
+def claimBoth (name opbStr proofStr : String) (expected : Option Claim) : IO Unit := do
+  let inst ← match PBCatcher.parseOPBNamed opbStr with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"{name}: OPB parse error: {e}")
+  let obj : Objective := match inst.objective with
+    | some o => o.terms
+    | none => []
+  let offset : Int := match inst.objective with
+    | some o => o.offset
+    | none => 0
+  let cV := proofClaim? inst.constrs inst.numVars obj offset inst.names proofStr
+  let cF := Fast.proofClaimFast? inst.constrs inst.numVars obj offset inst.names proofStr
+  if cV != cF then
+    throw (IO.userError s!"{name}: proofClaim? {repr cV}, proofClaimFast? {repr cF}")
+  if cV != expected then
+    throw (IO.userError s!"{name}: claim {repr cV}, expected {repr expected}")
+  let cH ← runOneClaimStr name opbStr proofStr
+  if cH != expected then
+    throw (IO.userError s!"{name}: harness claim {repr cH}, expected {repr expected}")
+
+end PBCatcher.Tests.Differential
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  let n := 3000
+  let opb := pathOPB n
+  let v : Int := ((n + 1) / 2 : Nat)
+  let w := pathWitness n
+  claimBoth "longwit_sat" opb (footerProof (n - 1) s!"conclusion SAT :{w}") (some .sat)
+  claimBoth "longwit_sat_dup" opb
+    (footerProof (n - 1) s!"conclusion SAT :{pathWitness n false " ~x1 x2 x2"}") (some .sat)
+  claimBoth "longwit_sat_bad" opb
+    (footerProof (n - 1) s!"conclusion SAT :{pathWitness n true}") none
+  claimBoth "longwit_bounds" opb
+    (footerProof (n - 1) s!"conclusion BOUNDS 0 : 1 {v} :{w}") (some (.bounds (some 0) (some v)))
+  claimBoth "longwit_bounds_ub_low" opb
+    (footerProof (n - 1) s!"conclusion BOUNDS 0 : 1 {v - 1} :{w}") none
+  claimBoth "longwit_bounds_bad" opb
+    (footerProof (n - 1) s!"conclusion BOUNDS 0 : 1 {v} :{pathWitness n true}") none
+  IO.println s!"long witnesses ({n} literals): proofClaim? = proofClaimFast? on 6 proofs"
+
+/-! ### `rup` with a large variable index
+
+Generated instance with largest variable `x_n` and four constraints: `x1`,
+`x1 → x_n`, `x_n → x_{n-1}`, `¬x_{n-1}`; 200 repeated `rup` steps over the
+largest variables, then the contradiction. Two controls must be rejected at
+the `rup` step: a target that unit propagation does not reach, and one whose
+hints miss a needed constraint. Run for `n = 65536`, where `rupDense` holds
+(`varBoundF` = 65536, the floor of the byte-array assignment of
+`rupConflictF`, allocated by doubling in `zeroBytes`), and for `n = 100000`,
+where it fails for these few terms and every step takes the hash-map
+assignment of `rupConflictH`. -/
+
+namespace PBCatcher.Tests.Differential
+
+open PBCatcher.Reflect
+
+def bigVarOPB (n : Nat) : String :=
+  s!"* #variable= {n} #constraint= 4\n1 x1 >= 1 ;\n1 ~x1 1 x{n} >= 1 ;\n\
+    1 ~x{n} 1 x{n - 1} >= 1 ;\n1 ~x{n - 1} >= 1 ;\n"
+
+def bigVarProof (n reps : Nat) : String := Id.run do
+  let mut s := "pseudo-Boolean proof version 3.0\nf 4 ;\n"
+  for _ in [:reps] do
+    s := s ++ s!"rup 1 x{n} >= 1 : ~ 1 2 ;\n"
+  let a := 5 + reps
+  s := s ++ s!"rup 1 x{n} 1 x{n - 1} >= 2 : 1 2 3 ~ ;\nrup >= 1 : {a} 4 ;\n"
+  s := s ++ s!"output NONE ;\nconclusion UNSAT : {a + 1} ;\nend pseudo-Boolean proof ;\n"
+  return s
+
+end PBCatcher.Tests.Differential
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  for n in [65536, 100000] do
+    let opb := bigVarOPB n
+    claimBoth s!"bigvar_rup_{n}" opb (bigVarProof n 200) (some .unsat)
+    let bad1 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n} >= 1 : ~ 1 2 ;\n\
+      rup 1 ~x{n} >= 1 : ~ 1 2 ;\noutput NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
+    discard <| runOneClaimStr s!"bigvar_rup_unreached_{n}" opb bad1 (expectReject := some 2)
+    let bad2 := s!"pseudo-Boolean proof version 3.0\nf 4 ;\nrup 1 x{n - 1} >= 1 : ~ 1 2 ;\n\
+      output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof ;\n"
+    discard <| runOneClaimStr s!"bigvar_rup_hint_missing_{n}" opb bad2 (expectReject := some 1)
+    IO.println s!"rup with largest variable x{n}: verified = fast, 2 controls rejected"
+
+/-! ### `red` with long goals
+
+The goal tests of `red` (`trivialByPair`, `impliesSyntactic`) run in linear
+time on the fast path (`Fast.trivialByPairF`, `Fast.impliesSyntacticL`).
+Generated instance over `x1..x{n+1}`, `n = 3000`: the clause `Σ x_i ≥ 1`
+and the clause with `¬x{n+1}` added. Each `red` step has a goal of more than
+`n` terms and the witness `x{n+1} -> 1`, which touches the second clause
+(its goal is the first clause, found in the database). Accepted: goal `#1`
+true by a complementary pair at the end of the term list, and goal `#1` of
+degree 0 (implied). Rejected: a goal `#1` that is neither (no pair, not
+implied by `¬C`). -/
+
+namespace PBCatcher.Tests.Differential
+
+def longRedOPB (n : Nat) : String := Id.run do
+  let mut s := s!"* #variable= {n + 1} #constraint= 2\n"
+  for i in [1:n+1] do s := s ++ s!"1 x{i} "
+  s := s ++ ">= 1 ;\n"
+  for i in [1:n+1] do s := s ++ s!"1 x{i} "
+  s := s ++ s!"1 ~x{n + 1} >= 1 ;\n"
+  return s
+
+/-- `Σ_{i=from}^{n} 1 x_i` as proof text. -/
+def sumText (lo n : Nat) : String := Id.run do
+  let mut s := ""
+  for i in [lo:n+1] do s := s ++ s!"1 x{i} "
+  return s
+
+def longRedProof (steps : List String) (concl : String) : String :=
+  "pseudo-Boolean proof version 3.0\nf 2 ;\n" ++ String.join (steps.map (· ++ "\n")) ++
+    s!"output NONE ;\n{concl} ;\nend pseudo-Boolean proof ;\n"
+
+end PBCatcher.Tests.Differential
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  let n := 3000
+  let opb := longRedOPB n
+  let w := s!": x{n + 1} -> 1 ;"
+  let pairStep := s!"red {sumText 2 n}2 x1 2 ~x1 >= 1 {w}"
+  let deg0Step := s!"red {sumText 1 n}1 x{n + 1} >= 1 {w}"
+  let sol := pathWitness (n + 1)
+  claimBoth "longred_pair" opb (longRedProof [pairStep] s!"conclusion SAT :{sol}") (some .sat)
+  claimBoth "longred_deg0" opb (longRedProof [deg0Step] s!"conclusion SAT :{sol}") (some .sat)
+  claimBoth "longred_both" opb
+    (longRedProof [pairStep, deg0Step, pairStep] s!"conclusion SAT :{sol}") (some .sat)
+  let badStep := s!"red {sumText 1 n}>= 2 {w}"
+  discard <| runOneClaimStr "longred_bad" opb
+    (longRedProof [pairStep, badStep] s!"conclusion SAT :{sol}") (expectReject := some 2)
+  IO.println s!"red with goals of {n}+ terms: verified = fast on 3 proofs, 1 control rejected"
+
+/-! ### Subproofs on the live database, hash-map RUP assignment
+
+Fixtures in `Tests/data/frame`. On `f3.opb`, a `pbc` and a `red` whose
+subproofs derive and use constraints but delete none (the live path of
+`execFStepsFuel` and `checkFRedundance`, restored by `eraseIds`); both
+checkers, VeriPB 3.0.2 and CakePB accept. The copy fallbacks ran for a
+`deld` of an id older than the subproof; `deld` inside a subproof is now
+rejected (as by VeriPB 3.0.2; CakePB rejects it below the subproof's first
+id), and those fixtures follow in the next block as rejected ones. On `h3.opb` (2,000,000 variables, hints over
+`x1048577` and `x2000000`) every `rup` step takes the hash-map assignment
+(`rupDense` false, `rupConflictH`): `hu3` and `hu3c` are accepted (also by
+VeriPB and CakePB); `hu3r` (hints reversed, accepted by VeriPB, rejected by
+CakePB) and `hu3_neg` (no conflict, rejected by both) are rejected at step 1. -/
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  let fd := "PBCatcher/Tests/data/frame/"
+  for n in ["u_pbc_nodel", "u_red_nodel"] do
+    runExpect n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (some .unsat)
+  for n in ["hu3", "hu3c"] do
+    runExpect n (fd ++ "h3.opb") (fd ++ n ++ ".pbp") (some .unsat)
+  for n in ["hu3r", "hu3_neg"] do
+    runOne n (fd ++ "h3.opb") (fd ++ n ++ ".pbp") (expectReject := some 1)
+
+open PBCatcher.Tests.Differential PBCatcher.Reflect in
+#eval show IO Unit from do
+  -- `deld` inside a subproof, proof goal or scope is rejected, as by VeriPB
+  -- 3.0.2 (which refuses it at parse time); cake_pb rejects a deletion below
+  -- the subproof's first id and accepts one at or above it, except in the
+  -- proofs of `def_order`, where it also accepts a deletion below the proof
+  -- goal's first id, premises included (trans_pg_deld). Each certificate
+  -- below is rejected at the top-level step that contains the `deld`.
+  -- The first group deletes an older id: `pbc` (u_pbc_old_deld),
+  -- `checkFRedundance` (u_red_old_deld), a proof goal of `processFRedItems`
+  -- (u_red_pg_old_deld), a strict proof goal of `processFGoalItems`
+  -- (dom_pg_old_deld), a proof goal of `processFGoalItems` under an order
+  -- (red_ord_pg_old_deld), `processFScopedItems` (dom_scope_old_deld),
+  -- `checkFDominance` (dom_top_old_deld) and `checkFRedOrder`
+  -- (red_ord_old_deld); u_pbc_own_deld deletes an id of its own subproof.
+  -- The seven `_neg` twins (the deleted id used after the deletion, in the
+  -- same subproof, proof goal or scope) and the two `_after_neg` twins (an id
+  -- derived in the subproof used after the subproof's end) now duplicate
+  -- their base fixtures: they are rejected at the same step by the same
+  -- `deld`, and a use after a deletion inside a subproof is no longer
+  -- reachable. Their runs are kept.
+  -- The second group (fixtures from the `deld` evaluation of 2026-11-30):
+  -- a `deld` of the outer subproof's id in a nested `pbc`
+  -- (u_pbc_nested_outer_deld), of the `red` level's id in a proof goal
+  -- (u_red_pg_redlevel_deld), of the negated constraint `¬C` of a `red`
+  -- (u_red_negc_deld; cake_pb accepts), of the `dom` level's id in a scope
+  -- (dom_scope_domlevel_deld) and of the scope level's id in a proof goal of
+  -- a scope (dom_pg_in_scope_deld), of an older id in a checked deletion's
+  -- subproof (delc_sub_old_deld), and in a transitivity proof goal of
+  -- `def_order` (trans_pg_deld; cake_pb accepts). Each `_nodel` twin is the
+  -- same certificate without the `deld` line, accepted by both checkers,
+  -- VeriPB 3.0.2 and cake_pb (u_pbc_nodel and u_red_nodel differ in more).
+  let fd := "PBCatcher/Tests/data/frame/"
+  let d := "PBCatcher/Tests/data/"
+  for n in ["u_pbc_old_deld", "u_red_old_deld", "u_red_pg_old_deld", "u_pbc_own_deld",
+      "u_pbc_old_deld_neg", "u_red_old_deld_neg",
+      "u_pbc_old_deld_after_neg", "u_red_old_deld_after_neg"] do
+    runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 2)
+  for (o, n) in [("dom/sym4", "dom_pg_old"), ("dom/sym4", "dom_scope_old"),
+      ("dom/sym4", "dom_top_old"), ("order/ord4", "red_ord_old"),
+      ("order/red3", "red_ord_pg_old")] do
+    runOne (n ++ "_deld") (d ++ o ++ ".opb") (fd ++ n ++ "_deld.pbp") (expectReject := some 4)
+    runOne (n ++ "_deld_neg") (d ++ o ++ ".opb") (fd ++ n ++ "_deld_neg.pbp")
+      (expectReject := some 4)
+    runExpect (n ++ "_nodel") (d ++ o ++ ".opb") (fd ++ n ++ "_nodel.pbp") none
+  for n in ["u_pbc_nested_outer_deld", "u_red_pg_redlevel_deld", "u_red_negc_deld"] do
+    runOne n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (expectReject := some 2)
+  for n in ["u_pbc_nested_nodel", "u_red_pg_redlevel_nodel", "u_red_negc_nodel",
+      "u_red_pg_old_nodel", "u_red_old_nodel"] do
+    runExpect n (fd ++ "f3.opb") (fd ++ n ++ ".pbp") (some .unsat)
+  for n in ["dom_scope_domlevel", "dom_pg_in_scope"] do
+    runOne (n ++ "_deld") (d ++ "dom/sym4.opb") (fd ++ n ++ "_deld.pbp") (expectReject := some 4)
+    runOne (n ++ "_nodel") (d ++ "dom/sym4.opb") (fd ++ n ++ "_nodel.pbp")
+  runOne "delc_sub_old_deld" (d ++ "t3/base4.opb") (fd ++ "delc_sub_old_deld.pbp")
+    (expectReject := some 4)
+  runOne "delc_sub_nodel" (d ++ "t3/base4.opb") (fd ++ "delc_sub_nodel.pbp")
+  runOne "trans_pg_deld" (d ++ "order/ord4.opb") (fd ++ "trans_pg_deld.pbp")
+    (expectReject := some 1)
+  runOne "trans_pg_nodel" (d ++ "order/ord4.opb") (fd ++ "trans_pg_nodel.pbp")

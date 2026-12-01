@@ -52,9 +52,10 @@ def dynlib_args():
         lib = os.path.join(libdir, f"libPBCatcher_PBCatcherReflect.{ext}")
         if os.path.exists(lib):
             return [f"--load-dynlib={lib}"]
-    sys.stderr.write("warning: precompiled checker library missing; "
-                     "run `lake build` first (timings will be interpreter speed)\n")
-    return []
+    sys.stderr.write("error: precompiled checker library missing in "
+                     f"{libdir}; run `lake build` first (without it the "
+                     "checker runs in the IR interpreter)\n")
+    sys.exit(1)
 
 
 def run_lean(code, timeout=600):
@@ -303,7 +304,7 @@ def main():
             l = proof_lines(inst['kernel'])
 
             lean_code = (
-                'import PBCatcher.Reflect\n'
+                'import PBCatcher.ReflectCmd\n'
                 f'veripb_reflect bench\n'
                 f'  "{inst["opb"]}"\n'
                 f'  "{inst["kernel"]}"\n'
@@ -370,7 +371,7 @@ def main():
             l = proof_lines(kernel)
 
             lean_code = (
-                'import PBCatcher.Reflect\n'
+                'import PBCatcher.ReflectCmd\n'
                 'set_option maxRecDepth 200000\n'
                 'set_option maxHeartbeats 800000\n'
                 f'veripb_reflect bench\n'
@@ -424,7 +425,7 @@ def main():
                 continue
 
             lean_code = (
-                'import PBCatcher.Reflect\n'
+                'import PBCatcher.ReflectCmd\n'
                 'set_option maxRecDepth 200000\n'
                 'set_option maxHeartbeats 800000\n'
                 f'veripb_reflect bench\n'

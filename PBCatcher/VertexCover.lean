@@ -6,7 +6,7 @@ Authors: Stefan Szeider
 import Lean
 import Std
 import PBCatcher.PseudoBoolean
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 import PBCatcher.IndependentSet
 
 /-!
@@ -138,7 +138,7 @@ theorem vertexCoverNumber_of_bounds (g : Graph) (k : Nat)
   · intro f hcover
     have hv := hlb f (cover_sat_encodeVC g f hcover)
     have hv' : (k : Int) ≤ PBCatcher.Reflect.opbVal (vcObjective g) 0 f := hv
-    rw [vcObjective_opbVal] at hv'
+    rw [vcObjective_opbVal (f := f)] at hv'
     omega
 
 -- Elaboration command
@@ -148,10 +148,11 @@ open Lean Lean.Meta Lean.Elab Lean.Elab.Command
 /-- `vertex_cover_reflect name g k "proof.pbp"`: the vertex cover number `k`
 of `g` from one VeriPB optimization proof of `min: +1 x_1 ... +1 x_n` over
 the edge constraints (`conclusion BOUNDS k : id k : solution`), by native
-evaluation of `checkProofClaimBool`; `edgesInRange g` is checked by `decide`.
-This records a per-use axiom `checkProofClaimBool ... = true`
+evaluation of the fast claim checker (`mkClaimProof`); `edgesInRange g` is checked by `decide`.
+This records a per-use axiom `Fast.checkProofClaimBoolFast ... = true`
 (`_native.vertex_cover_reflect.ax_*`, the same mechanism as `native_decide`;
-see `mkFormulaUnsatProof`). -/
+see `mkFormulaUnsatProof`). The natively evaluated term also contains the
+encoder applied to the instance (`encodeVC g`), which the compiler evaluates too. -/
 elab "vertex_cover_reflect " n:ident ppSpace gExpr:term:max
     ppSpace kTerm:num ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId
@@ -179,13 +180,8 @@ elab "vertex_cover_reflect " n:ident ppSpace gExpr:term:max
     let finalProof := mkApp4 (mkConst ``vertexCoverNumber_of_bounds) gVal kVal
       hedgesProof boundsProof
     let finalType := mkApp2 (mkConst ``vertexCoverNumber) gVal kVal
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : vertexCoverNumber G {k} (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"vertexCoverNumber G {k}"
 
 end VertexCover
 
@@ -197,9 +193,6 @@ end VertexCover
 namespace VertexCoverShowcase
 
 section VertexCoverOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet VertexCover
 
 vertex_cover_reflect petersen_tau petersen 6
@@ -208,6 +201,9 @@ vertex_cover_reflect paley13_tau (paley 13) 10
   "applications/vcover/Paley_13_vc_kernel.pbp"
 vertex_cover_reflect paley17_tau (paley 17) 14
   "applications/vcover/Paley_17_vc_kernel.pbp"
+-- vertex_cover_reflect paley29_tau: the type check of the proof term in registerReflectThm
+-- exceeds the default maxRecDepth
+set_option maxRecDepth 200000 in
 vertex_cover_reflect paley29_tau (paley 29) 25
   "applications/vcover/Paley_29_vc_kernel.pbp"
 

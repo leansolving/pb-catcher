@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Van der Waerden Encoding
@@ -26,6 +26,8 @@ monochromatic 3-AP, but {1,...,9} cannot.
 * `vdw8_exists` -- W(2,3) lower bound: {1,...,8} is AP-free
 * `vdw9_impossible` -- W(2,3) upper bound: {1,...,9} is not
 * `vdw_number_2_3` -- W(2,3) = 9
+* `vdw35_impossible`, `vdw34_exists` -- W(2,4) upper and lower bound
+* `vdw_number_2_4` -- W(2,4) = 35
 
 ## Infrastructure
 
@@ -77,9 +79,11 @@ def isAPFree (n : Nat) (f : Nat → Bool) : Prop :=
 def hasAPFreeColoring (n : Nat) : Prop :=
   ∃ f : Nat → Bool, isAPFree n f
 
-/-- n is the Van der Waerden number W(2,3). -/
+/-- `n` is the Van der Waerden number W(2,3): `n` is positive, {1,...,n-1} has an
+    AP-free 2-coloring, and {1,...,n} has none. (A coloring of an interval restricts
+    to every shorter one, so `n` is the least size without an AP-free coloring.) -/
 def vanDerWaerdenNumber (n : Nat) : Prop :=
-  hasAPFreeColoring n ∧ ¬hasAPFreeColoring (n + 1)
+  0 < n ∧ hasAPFreeColoring (n - 1) ∧ ¬hasAPFreeColoring n
 
 -- Per-constraint soundness
 
@@ -293,7 +297,8 @@ elab "vdw_decide " nm:ident ppSpace nTerm:num : command => do
     }
     Lean.logInfo m!"Registered {name} : ¬ hasAPFreeColoring {n}"
 
--- Reflection-based verification (uses native_decide)
+-- Reflection-based verification: native evaluation of the fast checker
+-- (`Lean.Meta.nativeEqTrue`, one axiom `_native.vdw_reflect.ax_*` per use)
 elab "vdw_reflect " nm:ident ppSpace nTerm:num
     ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ nm.getId
@@ -304,33 +309,20 @@ elab "vdw_reflect " nm:ident ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit (n + 1)
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp (mkConst ``encode) nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `vdw_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `vdw_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     let finalProof := mkApp2
       (mkConst ``no_ap_free_of_unsat)
       nExpr unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasAPFreeColoring) nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasAPFreeColoring {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasAPFreeColoring {n}"
 
 -- Concrete Van der Waerden number theorems
 
@@ -338,16 +330,15 @@ elab "vdw_reflect " nm:ident ppSpace nTerm:num
     Coloring RRBBRRBB: {1,2,5,6} → true, {3,4,7,8} → false. -/
 theorem vdw8_exists : hasAPFreeColoring 8 :=
   witness_ap_free 8
-    (fun | 1 | 2 | 5 | 6 => true | _ => false) (by native_decide)
+    (fun | 1 | 2 | 5 | 6 => true | _ => false) (by decide)
 
 -- W(2,3) upper bound: verified via VeriPB reflection checker
 vdw_reflect vdw9_impossible 9
   "applications/vdw/vdw9_kernel.pbp"
 
-/-- W(2,3) = 9: the largest AP-free 2-colorable interval has 8
-    elements. -/
-theorem vdw_number_2_3 : vanDerWaerdenNumber 8 :=
-  ⟨vdw8_exists, vdw9_impossible⟩
+/-- W(2,3) = 9: {1,...,8} has an AP-free 2-coloring and {1,...,9} has none. -/
+theorem vdw_number_2_3 : vanDerWaerdenNumber 9 :=
+  ⟨by decide, vdw8_exists, vdw9_impossible⟩
 
 -- ============================================================
 -- Generalized W(2,k): arbitrary AP length
@@ -535,21 +526,13 @@ elab "vdwk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit (n + 1)
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp2 (mkConst ``encodeK) kExpr nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `vdwk_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `vdwk_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     -- Build hk : 1 ≤ k
     if k == 0 then throwError "k must be positive"
     let hkType := mkApp4 (mkConst ``LE.le [.zero])
@@ -560,17 +543,47 @@ elab "vdwk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
       kExpr nExpr hkProof unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasKAPFreeColoring) kExpr nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasKAPFreeColoring {k} {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasKAPFreeColoring {k} {n}"
 
 -- W(2,4) upper bound: verified via VeriPB reflection checker
 -- 35 variables, 374 constraints
 vdwk_reflect vdw35_impossible 4 35
   "applications/vdw/vdw35_kernel.pbp"
+
+/-- Check that a 2-coloring of {1,...,n} has no monochromatic k-term AP, by
+    testing every start `a` and difference `d` in {1,...,n}. -/
+def checkKAPFree (k n : Nat) (f : Nat → Bool) : Bool :=
+  (List.range n).all fun d0 => (List.range n).all fun a0 =>
+    !((List.range k).all fun i => decide (a0 + 1 + i * (d0 + 1) ≤ n)) ||
+      !((List.range k).all fun i => f (a0 + 1 + i * (d0 + 1)) == f (a0 + 1))
+
+theorem checkKAPFree_spec (k n : Nat) (hk : 2 ≤ k) (f : Nat → Bool)
+    (hcheck : checkKAPFree k n f = true) : isKAPFree k n f := by
+  intro a d ha hd hb hmono
+  have h0 := hb 0 (by omega)
+  have h1 := hb 1 (by omega)
+  have := List.all_eq_true.mp
+    (List.all_eq_true.mp hcheck (d - 1) (List.mem_range.mpr (by omega)))
+    (a - 1) (List.mem_range.mpr (by omega))
+  simp only [Nat.sub_add_cancel ha, Nat.sub_add_cancel hd] at this
+  have hA : ((List.range k).all fun i => decide (a + i * d ≤ n)) = true :=
+    List.all_eq_true.mpr fun i hi => decide_eq_true (hb i (List.mem_range.mp hi))
+  have hB : ((List.range k).all fun i => f (a + i * d) == f a) = true :=
+    List.all_eq_true.mpr fun i hi => beq_iff_eq.mpr (hmono i (List.mem_range.mp hi))
+  rw [hA, hB] at this
+  exact absurd this (by decide)
+
+/-- W(2,4) lower bound: {1,...,34} has a 2-coloring without a monochromatic
+    4-term AP (found by a SAT solver; `true` on the listed elements). -/
+theorem vdw34_exists : hasKAPFreeColoring 4 34 :=
+  ⟨_, checkKAPFree_spec 4 34 (by decide)
+    (fun | 1 | 3 | 7 | 8 | 9 | 11 | 14 | 18 | 19 | 20 | 22 | 23 | 25 | 29 | 30 | 31
+         | 33 | 34 => true | _ => false) (by decide +kernel)⟩
+
+/-- W(2,4) = 35: {1,...,34} has a 2-coloring without a monochromatic 4-term AP
+    and {1,...,35} has none. -/
+theorem vdw_number_2_4 : hasKAPFreeColoring 4 34 ∧ ¬hasKAPFreeColoring 4 35 :=
+  ⟨vdw34_exists, vdw35_impossible⟩
 
 end VanDerWaerden

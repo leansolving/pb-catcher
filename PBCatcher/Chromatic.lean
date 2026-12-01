@@ -6,7 +6,7 @@ Authors: Stefan Szeider
 import Lean
 import Std
 import PBCatcher.PseudoBoolean
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 import PBCatcher.IndependentSet
 import PBCatcher.VertexCover
 
@@ -200,7 +200,7 @@ def colorVal (n k c' : Nat) (col : Nat → Nat) : Valuation := fun i =>
 
 theorem colorVal_x {n k c' v a : Nat} (col : Nat → Nat) (hv : v < n) (ha : a < k) :
     colorVal n k c' col (v * k + a) = decide (col v = a) := by
-  simp only [colorVal, if_pos (idx_lt hv ha), idx_div ha, idx_mod ha]
+  simp only [colorVal, ite_eq_left (idx_lt hv ha), idx_div ha, idx_mod ha]
 
 theorem colorVal_y {n k c' : Nat} (col : Nat → Nat) (a : Nat) :
     colorVal n k c' col (n * k + a) = decide (a < c') := by
@@ -280,10 +280,11 @@ open Lean Lean.Meta Lean.Elab Lean.Elab.Command
 /-- `chromatic_reflect name g k χ "proof.pbp"`: the chromatic number `χ` of
 `g` from one VeriPB optimization proof of the `k`-colour encoding
 (`conclusion BOUNDS χ : id χ : solution`), by native evaluation of
-`checkProofClaimBool`; `edgesInRange g` is checked by `decide`. This records
-a per-use axiom `checkProofClaimBool ... = true`
+the fast claim checker (`mkClaimProof`); `edgesInRange g` is checked by `decide`. This records
+a per-use axiom `Fast.checkProofClaimBoolFast ... = true`
 (`_native.chromatic_reflect.ax_*`, the same mechanism as `native_decide`; see
-`mkFormulaUnsatProof`). -/
+`mkFormulaUnsatProof`). The natively evaluated term also contains the encoder
+applied to the instance (`encodeChrom g k`), which the compiler evaluates too. -/
 elab "chromatic_reflect " n:ident ppSpace gExpr:term:max
     ppSpace kTerm:num ppSpace cTerm:num ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ n.getId
@@ -313,13 +314,8 @@ elab "chromatic_reflect " n:ident ppSpace gExpr:term:max
     let finalProof := mkApp5 (mkConst ``chromaticNumber_of_bounds) gVal kVal cVal
       hedgesProof boundsProof
     let finalType := mkApp2 (mkConst ``chromaticNumber) gVal cVal
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : chromaticNumber G {c} (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"chromaticNumber G {c}"
 
 end Chromatic
 
@@ -331,9 +327,6 @@ end Chromatic
 namespace ChromaticShowcase
 
 section ChromaticOptions
-set_option maxRecDepth 200000
-set_option maxHeartbeats 800000
-
 open IndependentSet VertexCover Chromatic
 
 -- Petersen graph, 4 colours available: χ = 3

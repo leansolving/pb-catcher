@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Schur Number Encoding
@@ -25,6 +25,8 @@ without monochromatic sum triples, but {1,...,5} cannot.
 * `schur4_exists` -- S(2) lower bound: {1,...,4} is Schur-free
 * `schur5_impossible` -- S(2) upper bound: {1,...,5} is not
 * `schur_number_2` -- S(2) = 4
+* `schur14_impossible`, `schur13_exists` -- S(3) upper and lower bound
+* `schur_number_3` -- S(3) = 13
 
 ## Infrastructure
 
@@ -288,7 +290,8 @@ elab "schur_decide " nm:ident ppSpace nTerm:num : command => do
     }
     Lean.logInfo m!"Registered {name} : ¬ hasSchurFreeColoring {n}"
 
--- Reflection-based verification (uses native_decide)
+-- Reflection-based verification: native evaluation of the fast checker
+-- (`Lean.Meta.nativeEqTrue`, one axiom `_native.schur_reflect.ax_*` per use)
 elab "schur_reflect " nm:ident ppSpace nTerm:num
     ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ nm.getId
@@ -299,31 +302,19 @@ elab "schur_reflect " nm:ident ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit (n + 1)
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp (mkConst ``encode) nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5 (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `schur_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `schur_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     let finalProof := mkApp2 (mkConst ``no_schur_free_of_unsat)
       nExpr unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasSchurFreeColoring) nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasSchurFreeColoring {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasSchurFreeColoring {n}"
 
 -- Concrete Schur number theorems
 
@@ -331,7 +322,7 @@ elab "schur_reflect " nm:ident ppSpace nTerm:num
     Coloring: {1, 4} → true, {2, 3} → false. -/
 theorem schur4_exists : hasSchurFreeColoring 4 :=
   witness_schur_free 4
-    (fun | 1 | 4 => true | _ => false) (by native_decide)
+    (fun | 1 | 4 => true | _ => false) (by decide)
 
 -- S(2) upper bound: verified via VeriPB reflection checker
 schur_reflect schur5_impossible 5
@@ -481,7 +472,7 @@ theorem no_k_schur_free_of_unsat (k n : Nat) (hk : 0 < k)
     have ⟨ha, hab, hle, hc⟩ : 1 ≤ a ∧ a ≤ b ∧ a + b ≤ n ∧ c = a + b := by
       simp only [schurTriples, List.mem_flatMap, List.mem_range,
         List.mem_filterMap] at htri
-      obtain ⟨a0, ha0, b0, hb0, hcond⟩ := htri
+      obtain ⟨a0, _, b0, _, hcond⟩ := htri
       split at hcond
       · next hle =>
         simp only [Option.some.injEq, Prod.mk.injEq] at hcond
@@ -504,21 +495,13 @@ elab "schurk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit (n * k)
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp2 (mkConst ``encodeK) kExpr nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `schurk_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `schurk_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     if k == 0 then throwError "k must be positive"
     let hkType := mkApp4 (mkConst ``LT.lt [.zero])
       (mkConst ``Nat) (mkConst ``instLTNat) (mkRawNatLit 0) kExpr
@@ -528,17 +511,48 @@ elab "schurk_reflect " nm:ident ppSpace kTerm:num ppSpace nTerm:num
       kExpr nExpr hkProof unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasKSchurFreeColoring) kExpr nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo m!"Registered {name} : ¬ hasKSchurFreeColoring {k} {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasKSchurFreeColoring {k} {n}"
 
 -- S(3) upper bound: {1,...,14} has no Schur-free 3-coloring
 -- 42 variables, 161 constraints
 schurk_reflect schur14_impossible 3 14
   "applications/schur/schur14_3_kernel.pbp"
+
+/-- Check that a coloring of {1,...,n} uses colors below `k` and has no
+    monochromatic triple, by testing all elements and triples. -/
+def checkKSchurFree (k n : Nat) (f : Nat → Nat) : Bool :=
+  (List.range n).all (fun i0 => decide (f (i0 + 1) < k)) &&
+    (schurTriples n).all fun (a, b, c) => !(f a == f b && f b == f c)
+
+theorem checkKSchurFree_spec (k n : Nat) (f : Nat → Nat)
+    (hcheck : checkKSchurFree k n f = true) : isKSchurFree k n f := by
+  rw [checkKSchurFree, Bool.and_eq_true] at hcheck
+  obtain ⟨hcol, htri⟩ := hcheck
+  refine ⟨fun i hi hin => ?_, fun a b ha hab hle hmon => ?_⟩
+  · have := List.all_eq_true.mp hcol (i - 1) (List.mem_range.mpr (by omega))
+    rw [Nat.sub_add_cancel hi] at this
+    exact of_decide_eq_true this
+  · simp only [List.all_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff,
+      beq_eq_false_iff_ne] at htri
+    have hmem : (a, b, a + b) ∈ schurTriples n := by
+      simp only [schurTriples, List.mem_flatMap, List.mem_range,
+        List.mem_filterMap]
+      exact ⟨a - 1, by omega, b - 1, by omega,
+        by simp [show a - 1 + 1 = a by omega,
+                 show b - 1 + 1 = b by omega, hab, hle]⟩
+    have := htri (a, b, a + b) hmem
+    obtain ⟨h1, h2⟩ := hmon
+    simp [h1, h2] at this
+
+/-- S(3) lower bound: {1,...,13} has a Schur-free 3-coloring:
+    color 0 = {1,4,7,10,13}, color 1 = {2,3,11,12}, color 2 = {5,6,8,9}. -/
+theorem schur13_exists : hasKSchurFreeColoring 3 13 :=
+  ⟨_, checkKSchurFree_spec 3 13
+    (fun | 1 | 4 | 7 | 10 | 13 => 0 | 2 | 3 | 11 | 12 => 1 | _ => 2) (by decide)⟩
+
+/-- S(3) = 13: {1,...,13} has a Schur-free 3-coloring and {1,...,14} has none. -/
+theorem schur_number_3 : hasKSchurFreeColoring 3 13 ∧ ¬hasKSchurFreeColoring 3 14 :=
+  ⟨schur13_exists, schur14_impossible⟩
 
 end Schur

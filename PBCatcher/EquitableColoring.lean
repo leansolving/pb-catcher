@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Equitable Coloring Encoding
@@ -497,7 +497,6 @@ theorem checkEquitableColoring_spec (g : Graph)
     exact this hne
   · intro c hc
     have := hbalance c (List.mem_range.mpr hc)
-    simp only [] at this
     exact this
 
 /-- Provide a witness for equitable coloring
@@ -756,36 +755,21 @@ elab "eq_coloring_reflect " nm:ident ppSpace
       (mkConst ``encode) gVal kVal
     let numVarsExpr := mkApp2
       (mkConst ``numVars) gVal kVal
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `eq_coloring_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `eq_coloring_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     let finalProof := mkApp3
       (mkConst ``no_eq_coloring_of_unsat)
       gVal kVal unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp2 (mkConst ``hasEquitableColoring)
         gVal kVal)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo
-      m!"Registered {name} : \
-        ¬ hasEquitableColoring (reflection)"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      "¬ hasEquitableColoring"
 
 end EqColoring
 
@@ -821,7 +805,7 @@ private def k331_coloring5 : Nat → Nat
 theorem k331_eq5_exists :
     hasEquitableColoring k331 5 :=
   witness_eq_coloring k331 5 k331_coloring5
-    (by native_decide)
+    (by decide)
 
 -- Edge endpoints are vertices (needed by the exhaustive search).
 private theorem k331_edges_valid :
@@ -831,7 +815,8 @@ private theorem k331_edges_valid :
 
 /-- No equitable k-coloring for k < 5: k = 4 from the kernel
     proof above, k ≤ 3 by exhaustive search (at most 3^7 colorings;
-    kernel `decide` up to k = 2, `native_decide` for k = 3). -/
+    `decide` up to k = 2; for k = 3, `decide +kernel`, since the 3^7 cases
+    exceed the default recursion depth of the elaborator's `decide`). -/
 theorem k331_no_eq_lt5 :
     ∀ k, k < 5 → ¬hasEquitableColoring k331 k
   | 0, _ => no_eq_coloring_of_exhaustive k331 0
@@ -841,7 +826,7 @@ theorem k331_no_eq_lt5 :
   | 2, _ => no_eq_coloring_of_exhaustive k331 2
       k331_edges_valid (by decide)
   | 3, _ => no_eq_coloring_of_exhaustive k331 3
-      k331_edges_valid (by native_decide)
+      k331_edges_valid (by decide +kernel)
   | 4, _ => k331_no_eq4
   | _ + 5, _ => by omega
 

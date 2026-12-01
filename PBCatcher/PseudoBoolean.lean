@@ -39,6 +39,17 @@ inductive Literal where
   | neg : Nat → Literal
   deriving Repr, BEq, Hashable, Inhabited, DecidableEq
 
+/-- The derived `==` on literals is equality. -/
+instance : LawfulBEq Literal where
+  eq_of_beq {a b} h := by
+    cases a <;> cases b <;>
+      simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] at h <;>
+      (try exact absurd h Bool.false_ne_true)
+    all_goals exact congrArg _ (of_decide_eq_true h)
+  rfl {a} := by
+    cases a <;> simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] <;>
+      exact decide_eq_true trivial
+
 /-- Extract the variable index from a literal. -/
 def Literal.var : Literal → Nat
   | .pos i => i
@@ -69,6 +80,39 @@ def evalSum (v : Valuation) : List Term → Nat
 def coeffSumR : List Term → Nat
   | [] => 0
   | (c, _) :: rest => c + coeffSumR rest
+
+/-! Runtime forms of the recursive sums over a term list. `evalSum` and
+`coeffSumR` recurse once per term (structural recursion for the proofs), so
+their compiled code needs stack depth proportional to the length of the
+list and overflowed the default stack on constraints of about 200,000
+terms. The `@[csimp]` rules below make compiled code run left folds with an
+accumulator instead (`List.foldl` is tail-recursive), kernel-checked equal. -/
+
+/-- Runtime form of `evalSum`. -/
+def evalSumTR (v : Valuation) (ts : List Term) : Nat :=
+  ts.foldl (fun acc t => acc + t.1 * evalLit v t.2) 0
+
+theorem evalSum_foldl (v : Valuation) : ∀ (ts : List Term) (acc : Nat),
+    ts.foldl (fun acc t => acc + t.1 * evalLit v t.2) acc = acc + evalSum v ts
+  | [], acc => by simp [evalSum]
+  | (c, l) :: rest, acc => by
+    rw [List.foldl_cons, evalSum_foldl v rest, evalSum]; dsimp only; omega
+
+@[csimp] theorem evalSum_eq_tr : @evalSum = @evalSumTR := by
+  funext v ts; rw [evalSumTR, evalSum_foldl]; simp
+
+/-- Runtime form of `coeffSumR`. -/
+def coeffSumTR (ts : List Term) : Nat :=
+  ts.foldl (fun acc t => acc + t.1) 0
+
+theorem coeffSumR_foldl : ∀ (ts : List Term) (acc : Nat),
+    ts.foldl (fun acc t => acc + t.1) acc = acc + coeffSumR ts
+  | [], acc => by simp [coeffSumR]
+  | (c, l) :: rest, acc => by
+    rw [List.foldl_cons, coeffSumR_foldl rest, coeffSumR]; dsimp only; omega
+
+@[csimp] theorem coeffSumR_eq_tr : @coeffSumR = @coeffSumTR := by
+  funext ts; rw [coeffSumTR, coeffSumR_foldl]; simp
 
 /-- A pseudo-Boolean constraint: `Σ aᵢ·lᵢ ≥ d`. -/
 structure Constr where
@@ -651,14 +695,14 @@ private theorem negate_ge (v : Valuation) (ts : List Term) (d : Nat)
     (hlt : evalSum v ts < d) (hle : d ≤ coeffSumR ts) :
     coeffSumR ts - d + 1 ≤ evalSum v (ts.map fun (a, l) => (a, l.negate)) := by
   have heq := evalSum_negate_eq v ts
-  have hle2 := evalSum_le_coeffSumR v ts
+  have _ := evalSum_le_coeffSumR v ts
   omega
 
 private theorem negate_contradiction (v : Valuation) (ts : List Term) (d : Nat)
     (h : coeffSumR ts - d + 1 ≤ evalSum v (ts.map fun (a, l) => (a, l.negate)))
     (hsat : d ≤ evalSum v ts) : False := by
   have heq := evalSum_negate_eq v ts
-  have hle := evalSum_le_coeffSumR v ts
+  have _ := evalSum_le_coeffSumR v ts
   omega
 
 /-- Negate a constraint: flip all literals, set degree to `coeffSum - degree + 1`. -/
@@ -856,7 +900,10 @@ theorem PropVal.mk_implies {p} {as ps} (as₁) : as = List.reverseAux as₁ ps �
       ∀ bs, PropVal.mk (as₁.reverseAux bs) n' ↔ PropVal.mk bs n from this 0 _ rfl (a :: as)
     induction as₁ with
     | nil => simp
-    | cons b as₁ ih => simpa using fun n bs => ih (n + 1) _ (Nat.succ_add ..) _
+    | cons b as₁ ih =>
+      intro n n' h bs
+      subst h
+      exact ih (n + 1) _ (Nat.succ_add ..) (b :: bs)
 
 -- toBool bridge lemmas
 
@@ -1014,6 +1061,37 @@ def substRemainingTerms (subst : List (Nat × SubstVal)) :
     | none => substRemainingTerms subst rest
     | some t => t :: substRemainingTerms subst rest
 
+/-- Runtime form of `substConstSum` (a left fold, see `evalSumTR`). -/
+def substConstSumTR (subst : List (Nat × SubstVal)) (ts : List Term) : Nat :=
+  ts.foldl (fun acc t => acc + (applySubstTerm subst t.1 t.2).1) 0
+
+theorem substConstSum_foldl (subst : List (Nat × SubstVal)) : ∀ (ts : List Term) (acc : Nat),
+    ts.foldl (fun acc t => acc + (applySubstTerm subst t.1 t.2).1) acc =
+      acc + substConstSum subst ts
+  | [], acc => by simp [substConstSum]
+  | (a, l) :: rest, acc => by
+    rw [List.foldl_cons, substConstSum_foldl subst rest, substConstSum]; dsimp only; omega
+
+@[csimp] theorem substConstSum_eq_tr : @substConstSum = @substConstSumTR := by
+  funext subst ts; rw [substConstSumTR, substConstSum_foldl]; simp
+
+/-- Runtime form of `substRemainingTerms`: `List.filterMap`, which compiled
+code runs without recursion (`List.filterMap_eq_filterMapTR`). -/
+def substRemainingTermsTR (subst : List (Nat × SubstVal)) (ts : List Term) : List Term :=
+  ts.filterMap fun t => (applySubstTerm subst t.1 t.2).2
+
+theorem substRemainingTerms_filterMap (subst : List (Nat × SubstVal)) : ∀ ts : List Term,
+    substRemainingTerms subst ts = ts.filterMap fun t => (applySubstTerm subst t.1 t.2).2
+  | [] => rfl
+  | (a, l) :: rest => by
+    rw [substRemainingTerms, List.filterMap_cons, substRemainingTerms_filterMap subst rest]
+    dsimp only
+    cases (applySubstTerm subst a l).2 <;> rfl
+
+@[csimp] theorem substRemainingTerms_eq_tr :
+    @substRemainingTerms = @substRemainingTermsTR := by
+  funext subst ts; rw [substRemainingTermsTR, substRemainingTerms_filterMap]
+
 /-- Apply a substitution to a constraint: substitute variables,
     accumulate constants, adjust degree. -/
 def applySubstConstr (subst : List (Nat × SubstVal))
@@ -1089,8 +1167,6 @@ theorem applySubstConstr_sound (subst : List (Nat × SubstVal))
   simp only [Constr.sat] at h ⊢
   simp only [applySubstConstr]
   have heq := evalSum_subst subst v c.terms
-  have hmin : min c.degree (substConstSum subst c.terms) ≤
-    substConstSum subst c.terms := Nat.min_le_right _ _
   omega
 
 /-- If a variable is not in the substitution domain, applyValuation preserves it. -/
@@ -1169,8 +1245,6 @@ theorem applySubstConstr_sat_rev (subst : List (Nat × SubstVal))
   rw [heq]
   have hmin : min c.degree (substConstSum subst c.terms) ≤
     substConstSum subst c.terms := Nat.min_le_right _ _
-  have hmin2 : min c.degree (substConstSum subst c.terms) ≤ c.degree :=
-    Nat.min_le_left _ _
   omega
 
 end Substitution

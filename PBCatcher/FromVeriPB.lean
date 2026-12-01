@@ -69,7 +69,7 @@ def VarTable.toList (t : VarTable) : List (String × Nat) :=
   t.names.toList.mergeSort fun a b => a.2 ≤ b.2
 
 /-- Byte `i` of `s`'s UTF-8 encoding (`0` if out of range). -/
-@[inline] private def byteAt (s : String) (i : Nat) : UInt8 :=
+@[inline] def byteAt (s : String) (i : Nat) : UInt8 :=
   if h : i < s.utf8ByteSize then
     s.getUTF8Byte ⟨i⟩ (by simpa [String.Pos.Raw.lt_iff] using h)
   else 0
@@ -105,129 +105,29 @@ def isVarName (s : String) : Bool :=
 /-- A nonempty string of decimal digits `[0-9]+`. -/
 def isDecDigits (s : String) : Bool := !s.isEmpty && s.all Char.isDigit
 
-/-- An integer token `[+-]?[0-9]+` (VeriPB's lexers; Lean's `String.toNat?`
-also accepts `_` separators, which VeriPB does not). -/
-def isIntToken (s : String) : Bool :=
-  isDecDigits s || ((s.startsWith "+" || s.startsWith "-") && isDecDigits (s.drop 1).toString)
+/-- The bytes of `s` from byte `k` on are a nonempty run of decimal digits:
+their value (one pass over the bytes). -/
+def digitsValAt? (s : String) (k : Nat) : Option Nat := Id.run do
+  let n := s.utf8ByteSize
+  if k ≥ n then return none
+  let mut v := 0
+  for i in [k:n] do
+    let b := byteAt s i
+    -- 48..57 = '0'..'9'
+    if b < 48 || b > 57 then return none
+    v := v * 10 + (b - 48).toNat
+  return some v
 
 /-- Parse an integer token `[+-]?[0-9]+`. -/
 def intTokenVal? (s : String) : Option Int :=
-  if !isIntToken s then none
-  else if s.startsWith "+" then (s.drop 1).toString.toInt? else s.toInt?
+  -- 43 = '+', 45 = '-'
+  let b := byteAt s 0
+  if b == 43 then (digitsValAt? s 1).map Int.ofNat
+  else if b == 45 then (digitsValAt? s 1).map fun v => -(Int.ofNat v)
+  else (digitsValAt? s 0).map Int.ofNat
 
 /-- Parse a natural number token `[0-9]+`. -/
-def natTokenVal? (s : String) : Option Nat :=
-  if isDecDigits s then s.toNat? else none
-
--- Token-based parser infrastructure
-
-/-- Parser state: token stream, position, variable table, and whether an
-unknown variable name may be given a fresh index (`allowFresh`). -/
-structure ParseState where
-  tokens : Array String
-  pos : Nat
-  vars : VarTable := {}
-  allowFresh : Bool := false
-  /-- Every variable index must be below this bound (see
-  `parseVeriPBProofWith`). -/
-  varBound : Nat
-
-/-- Parser monad: Except for errors, State for position. -/
-abbrev ParseM := EStateM String ParseState
-
-/-- Peek at the current token without consuming it. -/
-def peek : ParseM String := do
-  let s ← get
-  if h : s.pos < s.tokens.size then
-    return s.tokens[s.pos]
-  else
-    throw "unexpected end of input"
-
-/-- Peek `k` tokens ahead (`peekAt 0 = peek`); `""` past the end. -/
-def peekAt (k : Nat) : ParseM String := do
-  let s ← get
-  return s.tokens.getD (s.pos + k) ""
-
-/-- Consume and return the current token. -/
-def next : ParseM String := do
-  let s ← get
-  if h : s.pos < s.tokens.size then
-    let tok := s.tokens[s.pos]
-    set { s with pos := s.pos + 1 }
-    return tok
-  else
-    throw "unexpected end of input"
-
-/-- Expect a specific token. -/
-def expect (tok : String) : ParseM Unit := do
-  let t ← next
-  if t != tok then
-    throw s!"expected '{tok}', got '{t}'"
-
-/-- Expect and consume a semicolon. -/
-def expectSemicolon : ParseM Unit := expect ";"
-
-/-- Consume the current token if it equals `tok`. -/
-def accept (tok : String) : ParseM Bool := do
-  if (← peekAt 0) == tok then
-    let _ ← next
-    return true
-  else return false
-
-/-- Try to parse a natural number from the current token. -/
-def parseNat : ParseM Nat := do
-  let tok ← next
-  match natTokenVal? tok with
-  | some n => return n
-  | none => throw s!"expected natural number, got '{tok}'"
-
-/-- Parse a signed integer token (`5`, `+5`, `-5`). -/
-def parseInt : ParseM Int := do
-  let tok ← next
-  match intTokenVal? tok with
-  | some n => return n
-  | none => throw s!"expected integer, got '{tok}'"
-
-/-- Resolve a variable name to its index (see the module doc), given
-`cx = canonXIndex? name`. -/
-def resolveVarIdx (name : String) (cx : Option Nat) : ParseM Nat := do
-  let s ← get
-  match cx with
-  | some i =>
-    if !s.vars.owned.isEmpty && s.vars.owned.contains i then
-      throw s!"variable '{name}' collides with a named variable of the same index"
-    if i ≥ s.varBound then
-      throw s!"variable index of '{name}' too large"
-    if i + 1 > s.vars.numVars then
-      set { s with vars := { s.vars with numVars := i + 1 } }
-    return i
-  | none =>
-    if !isVarName name then
-      throw s!"invalid variable name '{name}'"
-    match s.vars.names[name]? with
-    | some i => return i
-    | none =>
-      if !s.allowFresh then
-        throw s!"unknown variable '{name}'"
-      let i := s.vars.numVars
-      if i ≥ s.varBound then
-        throw s!"too many variables (fresh name '{name}')"
-      set { s with vars := { names := s.vars.names.insert name i,
-                             owned := s.vars.owned.insert i,
-                             numVars := i + 1 } }
-      return i
-
-/-- Resolve a variable name to its index (see the module doc). -/
-@[inline] def resolveVar (name : String) : ParseM Nat :=
-  resolveVarIdx name (canonXIndex? name)
-
-/-- Run `x` with fresh variable names allowed. -/
-def withFresh {α : Type} (x : ParseM α) : ParseM α := do
-  let old := (← get).allowFresh
-  modify fun s => { s with allowFresh := true }
-  let r ← x
-  modify fun s => { s with allowFresh := old }
-  return r
+def natTokenVal? (s : String) : Option Nat := digitsValAt? s 0
 
 /-! ### Tokenizer
 
@@ -283,6 +183,268 @@ def tokenize (s : String) (dimacsComments : Bool := false) : Array String := Id.
     i := k + 1
   return toks
 
+/-! ### One token at a time
+
+The proof parser reads the certificate one token at a time instead of
+building the array `tokenize s` first, so that it never holds more than one
+token. `tokenStart` and `tokenStop` find the next token with the rules of
+`tokenize` without `dimacsComments` (the scanning loop of `tokenize` with line
+breaks treated as blanks: a `%` comment ends at the line break, and a line
+break only separates tokens), so the tokens they give one after another are
+the elements of `tokenize s`. Both return a byte position, so reading a token
+allocates nothing but the token. -/
+
+/-- `tokenStart` from byte `k`, inside a `%` comment if `inComment` (a comment
+ends after the next line break). A tail-recursive loop: it allocates nothing. -/
+def tokenStartFrom (s : String) (n k : Nat) (inComment : Bool) : Nat :=
+  if h : k < n then
+    let c := byteAt s k
+    if inComment then tokenStartFrom s n (k + 1) (c != 10)
+    else if isBlankByte c || c == 10 then tokenStartFrom s n (k + 1) false
+    -- `%` comment up to the end of the line
+    else if c == 37 then tokenStartFrom s n (k + 1) true
+    else k
+  else n
+termination_by n - k
+
+/-- The first byte at or after `i` where a token of `s` starts
+(`n = s.utf8ByteSize`), or `n` if no token follows. -/
+@[inline] def tokenStart (s : String) (n i : Nat) : Nat := tokenStartFrom s n i false
+
+/-- The end of the token of `s` that starts at byte `a < n`: `a + 1` for `;`,
+else the first separator after `a` (or `n`). -/
+def tokenStop (s : String) (n a : Nat) : Nat := Id.run do
+  if byteAt s a == 59 then return a + 1
+  let mut k := a + 1
+  while k < n && !isSepByte (byteAt s k) do k := k + 1
+  return k
+
+/-- The token at the byte range `[a, b)` of `s`, as `tokenize` builds it (the
+literal `";"` for a semicolon). -/
+@[inline] def tokenAt (s : String) (a b : Nat) : String :=
+  if b == a + 1 && byteAt s a == 59 then ";" else String.Pos.Raw.extract s ⟨a⟩ ⟨b⟩
+
+/-- The first token at or after byte `i` (`none` at the end of the input) and
+the byte position after it. -/
+def scanToken (s : String) (i : Nat) : Option String × Nat :=
+  let n := s.utf8ByteSize
+  let a := tokenStart s n i
+  if a < n then
+    let b := tokenStop s n a
+    (some (tokenAt s a b), b)
+  else (none, n)
+
+/-- The `k`-th token (`k ≥ 1`) at or after byte `i`; `""` past the end. -/
+def tokenAhead (s : String) (i k : Nat) : String := Id.run do
+  let n := s.utf8ByteSize
+  let mut i := i
+  let mut t := ""
+  for _ in [0:k] do
+    let a := tokenStart s n i
+    if a < n then
+      let b := tokenStop s n a
+      t := tokenAt s a b
+      i := b
+    else return ""
+  return t
+
+/-- `N` if the bytes `[a, b)` of `s` are `x<N>` with `N ≥ 1` written in
+decimal without leading zeros, else `0`: `canonXIndexAt? (tokenAt s a b) 0`
+is `some (N-1)` exactly when this is `N ≥ 1`, without building the token. -/
+def xNumIn (s : String) (a b : Nat) : Nat :=
+  -- 120 = 'x', 49..57 = '1'..'9'
+  if a + 2 > b || byteAt s a != 120 then 0
+  else
+    let c := byteAt s (a + 1)
+    if c < 49 || c > 57 then 0 else go (a + 1) 0
+where
+  /-- The decimal value `v` of the digits read so far extended by the bytes
+  `[i, b)`, or `0` if one of them is not a digit `0`..`9` (48..57). -/
+  go (i v : Nat) : Nat :=
+    if h : i < b then
+      let c := byteAt s i
+      if c < 48 || c > 57 then 0 else go (i + 1) (v * 10 + (c - 48).toNat)
+    else v
+  termination_by b - i
+
+/-- `N` if the token `[a, b)` of `s` is `x<N>` or `~x<N>` (the `x<N>` index
+`N - 1` that `parseVeriPBProofWith` reads in every token), else `0`. -/
+@[inline] def tokenXNum (s : String) (a b : Nat) : Nat :=
+  -- 126 = '~', 120 = 'x'
+  let off := if byteAt s a == 126 then 1 else 0
+  if a + off < b && byteAt s (a + off) == 120 then xNumIn s (a + off) b else 0
+
+/-- The number of tokens of `s` (`(tokenize s).size`) and the largest `x<N>`
+index `N - 1` of a token (`tokenXNum`; `none` if no token has one), without
+building the tokens. -/
+def proofTokenStats (s : String) : Nat × Option Nat := Id.run do
+  let n := s.utf8ByteSize
+  let mut count := 0
+  let mut maxN := 0
+  let mut i := tokenStart s n 0
+  while i < n do
+    let b := tokenStop s n i
+    count := count + 1
+    let v := tokenXNum s i b
+    if v > maxN then maxN := v
+    i := tokenStart s n b
+  return (count, if maxN == 0 then none else some (maxN - 1))
+
+/-- The first token of `s` with an `x<N>` index `N - 1` of at least `bound`
+(`""` if there is none). -/
+def firstXTokenAbove (s : String) (bound : Nat) : String := Id.run do
+  let n := s.utf8ByteSize
+  let mut i := tokenStart s n 0
+  while i < n do
+    let b := tokenStop s n i
+    let v := tokenXNum s i b
+    if v != 0 && v - 1 ≥ bound then return tokenAt s i b
+    i := tokenStart s n b
+  return ""
+
+-- Token-based parser infrastructure
+
+/-- Parser state: the input read one token at a time, the number of tokens
+consumed (`pos`), the variable table, and whether an unknown variable name
+may be given a fresh index (`allowFresh`). `cur` is the current token and
+`bytePos` the byte position after it; at the end of the input `cur` is `""`
+(a token is never empty). With `fromArray` (the reference parser
+`parseVeriPBProofWithRef`, tests only) the tokens are read from `tokens` at
+index `pos` instead. -/
+structure ParseState where
+  input : String
+  bytePos : Nat
+  cur : String
+  tokens : Array String := #[]
+  fromArray : Bool := false
+  pos : Nat
+  vars : VarTable := {}
+  allowFresh : Bool := false
+  /-- Every variable index must be below this bound (see `parseInit`). -/
+  varBound : Nat
+
+/-- Parser monad: Except for errors, State for position. -/
+abbrev ParseM := EStateM String ParseState
+
+/-- Peek at the current token without consuming it. -/
+def peek : ParseM String := do
+  let s ← get
+  if s.fromArray then
+    if h : s.pos < s.tokens.size then
+      return s.tokens[s.pos]
+    else
+      throw "unexpected end of input"
+  else if s.cur.isEmpty then
+    throw "unexpected end of input"
+  else
+    return s.cur
+
+/-- Peek `k` tokens ahead (`peekAt 0 = peek`); `""` past the end. -/
+def peekAt (k : Nat) : ParseM String := do
+  let s ← get
+  if s.fromArray then
+    return s.tokens.getD (s.pos + k) ""
+  else if k == 0 || s.cur.isEmpty then
+    return s.cur
+  else
+    return tokenAhead s.input s.bytePos k
+
+/-- Consume and return the current token. -/
+def next : ParseM String := do
+  let s ← get
+  if s.fromArray then
+    if h : s.pos < s.tokens.size then
+      let tok := s.tokens[s.pos]
+      set { s with pos := s.pos + 1 }
+      return tok
+    else
+      throw "unexpected end of input"
+  else if s.cur.isEmpty then
+    throw "unexpected end of input"
+  else
+    let tok := s.cur
+    let n := s.input.utf8ByteSize
+    let a := tokenStart s.input n s.bytePos
+    if a < n then
+      let b := tokenStop s.input n a
+      set { s with cur := tokenAt s.input a b, bytePos := b, pos := s.pos + 1 }
+    else
+      set { s with cur := "", bytePos := n, pos := s.pos + 1 }
+    return tok
+
+/-- Expect a specific token. -/
+def expect (tok : String) : ParseM Unit := do
+  let t ← next
+  if t != tok then
+    throw s!"expected '{tok}', got '{t}'"
+
+/-- Expect and consume a semicolon. -/
+def expectSemicolon : ParseM Unit := expect ";"
+
+/-- Consume the current token if it equals `tok`. -/
+def accept (tok : String) : ParseM Bool := do
+  if (← peekAt 0) == tok then
+    let _ ← next
+    return true
+  else return false
+
+/-- Try to parse a natural number from the current token. -/
+def parseNat : ParseM Nat := do
+  let tok ← next
+  match natTokenVal? tok with
+  | some n => return n
+  | none => throw s!"expected natural number, got '{tok}'"
+
+/-- Parse a signed integer token (`5`, `+5`, `-5`). -/
+def parseInt : ParseM Int := do
+  let tok ← next
+  match intTokenVal? tok with
+  | some n => return n
+  | none => throw s!"expected integer, got '{tok}'"
+
+/-- Resolve a variable name to its index (see the module doc), given
+`cx = canonXIndex? name`. -/
+def resolveVarIdx (name : String) (cx : Option Nat) : ParseM Nat := do
+  let s ← get
+  match cx with
+  | some i =>
+    if !s.vars.owned.isEmpty && s.vars.owned.contains i then
+      throw s!"variable '{name}' collides with a named variable of the same index"
+    if i ≥ s.varBound then
+      throw s!"variable index of '{name}' too large"
+    if i + 1 > s.vars.numVars then
+      set { s with vars := { s.vars with numVars := i + 1 } }
+    return i
+  | none =>
+    if !isVarName name then
+      throw s!"invalid variable name '{name}'"
+    match s.vars.names[name]? with
+    | some i => return i
+    | none =>
+      if !s.allowFresh then
+        throw s!"unknown variable '{name}'"
+      let i := s.vars.numVars
+      -- unreachable for parser states built by `parseInit`: fresh indices
+      -- start at `maxX`, and each fresh name is a token
+      if i ≥ s.varBound then
+        throw s!"too many variables (fresh name '{name}')"
+      set { s with vars := { names := s.vars.names.insert name i,
+                             owned := s.vars.owned.insert i,
+                             numVars := i + 1 } }
+      return i
+
+/-- Resolve a variable name to its index (see the module doc). -/
+@[inline] def resolveVar (name : String) : ParseM Nat :=
+  resolveVarIdx name (canonXIndex? name)
+
+/-- Run `x` with fresh variable names allowed. -/
+def withFresh {α : Type} (x : ParseM α) : ParseM α := do
+  let old := (← get).allowFresh
+  modify fun s => { s with allowFresh := true }
+  let r ← x
+  modify fun s => { s with allowFresh := old }
+  return r
+
 -- Parsed CNF types
 
 /-- A DIMACS clause: list of signed integers (positive = pos literal, negative = neg). -/
@@ -324,7 +486,7 @@ def parseDimacs (input : String) : Except String DimacsFormula := do
   let rec findP (pos : Nat) : Nat :=
     if h : pos < tokens.size && tokens[pos]! != "p" then findP (pos + 1) else pos
   termination_by tokens.size - pos
-  decreasing_by simp_all; omega
+  decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
   let pos := findP 0
   if pos + 3 >= tokens.size then
     throw "missing 'p cnf' header"
@@ -338,18 +500,18 @@ def parseDimacs (input : String) : Except String DimacsFormula := do
   let numClauses ← match numClausesStr.toNat? with
     | some n => pure n
     | none => throw s!"invalid numClauses: {numClausesStr}"
-  -- Parse clauses: sequences of integers terminated by 0
+  -- Parse clauses: sequences of integers terminated by 0; any other token is an error
   let rec parseClauses (pos : Nat) (clauses : Array DimacsClause) (current : DimacsClause) :
-      Array DimacsClause × DimacsClause :=
+      Except String (Array DimacsClause × DimacsClause) :=
     if pos < tokens.size then
       let tok := tokens[pos]!
       match tok.toInt? with
       | some 0 => parseClauses (pos + 1) (clauses.push current.reverse) []
       | some n => parseClauses (pos + 1) clauses (n :: current)
-      | none => parseClauses (pos + 1) clauses current
-    else (clauses, current)
+      | none => .error s!"DIMACS: invalid literal '{tok}' (expected an integer)"
+    else .ok (clauses, current)
   termination_by tokens.size - pos
-  let (clauses, remaining) := parseClauses (pos + 4) #[] []
+  let (clauses, remaining) ← parseClauses (pos + 4) #[] []
   if !remaining.isEmpty then
     throw "DIMACS: unterminated clause (missing trailing 0)"
   -- Validate clause count
@@ -571,14 +733,16 @@ def varNameToIdx (varName : String) : Except String Nat :=
     | none => .error s!"invalid variable name: {varName}"
   else .error s!"expected variable name starting with 'x', got: {varName}"
 
-/-- Convert raw substitution string pairs to kernel-level (Nat x SubstVal). -/
+/-- Convert raw substitution string pairs to kernel-level (Nat x SubstVal),
+in the order of first occurrence. `seen` maps each variable of `acc` (the
+result so far, reversed) to its value. -/
 def parseSubstPairs (pairs : List (String × String)) (numVars : Nat) :
     Except String (List (Nat × Sat.PB.SubstVal)) :=
   let rec go (remaining : List (String × String))
-      (seen : Std.HashSet Nat) (acc : List (Nat × Sat.PB.SubstVal)) :
+      (seen : Std.HashMap Nat Sat.PB.SubstVal) (acc : List (Nat × Sat.PB.SubstVal)) :
       Except String (List (Nat × Sat.PB.SubstVal)) :=
     match remaining with
-    | [] => .ok acc
+    | [] => .ok acc.reverse
     | (varStr, valStr) :: rest => do
       let varIdx ← varNameToIdx varStr
       if varIdx >= numVars then
@@ -604,11 +768,11 @@ def parseSubstPairs (pairs : List (String × String)) (numVars : Nat) :
           | .error e => .error s!"invalid substitution value '{valStr}': {e}"
         -- a repeated entry with the same target is ignored, a conflicting one is
         -- an error (CakePB; VeriPB keeps the first)
-        match Sat.PB.lookupSubst acc varIdx with
+        match seen[varIdx]? with
         | some sv' =>
           if sv' == sv then go rest seen acc
           else .error s!"conflicting substitutions for variable {varStr} (index {varIdx})"
-        | none => go rest (seen.insert varIdx) (acc ++ [(varIdx, sv)])
+        | none => go rest (seen.insert varIdx sv) ((varIdx, sv) :: acc)
   go pairs ∅ []
 
 /-- Parse a coefficient string like "+1", "3", "-2" into an Int.
@@ -914,13 +1078,14 @@ partial def parseDefOrder (name : String) : ParseM (OrderDef ProofStep) := do
       pure (some items)
     else pure none
   expect "def"
-  let mut defConstrs : List OPBConstr := []
+  let mut defRev : List OPBConstr := []  -- in reverse order
   while (← peek) != "end" do
     -- VeriPB `single_constraint`: the `≥` part, or the `≤` part for `<=`;
     -- `=` is rejected (VeriPB `order_def_constraint`, CakePB `parse_def_aux`)
     match ← parseRelConstr with
-    | [c] => defConstrs := defConstrs ++ [c]
+    | [c] => defRev := c :: defRev
     | _ => throw "def_order: '=' is not allowed in a def block"
+  let defConstrs := defRev.reverse
   expect "end"
   let _ ← accept "def"
   expectSemicolon
@@ -962,9 +1127,8 @@ partial def parseStep (ctx : StepCtx) : ParseM ProofStep := do
   let keyword ← next
   match keyword with
   | "f" =>
-    let n ← parseNat
-    expectSemicolon
-    return .formulaSize n
+    -- read by `parseVeriPBProofWith` directly after the header (CakePB)
+    throw "the formula line 'f N ;' is allowed only directly after the header"
   | "pol" =>
     let ops ← parsePolOps
     expectSemicolon
@@ -1047,13 +1211,13 @@ partial def parseStep (ctx : StepCtx) : ParseM ProofStep := do
         if t == "min" || t == "max" then expect ":"
         objective := some (← parseObjective)
         expectSemicolon
-      let mut constrs : List OPBConstr := []
+      let mut constrs : Array OPBConstr := #[]
       while (← peek) != "end" do
-        constrs := constrs ++ (← parseRelConstr)
+        constrs := constrs.appendList (← parseRelConstr)
       expect "end"
       let _ ← accept "opb"
       expectSemicolon
-      return .outputClaim guarantee (.constraints objective isMax constrs)
+      return .outputClaim guarantee (.constraints objective isMax constrs.toList)
     | t => throw s!"unknown output type: {t}"
   | "conclusion" =>
     let kind ← next
@@ -1173,46 +1337,167 @@ partial def parseStep (ctx : StepCtx) : ParseM ProofStep := do
 
 end
 
-/-- Parse a complete VeriPB kernel proof. `vt` holds the input formula's
-named variables and variable count (see the module doc). -/
-def parseVeriPBProofWith (vt : VarTable) (input : String) :
-    Except String VeriPBProof := do
-  let tokens := tokenize input
+/-! ### The proof driver
+
+A proof is the header, the top-level steps up to `end`, and the trailer.
+`foldTopSteps` reads the top-level steps one at a time with `parseTopStep?`
+and folds a function over them; it is total (recursion on `fuel`), so that
+`StepRefine` can prove that folding a function over the steps while they are
+parsed (the fused fast checker) gives what folding it over the collected
+steps gives (`StepRefine.parseProofFold_eq`). `parseStep` stays `partial`
+and is only called, never unfolded. Every top-level step consumes at least
+one token (`parseStep` starts with `next`), so fuel above the number of
+tokens, for instance the byte length plus one, is never used up. -/
+
+/-- The header `pseudo-Boolean proof version 3.0` and the formula line
+`f N ;`: `N`. -/
+def parseHeader : ParseM Nat := do
+  expect "pseudo-Boolean"
+  expect "proof"
+  expect "version"
+  expect "3.0"
+  -- the formula line `f N ;` must follow the header and occurs nowhere
+  -- else (CakePB; VeriPB 3.0.2 accepts a proof without it and further
+  -- `f` lines); it is the first step, `parseStep` rejects `f`
+  if (← peek) != "f" then
+    throw "expected the formula line 'f N ;' after the header"
+  let _ ← next
+  let n ← parseNat
+  expectSemicolon
+  return n
+
+/-- The next top-level step, or `none` at `end`. -/
+def parseTopStep? : ParseM (Option ProofStep) := do
+  if (← peek) != "end" then
+    return some (← parseStep .top)
+  else
+    return none
+
+/-- Whether the last byte of `s` that is not a blank or a line break is inside a
+`%` comment (a `%` before it on its line). -/
+def commentAtEnd (s : String) : Bool := Id.run do
+  let mut q := s.utf8ByteSize
+  while q > 0 && (isBlankByte (byteAt s (q - 1)) || byteAt s (q - 1) == 10) do
+    q := q - 1
+  -- 10 = line break, 37 = '%'
+  while q > 0 && byteAt s (q - 1) != 10 do
+    if byteAt s (q - 1) == 37 then return true
+    q := q - 1
+  return false
+
+/-- The trailer `end pseudo-Boolean proof ;`, after which only blanks and line
+breaks may follow (VeriPB 3.0.2 also rejects a `%` comment there): no further
+token, and the last text of the input is not in a comment (with no token after
+the trailer, its `;` is the last token of the input). -/
+def parseTrailer : ParseM Unit := do
+  expect "end"
+  expect "pseudo-Boolean"
+  expect "proof"
+  expectSemicolon
+  if (← peekAt 0) != "" || commentAtEnd (← get).input then
+    throw "text after the end of the proof"
+
+/-- Read the top-level steps up to `end` (not consumed) with `parseTopStep?`
+and fold `f` over them from `b`; at most `fuel - 1` steps. -/
+def foldTopSteps {β : Type} (f : β → ProofStep → β) : Nat → β → ParseM β
+  | 0, _ => fun s => .error "too many top-level steps" s
+  | k + 1, b => fun s =>
+    match parseTopStep? s with
+    | .error e s' => .error e s'
+    | .ok none s' => .ok b s'
+    | .ok (some st) s' => foldTopSteps f k (f b st) s'
+
+/-- A complete proof, from the header to `end pseudo-Boolean proof ;`, with
+`f` folded over its steps from `b`: the formula line `.formulaSize N` first,
+then the top-level steps (`foldTopSteps f fuel`). -/
+def parseProofFold {β : Type} (fuel : Nat) (f : β → ProofStep → β) (b : β) :
+    ParseM β := fun s0 =>
+  match parseHeader s0 with
+  | .error e s => .error e s
+  | .ok n s1 =>
+    match foldTopSteps f fuel (f b (.formulaSize n)) s1 with
+    | .error e s => .error e s
+    | .ok b' s2 =>
+      match parseTrailer s2 with
+      | .error e s => .error e s
+      | .ok _ s3 => .ok b' s3
+
+/-- A complete VeriPB kernel proof, from the header to
+`end pseudo-Boolean proof ;`: `parseProofFold` collecting the steps. -/
+def parseProofAll (fuel : Nat) : ParseM VeriPBProof := fun s0 =>
+  match parseProofFold fuel (fun (a : Array ProofStep) st => a.push st) #[] s0 with
+  | .ok steps s => .ok { steps, numVars := s.vars.numVars, names := s.vars.toList } s
+  | .error e s => .error e s
+
+/-- Run `parseProofAll fuel` from `init`; an error names the number of tokens
+consumed before it. -/
+def runProofParser (fuel : Nat) (init : ParseState) : Except String VeriPBProof :=
+  match parseProofAll fuel init with
+  | .ok result _ => .ok result
+  | .error e s => .error s!"{e} (at token {s.pos})"
+
+/-- The parser state before the header of the proof `input`: the first token
+read, the variable table `vt` with the count raised above every `x<N>` of the
+proof, and the variable bound. -/
+def parseInit (vt : VarTable) (input : String) : Except String ParseState := do
   -- Fresh names get indices above every `x<N>` of the proof, so that a name
   -- declared early never takes the index of an `x<N>` that appears later.
   -- A proof cannot introduce more variables than it has tokens, so every
-  -- index must be below `vt.numVars + tokens.size`; a larger `x<N>` would
-  -- only make the checker allocate arrays of that size.
-  let varBound := vt.numVars + tokens.size
+  -- `x<N>` index must be below `vt.numVars + count` (`count` tokens); a larger
+  -- `x<N>` would only make the checker allocate arrays of that size.
+  -- The bound is `maxX + count`: fresh names start at `maxX`, and each one is
+  -- at least one token, so every fresh name fits.
+  -- `proofTokenStats` counts the tokens and finds the largest `x<N>` index
+  -- without building the tokens.
+  let (count, maxI) := proofTokenStats input
+  let idxBound := vt.numVars + count
+  let mut maxX := vt.numVars
+  if let some i := maxI then
+    if i ≥ idxBound then
+      throw s!"variable index of '{firstXTokenAbove input idxBound}' too large \
+        (the proof has {count} tokens)"
+    maxX := max maxX (i + 1)
+  let varBound := maxX + count
+  let n := input.utf8ByteSize
+  let a := tokenStart input n 0
+  let b := if a < n then tokenStop input n a else n
+  return { input, bytePos := b, cur := if a < n then tokenAt input a b else "", pos := 0,
+           vars := { vt with numVars := maxX }, varBound }
+
+/-- Parse a complete VeriPB kernel proof. `vt` holds the input formula's
+named variables and variable count (see the module doc). The input is read
+one token at a time (`tokenStart`, `tokenStop`); the parser holds the
+current token only. -/
+def parseVeriPBProofWith (vt : VarTable) (input : String) :
+    Except String VeriPBProof :=
+  match parseInit vt input with
+  | .error e => .error e
+  | .ok init => runProofParser (input.utf8ByteSize + 1) init
+
+/-- Reference for tests only: the proof parser as it was before it read the
+input one token at a time. It builds the token array `tokenize input` first,
+computes the token count and the largest `x<N>` index from it, and reads the
+array (with the same proof driver `runProofParser`).
+`applications/difftest_parse.lean` checks that it gives the same result as
+`parseVeriPBProofWith`. -/
+def parseVeriPBProofWithRef (vt : VarTable) (input : String) :
+    Except String VeriPBProof := do
+  let tokens := tokenize input
+  let idxBound := vt.numVars + tokens.size
   let mut maxX := vt.numVars
   for t in tokens do
     -- 126 = '~', 120 = 'x'
     let off := if byteAt t 0 == 126 then 1 else 0
     if byteAt t off == 120 then
       if let some i := canonXIndexAt? t off then
-        if i ≥ varBound then
+        if i ≥ idxBound then
           throw s!"variable index of '{t}' too large (the proof has {tokens.size} tokens)"
         maxX := max maxX (i + 1)
-  let initState : ParseState :=
-    { tokens, pos := 0, vars := { vt with numVars := maxX }, varBound }
-  let parseAll : ParseM VeriPBProof := do
-    expect "pseudo-Boolean"
-    expect "proof"
-    expect "version"
-    expect "3.0"
-    let mut steps : Array ProofStep := #[]
-    while (← peek) != "end" do
-      let step ← parseStep .top
-      steps := steps.push step
-    expect "end"
-    expect "pseudo-Boolean"
-    expect "proof"
-    expectSemicolon
-    let s ← get
-    return { steps, numVars := s.vars.numVars, names := s.vars.toList }
-  match parseAll initState with
-  | .ok result _ => .ok result
-  | .error e s => .error s!"{e} (at token {s.pos})"
+  let varBound := maxX + tokens.size
+  runProofParser (input.utf8ByteSize + 1)
+    -- `input` is read only by the end check of `parseTrailer`
+    { input, bytePos := 0, cur := "", tokens, fromArray := true, pos := 0,
+      vars := { vt with numVars := maxX }, varBound }
 
 /-- Parse a proof whose formula has only `x<N>` variables. -/
 def parseVeriPBProof (input : String) : Except String VeriPBProof :=
@@ -1292,142 +1577,303 @@ def findLikeTermIdx (terms : List Sat.PB.Term) : Option (Nat × Nat) :=
     (2 fuel per pair), plus zeros and like-term merges. 4 * length + 1 is safe. -/
 def normFuel (nTerms : Nat) : Nat := 4 * nTerms + 1
 
--- Exact array-based simulation of `normalizeConstr` (used at runtime via
--- @[implemented_by], and by the fast reflection checker in ReflectFast.lean).
+-- Exact array-based simulation of `normalizeConstr` (run in place of it in
+-- compiled code through the kernel-checked `@[csimp]` rule
+-- `NormRefine.normalizeConstr_eq_fast`, and called by the fast reflection
+-- checker in ReflectFast.lean).
 -- Literal codes: `2*v` for `x_v`, `2*v+1` for `¬x_v`.
 
-/-- General exact simulation of `normalizeConstr.go` on arrays with the same
-priorities (drop first zero; cancel the first complementary pair whose
-`min ≤ degree`; merge the first like-term pair) and O(n²) scans. Only used
-by `normalizeArrays` when its one-pass fast path meets a cancellation that
-is blocked by the degree guard (which can happen only for trivially
-satisfied constraints) or when the literal codes are too sparse for the
-scratch arrays; also called directly by `Tests/Normalize.lean`. -/
-def normalizeArraysGeneral (coeffs lits : Array Nat) (degree : Nat) :
-    Array Nat × Array Nat × Nat := Id.run do
-  let mut cs := coeffs
-  let mut ls := lits
-  let mut deg := degree
-  let mut fuel := 4 * cs.size + 1
-  while fuel > 0 do
-    fuel := fuel - 1
+/-- `while j < n && ls[j]! != x do j := j + 1`: the first position `≥ j`
+holding the code `x`, or a position `≥ n`. -/
+def normScanNe (ls : Array Nat) (n x : Nat) (j : Nat) : Nat :=
+  if h : (j < n && ls[j]! != x) = true then normScanNe ls n x (j + 1) else j
+termination_by n - j
+decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
+
+/-- Scan of `normalizeArraysGeneral` for the first position `i` whose first
+later complement `j` satisfies `min ≤ deg` (the loop
+`while i < n && found.isNone`). -/
+def normFindCompPair (cs ls : Array Nat) (n deg : Nat) (i : Nat)
+    (found : Option (Nat × Nat)) : Option (Nat × Nat) :=
+  if h : (i < n && found.isNone) = true then
+    let comp := ls[i]! ^^^ 1
+    let j := normScanNe ls n comp (i + 1)
+    let found := if j < n then (if min cs[i]! cs[j]! ≤ deg then some (i, j) else found)
+      else found
+    normFindCompPair cs ls n deg (i + 1) found
+  else found
+termination_by n - i
+decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
+
+/-- Scan of `normalizeArraysGeneral` for the first position with a later
+occurrence of the same literal code (the loop `while i2 < n && foundL.isNone`). -/
+def normFindLikePair (ls : Array Nat) (n : Nat) (i : Nat)
+    (found : Option (Nat × Nat)) : Option (Nat × Nat) :=
+  if h : (i < n && found.isNone) = true then
+    let l := ls[i]!
+    let j := normScanNe ls n l (i + 1)
+    let found := if j < n then some (i, j) else found
+    normFindLikePair ls n (i + 1) found
+  else found
+termination_by n - i
+decreasing_by simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega
+
+/-- Main loop of `normalizeArraysGeneral` (the loop `while fuel > 0`). -/
+def normGeneralLoop (cs ls : Array Nat) (deg : Nat) : Nat → Array Nat × Array Nat × Nat
+  | 0 => (cs, ls, deg)
+  | fuel + 1 =>
     let n := cs.size
     match cs.findIdx? (· == 0) with
     | some idx =>
-      cs := cs.eraseIdxIfInBounds idx
-      ls := ls.eraseIdxIfInBounds idx
+      normGeneralLoop (cs.eraseIdxIfInBounds idx) (ls.eraseIdxIfInBounds idx) deg fuel
     | none =>
-      let mut found : Option (Nat × Nat) := none
-      let mut i := 0
-      while i < n && found.isNone do
-        let comp := ls[i]! ^^^ 1
-        let mut j := i + 1
-        while j < n && ls[j]! != comp do j := j + 1
-        if j < n then
-          if min cs[i]! cs[j]! ≤ deg then found := some (i, j)
-        i := i + 1
-      match found with
+      match normFindCompPair cs ls n deg 0 none with
       | some (pi, pj) =>
         let m := min cs[pi]! cs[pj]!
-        cs := cs.set! pi (cs[pi]! - m)
-        cs := cs.set! pj (cs[pj]! - m)
-        deg := deg - m
+        let cs := cs.set! pi (cs[pi]! - m)
+        let cs := cs.set! pj (cs[pj]! - m)
+        normGeneralLoop cs ls (deg - m) fuel
       | none =>
-        let mut foundL : Option (Nat × Nat) := none
-        let mut i2 := 0
-        while i2 < n && foundL.isNone do
-          let l := ls[i2]!
-          let mut j := i2 + 1
-          while j < n && ls[j]! != l do j := j + 1
-          if j < n then foundL := some (i2, j)
-          i2 := i2 + 1
-        match foundL with
+        match normFindLikePair ls n 0 none with
         | some (qi, qj) =>
-          cs := cs.set! qi (cs[qi]! + cs[qj]!)
-          cs := cs.eraseIdxIfInBounds qj
-          ls := ls.eraseIdxIfInBounds qj
-        | none => fuel := 0
-  return (cs, ls, deg)
+          let cs := cs.set! qi (cs[qi]! + cs[qj]!)
+          normGeneralLoop (cs.eraseIdxIfInBounds qj) (ls.eraseIdxIfInBounds qj) deg fuel
+        | none => (cs, ls, deg)
 
-/-- Exact simulation of `normalizeConstr` on parallel arrays (coefficients,
-literal codes), in O(n + maxLit) time where `maxLit` is the largest literal
-code. Returns the normalized arrays and degree, in the same term order as
-the verified definition, and a flag that is `true` iff the one-pass fast
-path completed, in which case the result is a *block* (no zero
-coefficient, no repeated literal, no complementary pair).
+/-- General exact simulation of `normalizeConstr.go` on arrays with the same
+priorities (drop first zero; cancel the first complementary pair whose
+`min ≤ degree`; merge the first like-term pair) and O(n²) scans per pass, at
+most `4n + 1` passes (cubic in the worst case). Used by
+`normalizeArraysCore` when its one-pass fast path meets a cancellation that
+is blocked by the degree guard (which can happen only for trivially
+satisfied constraints) and if the check of the dense renaming fails (which
+the renaming rules out); also called directly by
+`Tests/Normalize.lean`. -/
+def normalizeArraysGeneral (coeffs lits : Array Nat) (degree : Nat) :
+    Array Nat × Array Nat × Nat :=
+  normGeneralLoop coeffs lits degree (4 * coeffs.size + 1)
 
-Phase A drops zero coefficients. Phase B replays the verified cancellation
-process (for position `i`, the first later complement `j`; cancel
-`min` if `min ≤ degree`) in one forward pass. As long as no cancellation
-has been blocked by the degree guard, a cancellation at `i` cannot create
-a complementary pair for an earlier position, so the verified restart from
-position 0 is equivalent to re-examining `i`. When a blocked pair is met,
-`normalizeArraysGeneral` continues from the current state. Phase C merges
-like terms into their first occurrence, which is what the verified loop does
-once no cancellable pair remains. When the literal codes are sparse
-relative to the term count (`maxLit + 2 > n² + 8`), the O(n²) general
-algorithm is used directly instead of allocating the scratch arrays.
-Property-tested against a verbatim copy of `normalizeConstr`
-(`Tests/Normalize.lean`). -/
-def normalizeArraysCore (coeffs lits : Array Nat) (degree : Nat) :
-    Array Nat × Array Nat × Nat × Bool := Id.run do
-  let n0 := coeffs.size
-  -- Phase A: drop zeros, find the largest literal code
-  let mut cs : Array Nat := Array.mkEmpty n0
-  let mut ls : Array Nat := Array.mkEmpty n0
-  let mut maxLit := 0
-  for k in [:n0] do
+/-- Loop of `normPhaseA` from position `k` (the loop `for k in [:coeffs.size]`):
+append the terms with nonzero coefficient to `cs`, `ls` and track the largest
+literal code in `maxLit`. -/
+def normPhaseALoop (coeffs lits : Array Nat) (k : Nat) (cs ls : Array Nat) (maxLit : Nat) :
+    Array Nat × Array Nat × Nat :=
+  if _ : k < coeffs.size then
     let a := coeffs[k]!
     if a != 0 then
       let l := lits[k]!
-      cs := cs.push a
-      ls := ls.push l
-      if l > maxLit then maxLit := l
-  let n := cs.size
-  let L := maxLit + 2
-  if L > n * n + 8 then
-    let (cs', ls', d') := normalizeArraysGeneral cs ls degree
-    return (cs', ls', d', false)
-  -- Occurrence chains: head[l] = first position holding literal l,
-  -- nextSame[p] = next position holding the same literal; n = none.
-  let mut head : Array Nat := Array.replicate L n
-  let mut nextSame : Array Nat := Array.replicate n n
-  for k in [:n] do
+      normPhaseALoop coeffs lits (k + 1) (cs.push a) (ls.push l)
+        (if l > maxLit then l else maxLit)
+    else
+      normPhaseALoop coeffs lits (k + 1) cs ls maxLit
+  else (cs, ls, maxLit)
+termination_by coeffs.size - k
+
+/-- Phase A of `normalizeArraysCore`: drop zero coefficients and find the
+largest literal code. -/
+def normPhaseA (coeffs lits : Array Nat) : Array Nat × Array Nat × Nat :=
+  normPhaseALoop coeffs lits 0 (Array.mkEmpty coeffs.size) (Array.mkEmpty coeffs.size) 0
+
+/-- Loop of `normChains` from step `k` (the loop `for k in [:n]`), which
+visits the positions `p = n - 1 - k` from right to left. -/
+def normChainsLoop (ls : Array Nat) (n k : Nat) (head nextSame : Array Nat) :
+    Array Nat × Array Nat :=
+  if _ : k < n then
     let p := n - 1 - k
     let l := ls[p]!
-    nextSame := nextSame.set! p head[l]!
-    head := head.set! l p
-  -- Phase B: sequential cancellation, one forward pass
-  let mut deg := degree
-  let mut i := 0
-  let mut blocked := false
-  while i < n && !blocked do
+    let nextSame := nextSame.set! p head[l]!
+    let head := head.set! l p
+    normChainsLoop ls n (k + 1) head nextSame
+  else (head, nextSame)
+termination_by n - k
+
+/-- Occurrence chains of `normalizeArraysCore`: `head[l]` = first position
+holding literal `l`, `nextSame[p]` = next position holding the same literal;
+`n` = none. Returns `(head, nextSame)`. -/
+def normChains (ls : Array Nat) (n L : Nat) : Array Nat × Array Nat :=
+  normChainsLoop ls n 0 (Array.replicate L n) (Array.replicate n n)
+
+-- Loop lemmas for the termination argument of `normChainWalk`.
+
+theorem natArr_getElem!_eq (a : Array Nat) (k : Nat) : a[k]! = a[k]?.getD 0 := by
+  by_cases h : k < a.size
+  · simp [h]
+  · simp [h]
+
+theorem natArr_getElem!_set! (a : Array Nat) (i v j : Nat) :
+    (a.set! i v)[j]! = if i = j ∧ i < a.size then v else a[j]! := by
+  simp only [natArr_getElem!_eq, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+  by_cases h1 : i = j
+  · subst h1; by_cases h2 : i < a.size <;> simp [h2]
+  · simp [h1]
+
+theorem natArr_size_set! (a : Array Nat) (i v : Nat) : (a.set! i v).size = a.size := by
+  simp [Array.set!_eq_setIfInBounds]
+
+theorem natArr_getElem!_replicate (n v j : Nat) :
+    (Array.replicate n v)[j]! = if j < n then v else 0 := by
+  simp only [natArr_getElem!_eq, Array.getElem?_replicate]
+  split <;> rfl
+
+private theorem normBound_of_mem (a : Array Nat) (m k : Nat) (h : ∀ x ∈ a, x ≤ m) :
+    a[k]! ≤ m := by
+  rw [natArr_getElem!_eq]
+  cases hk : a[k]? with
+  | none => simp
+  | some x => exact h x (Array.mem_of_getElem? hk)
+
+private theorem normPhaseALoop_maxLit (coeffs lits : Array Nat) (k : Nat) (cs ls : Array Nat)
+    (maxLit : Nat) (h : ∀ x ∈ ls, x ≤ maxLit) :
+    ∀ x ∈ (normPhaseALoop coeffs lits k cs ls maxLit).2.1,
+      x ≤ (normPhaseALoop coeffs lits k cs ls maxLit).2.2 := by
+  rw [normPhaseALoop]
+  by_cases hk : k < coeffs.size
+  · rw [dite_eq_left hk]
+    dsimp only
+    by_cases ha : (coeffs[k]! != 0) = true
+    · rw [ite_eq_left ha]
+      apply normPhaseALoop_maxLit
+      intro x hx
+      rcases Array.mem_push.mp hx with hx | hx
+      · have := h x hx; split <;> omega
+      · split <;> omega
+    · rw [ite_eq_right ha]
+      exact normPhaseALoop_maxLit coeffs lits (k + 1) cs ls maxLit h
+  · rw [dite_eq_right hk]
+    exact h
+termination_by coeffs.size - k
+
+/-- Every literal code kept by phase A is at most the returned maximum. -/
+theorem normPhaseA_maxLit (coeffs lits : Array Nat) (k : Nat) :
+    (normPhaseA coeffs lits).2.1[k]! ≤ (normPhaseA coeffs lits).2.2 :=
+  normBound_of_mem _ _ k
+    (normPhaseALoop_maxLit coeffs lits 0 _ _ 0 (by simp [Array.mkEmpty]))
+
+private theorem normChainsLoop_next (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L)
+    (k : Nat) (head nextSame : Array Nat) (h3 : ∀ l, l < L → n - k ≤ head[l]!)
+    (h4 : ∀ p, p < n → p < nextSame[p]!) :
+    ∀ p, p < n → p < (normChainsLoop ls n k head nextSame).2[p]! := by
+  rw [normChainsLoop]
+  by_cases hk : k < n
+  · rw [dite_eq_left hk]
+    dsimp only
+    apply normChainsLoop_next ls n L hL (k + 1)
+    · intro l hl
+      rw [natArr_getElem!_set!]
+      split
+      · omega
+      · have := h3 l hl; omega
+    · intro p hp
+      rw [natArr_getElem!_set!]
+      split
+      · have := h3 _ (hL (n - 1 - k)); omega
+      · exact h4 p hp
+  · rw [dite_eq_right hk]
+    exact h4
+termination_by n - k
+
+/-- The next-occurrence pointers of `normChains` point strictly forward
+(when every literal code is below `L`). -/
+theorem normChains_next (ls : Array Nat) (n L : Nat) (hL : ∀ k : Nat, ls[k]! < L) :
+    ∀ p, p < n → p < (normChains ls n L).2[p]! :=
+  normChainsLoop_next ls n L hL 0 _ _
+    (fun l hl => by simp [hl])
+    (fun p hp => by simp [hp])
+
+/-- Chain walk of phase B (the loop
+`while j < n && (j < i || cs[j]! == 0) do j := nextSame[j]!`). -/
+def normChainWalk (cs nextSame : Array Nat) (n i : Nat)
+    (hns : ∀ p, p < n → p < nextSame[p]!) (j : Nat) : Nat :=
+  if _h : (j < n && (j < i || cs[j]! == 0)) = true then
+    normChainWalk cs nextSame n i hns nextSame[j]!
+  else j
+termination_by n - j
+decreasing_by
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at _h
+  have := hns j _h.1
+  omega
+
+private theorem normChainWalk_live (cs nextSame : Array Nat) (n i : Nat)
+    (hns : ∀ p, p < n → p < nextSame[p]!) (j : Nat) :
+    normChainWalk cs nextSame n i hns j < n →
+      i ≤ normChainWalk cs nextSame n i hns j ∧
+        cs[normChainWalk cs nextSame n i hns j]! ≠ 0 := by
+  induction j using normChainWalk.induct cs nextSame n i hns with
+  | case1 j h ih =>
+    rw [normChainWalk, dite_eq_left h]; exact ih
+  | case2 j h =>
+    rw [normChainWalk, dite_eq_right h]
+    intro hj
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq,
+      not_and, not_or] at h
+    have := h hj
+    omega
+
+private theorem list_sum_set (L : List Nat) (i v : Nat) (h : i < L.length) :
+    (L.set i v).sum + L[i] = L.sum + v := by
+  induction L generalizing i with
+  | nil => simp at h
+  | cons x xs ih =>
+    cases i with
+    | zero => simp; omega
+    | succ i =>
+      simp only [List.set_cons_succ, List.sum_cons, List.getElem_cons_succ]
+      have := ih i (by simp at h; omega)
+      omega
+
+theorem normCancel_sum_lt (cs : Array Nat) (i j : Nat) (hi : i < cs.size) (hj : j < cs.size)
+    (ha : cs[i]! ≠ 0) (hb : cs[j]! ≠ 0) :
+    ((cs.set! i (cs[i]! - min cs[i]! cs[j]!)).set! j
+      (cs[j]! - min cs[i]! cs[j]!)).toList.sum < cs.toList.sum := by
+  have hi' : cs[i]! = cs.toList[i] := by simp [hi]
+  have hj' : cs[j]! = cs.toList[j] := by simp [hj]
+  simp only [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds]
+  have h1 := list_sum_set cs.toList i (cs[i]! - min cs[i]! cs[j]!) (by simpa using hi)
+  have h2 := list_sum_set (cs.toList.set i (cs[i]! - min cs[i]! cs[j]!)) j
+    (cs[j]! - min cs[i]! cs[j]!) (by simpa using hj)
+  rw [List.getElem_set] at h2
+  split at h2
+  · subst j; omega
+  · rw [← hj'] at h2; rw [← hi'] at h1; omega
+
+/-- Phase B of `normalizeArraysCore`: sequential cancellation in one forward
+pass (the loop `while i < n && !blocked`). Returns the coefficients, the
+degree and the flag `blocked`. -/
+def normPhaseB (ls nextSame : Array Nat) (n : Nat) (hns : ∀ p, p < n → p < nextSame[p]!)
+    (cs head : Array Nat) (deg i : Nat) (hcs : cs.size = n) : Array Nat × Nat × Bool :=
+  if _ : i < n then
     let a := cs[i]!
-    if a == 0 then
-      i := i + 1
+    if ha : a == 0 then
+      normPhaseB ls nextSame n hns cs head deg (i + 1) hcs
     else
       let comp := ls[i]! ^^^ 1
       -- first live occurrence of the complement after i; positions before i
       -- and dead positions can be skipped permanently since i only grows
-      let mut j := head[comp]!
-      while j < n && (j < i || cs[j]! == 0) do
-        j := nextSame[j]!
-      head := head.set! comp j
-      if j ≥ n then
-        i := i + 1
+      let j := normChainWalk cs nextSame n i hns head[comp]!
+      let head' := head.set! comp j
+      if hj : j ≥ n then
+        normPhaseB ls nextSame n hns cs head' deg (i + 1) hcs
       else
         let b := cs[j]!
         let m := min a b
         if m ≤ deg then
-          cs := cs.set! i (a - m)
-          cs := cs.set! j (b - m)
-          deg := deg - m
+          let cs1 := cs.set! i (a - m)
+          let cs2 := cs1.set! j (b - m)
+          normPhaseB ls nextSame n hns cs2 head' (deg - m) i (by simp [cs1, cs2, hcs])
         else
-          blocked := true
-  if blocked then
-    let (cs', ls', d') := normalizeArraysGeneral cs ls deg
-    return (cs', ls', d', false)
-  -- Phase C: merge like terms into their first occurrence
+          (cs, deg, true)
+  else (cs, deg, false)
+termination_by cs.toList.sum + (n - i)
+decreasing_by
+  · omega
+  · omega
+  · have hl : i ≤ j ∧ cs[j]! ≠ 0 := normChainWalk_live cs nextSame n i hns _ (by omega)
+    exact Nat.add_lt_add_right
+      (normCancel_sum_lt cs i j (by omega) (by omega) (by simpa using ha) hl.2) (n - i)
+
+/-- Phase C of `normalizeArraysCore`: merge like terms into their first
+occurrence. -/
+def normPhaseC (cs ls : Array Nat) (n L : Nat) : Array Nat × Array Nat := Id.run do
   let mut slot : Array Nat := Array.replicate L n
   let mut outC : Array Nat := Array.mkEmpty n
   let mut outL : Array Nat := Array.mkEmpty n
@@ -1442,7 +1888,244 @@ def normalizeArraysCore (coeffs lits : Array Nat) (degree : Nat) :
         outL := outL.push l
       else
         outC := outC.set! s (outC[s]! + a)
-  return (outC, outL, deg, true)
+  return (outC, outL)
+
+/-- Phases B and C of `normalizeArraysCore` on zero-free arrays whose literal
+codes are all below `L`, in O(n + L) time (scratch arrays of size `L`).
+Returns the normalized arrays and degree and the block flag (`true` iff the
+one-pass path completed). Phase B replays the verified cancellation
+process (for position `i`, the first later complement `j`; cancel
+`min` if `min ≤ degree`) in one forward pass. As long as no cancellation
+has been blocked by the degree guard, a cancellation at `i` cannot create
+a complementary pair for an earlier position, so the verified restart from
+position 0 is equivalent to re-examining `i`. When a blocked pair is met
+(possible only for trivially satisfied constraints),
+`normalizeArraysGeneral` continues from the current state. Phase C merges
+like terms into their first occurrence, which is what the verified loop does
+once no cancellable pair remains. -/
+def normDense (cs ls : Array Nat) (degree L : Nat) (hL : ∀ k : Nat, ls[k]! < L) :
+    Array Nat × Array Nat × Nat × Bool :=
+  let n := cs.size
+  match hC : normChains ls n L with
+  | (head, nextSame) =>
+    have hns : ∀ p, p < n → p < nextSame[p]! := by
+      have h := normChains_next ls n L hL
+      rw [hC] at h; exact h
+    match normPhaseB ls nextSame n hns cs head degree 0 rfl with
+    | (cs, deg, blocked) =>
+      if blocked then
+        let (cs', ls', d') := normalizeArraysGeneral cs ls deg
+        (cs', ls', d', false)
+      else
+        let (outC, outL) := normPhaseC cs ls n L
+        (outC, outL, deg, true)
+
+/-! Dense renaming of literal codes. A code `l` stands for the variable
+`l / 2` with polarity `l % 2`. `denseRename ls` numbers the variables of
+`ls` by first occurrence (`0, 1, ...`) and returns the renamed codes `ds`
+(same polarities) and the table `inv` of original variables, so that
+`renCode inv ds[p] = ls[p]`. Every renamed code is below `2 * ls.size + 2`,
+so the linear-time paths run with scratch arrays of size O(n) whatever the
+range of the original codes. The variable numbers are kept in an
+open-addressing hash table (two arrays of a power-of-two size at least
+`2 * ls.size`, linear probing); below `renScanMaxLen` terms a variable is
+numbered by the position of its first occurrence, found by a linear scan.
+The renaming is checked as it is applied (`renCodes`); nothing about the
+table or the scan is assumed by the proofs. -/
+
+/-- Original literal code of the renamed code `d` under the variable table `inv`. -/
+@[inline] def renCode (inv : Array Nat) (d : Nat) : Nat := 2 * inv[d / 2]! + d % 2
+
+/-- Smallest power of two `c ≥ 16` with `c ≥ m` (`fuel` doublings at most). -/
+def renCap (m c : Nat) : Nat → Nat
+  | 0 => c
+  | fuel + 1 => if c ≥ m then c else renCap m (2 * c) fuel
+
+/-- Home slot of the variable `v` in a table with mask `mask` (multiplicative
+hashing). The high bits of `v` are folded into the low ones first
+(`v ^^^ (v >>> 32)`): without this, the slot depends only on the low bits of
+`v`, and variables spaced `2^32` apart all collide. The constant is the left
+factor: with `v * 2654435769`, definitional unfolding of `Nat.mul` recurses
+on the literal and elaboration of `renCodes` does not finish.
+
+The results of `denseRename` are exact for any hash function, since the
+renaming is checked as it is applied (`renCodes`). The hash affects only the
+running time: a fixed hash can still be driven into long probe sequences by
+crafted variable indices. -/
+@[inline] def renHash (mask v : Nat) : Nat :=
+  ((2654435769 * (v ^^^ (v >>> 32))) >>> 16) &&& mask
+
+/-- Linear probing from slot `i`: the first slot holding `key1` (the variable
+plus one) or `0` (empty); `fuel` bounds the probes. -/
+def renProbe (keys : Array Nat) (mask key1 : Nat) : Nat → Nat → Nat
+  | i, 0 => i
+  | i, fuel + 1 =>
+    let k := keys[i]!
+    if k == key1 || k == 0 then i else renProbe keys mask key1 ((i + 1) &&& mask) fuel
+
+/-- Number of the variable `v` in the table (`0` if absent). -/
+@[inline] def renLookup (keys vals : Array Nat) (mask v : Nat) : Nat :=
+  let s := renProbe keys mask (v + 1) (renHash mask v) (mask + 1)
+  if keys[s]! == v + 1 then vals[s]! else 0
+
+/-- First pass of `denseRename` from position `k`: give every new variable
+the next number. -/
+def renCollect (ls : Array Nat) (mask : Nat) (k : Nat) (keys vals inv : Array Nat) :
+    Array Nat × Array Nat × Array Nat :=
+  if _ : k < ls.size then
+    let v := ls[k]! / 2
+    let s := renProbe keys mask (v + 1) (renHash mask v) (mask + 1)
+    if keys[s]! == 0 then
+      renCollect ls mask (k + 1) (keys.set! s (v + 1)) (vals.set! s inv.size) (inv.push v)
+    else
+      renCollect ls mask (k + 1) keys vals inv
+  else (keys, vals, inv)
+termination_by ls.size - k
+
+/-- Second pass of `denseRename` from position `k`: the renamed code of each
+position (variable number `look v` for the variable `v`), checked to be below
+`B` and to map back to the original code; `none` if a check fails (which the
+construction of `look` and `inv` rules out). -/
+@[specialize] def renCodes (look : Nat → Nat) (ls inv : Array Nat) (B k : Nat)
+    (acc : Array Nat) : Option (Array Nat) :=
+  if _ : k < ls.size then
+    let l := ls[k]!
+    let d := 2 * look (l / 2) + l % 2
+    if d < B && renCode inv d == l then renCodes look ls inv B (k + 1) (acc.push d)
+    else none
+  else some acc
+termination_by ls.size - k
+
+/-- First position `q ≥ k` whose literal code has the variable `v`
+(`ls.size` if there is none). -/
+def renFirstVar (ls : Array Nat) (v k : Nat) : Nat :=
+  if _ : k < ls.size then
+    if ls[k]! / 2 == v then k else renFirstVar ls v (k + 1)
+  else ls.size
+termination_by ls.size - k
+
+/-- Number of terms below which `denseRename` numbers each variable by the
+position of its first occurrence (a linear scan, O(n²) comparisons and no
+hash table) instead of using the hash table. -/
+def renScanMaxLen : Nat := 32
+
+/-- Dense renaming of the literal codes `ls` (see above): `some (ds, inv)`.
+Below `renScanMaxLen` terms the variable of position `p` gets the number of
+the first position `q` with the same variable (`renFirstVar`), and `inv` is
+the variable of each position; otherwise the hash table numbers the
+variables by first occurrence. Both are checked by `renCodes`. -/
+def denseRename (ls : Array Nat) : Option (Array Nat × Array Nat) :=
+  if ls.size < renScanMaxLen then
+    let inv := ls.map (· / 2)
+    match renCodes (fun v => renFirstVar ls v 0) ls inv (2 * ls.size + 2) 0
+      (Array.mkEmpty ls.size) with
+    | some ds => some (ds, inv)
+    | none => none
+  else
+    let cap := renCap (2 * ls.size) 16 64
+    let mask := cap - 1
+    let (keys, vals, inv) := renCollect ls mask 0 (Array.replicate cap 0) (Array.replicate cap 0)
+      (Array.mkEmpty ls.size)
+    match renCodes (renLookup keys vals mask) ls inv (2 * ls.size + 2) 0
+      (Array.mkEmpty ls.size) with
+    | some ds => some (ds, inv)
+    | none => none
+
+private theorem renCodes_bound (look : Nat → Nat) (ls inv : Array Nat) (B : Nat)
+    (k : Nat) (acc ds : Array Nat) (hacc : ∀ j : Nat, acc[j]! < B)
+    (h : renCodes look ls inv B k acc = some ds) : ∀ j : Nat, ds[j]! < B := by
+  rw [renCodes] at h
+  by_cases hk : k < ls.size
+  · rw [dite_eq_left hk] at h
+    dsimp only at h
+    split at h
+    · rename_i hc
+      apply renCodes_bound look ls inv B (k + 1) _ ds _ h
+      intro j
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      rw [natArr_getElem!_eq, Array.getElem?_push]
+      split
+      · simpa using hc.1
+      · have := hacc j; rw [natArr_getElem!_eq] at this; exact this
+    · cases h
+  · rw [dite_eq_right hk] at h
+    cases h; exact hacc
+termination_by ls.size - k
+
+/-- Every code returned by `denseRename ls` is below `2 * ls.size + 2`. -/
+theorem denseRename_bound (ls ds inv : Array Nat) (h : denseRename ls = some (ds, inv)) :
+    ∀ j : Nat, ds[j]! < 2 * ls.size + 2 := by
+  unfold denseRename at h
+  dsimp only at h
+  split at h
+  · split at h
+    · rename_i ds' hds
+      cases h
+      exact renCodes_bound _ ls _ _ 0 _ _ (fun j => by simp) hds
+    · cases h
+  · split at h
+    · rename_i ds' hds
+      cases h
+      exact renCodes_bound _ ls _ _ 0 _ _ (fun j => by simp) hds
+    · cases h
+
+/-- A term count below which `Fast.isBlock` tests sparse literal codes by a
+pairwise scan instead of renaming them first. -/
+def normRenameMinLen : Nat := 32
+
+/-- `true` iff every renamed code from position `k` on has the variable
+number of its own position, that is, each variable occurs once (the
+renaming numbers variables by first occurrence). -/
+def renIdentity (ds : Array Nat) (k : Nat) : Bool :=
+  if _ : k < ds.size then ds[k]! / 2 == k && renIdentity ds (k + 1) else true
+termination_by ds.size - k
+
+/-- `true` iff the literal codes below `L` are dense enough for scratch
+arrays of size `L` in a constraint with `n` terms (no renaming): `L` at most
+`n² + 8` (as before the renaming existed) and at most `16 n + 256`. -/
+@[inline] def normDenseOk (n L : Nat) : Bool := L ≤ n * n + 8 && L ≤ 16 * n + 256
+
+/-- Exact simulation of `normalizeConstr` on parallel arrays (coefficients,
+literal codes). Returns the normalized arrays and degree, in the same term
+order as the verified definition, and a flag that is `true` iff the
+one-pass fast path completed, in which case the result is a *block* (no
+zero coefficient, no repeated literal, no complementary pair).
+
+Phase A drops zero coefficients and finds the largest literal code. When
+the codes are dense (`normDenseOk`), `normDense` runs on the arrays
+directly; otherwise it runs on the densely renamed codes (`denseRename`)
+and the output codes are mapped back, so the time is linear in the number
+of terms (plus the renaming: a hash table, or below `renScanMaxLen` terms a
+quadratic scan without allocation) whatever the variable range. When the
+renaming shows that every variable occurs once (`renIdentity`), the
+zero-free arrays are returned as they are. The general
+algorithm `normalizeArraysGeneral` (O(n²) per pass, at most `4n + 1` passes)
+runs only after a cancellation blocked by the degree guard and if the check
+of the renaming fails (which the renaming rules out).
+Proved equal to the verified normalizer (`NormRefine.normalizeArraysCore_eq`)
+and property-tested against a verbatim copy of `normalizeConstr`
+(`Tests/Normalize.lean`). -/
+def normalizeArraysCore (coeffs lits : Array Nat) (degree : Nat) :
+    Array Nat × Array Nat × Nat × Bool :=
+  match hA : normPhaseA coeffs lits with
+  | (cs, ls, maxLit) =>
+    let n := cs.size
+    if normDenseOk n (maxLit + 2) then
+      normDense cs ls degree (maxLit + 2) (fun k => by
+        have := normPhaseA_maxLit coeffs lits k
+        rw [hA] at this; simp only at this; omega)
+    else
+      match hR : denseRename ls with
+      | some (ds, inv) =>
+        -- every variable occurs once: no zero, no repeated literal, no
+        -- complementary pair, so the input is already normalized (a block)
+        if renIdentity ds 0 then (cs, ls, degree, true) else
+        match normDense cs ds degree (2 * ls.size + 3)
+          (fun k => Nat.lt_succ_of_lt (denseRename_bound ls ds inv hR k)) with
+        | (outC, outD, d', b) => (outC, outD.map (renCode inv), d', b)
+      | none =>
+        let (cs', ls', d') := normalizeArraysGeneral cs ls degree
+        (cs', ls', d', false)
 
 /-- `normalizeArraysCore` without the block flag. -/
 def normalizeArrays (coeffs lits : Array Nat) (degree : Nat) :
@@ -1460,7 +2143,13 @@ def normalizeArrays (coeffs lits : Array Nat) (degree : Nat) :
   if l % 2 == 0 then .pos (l / 2) else .neg (l / 2)
 
 -- Runtime implementation of `normalizeConstr` (exact, see `normalizeArrays`).
-private def normalizeConstrFast (c : Sat.PB.Constr) : Sat.PB.Constr :=
+-- The `@[csimp]` theorem `NormRefine.normalizeConstr_eq_fast`
+-- (NormalizeRefine.lean) proves `normalizeConstr = normalizeConstrFast`, and
+-- the compiler then replaces `normalizeConstr` by this function in every
+-- definition compiled in a module that imports NormalizeRefine. The
+-- definitions of this file are compiled before that theorem exists; none of
+-- them calls `normalizeConstr`.
+def normalizeConstrFast (c : Sat.PB.Constr) : Sat.PB.Constr :=
   let ts := c.terms.toArray
   let (cs, ls, d) := normalizeArrays (ts.map (·.1)) (ts.map (litCode ·.2)) c.degree
   let terms := (List.range cs.size).map fun i => (cs[i]!, litOfCode ls[i]!)
@@ -1468,8 +2157,10 @@ private def normalizeConstrFast (c : Sat.PB.Constr) : Sat.PB.Constr :=
 
 /-- Normalize a PB constraint: remove zeros, cancel complementary pairs (with
     `min a b ≤ degree` guard matching Expr-level `buildNormalization`), merge like terms.
-    Uses the same iterative approach as the metaprogram layer to ensure consistency. -/
-@[implemented_by normalizeConstrFast]
+    Uses the same iterative approach as the metaprogram layer to ensure consistency.
+    Compiled code of modules that import `PBCatcher.NormalizeRefine` runs
+    `normalizeConstrFast` instead, by the proved `@[csimp]` rule
+    `NormRefine.normalizeConstr_eq_fast`. -/
 def normalizeConstr (c : Sat.PB.Constr) : Sat.PB.Constr :=
   let rec go (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat) : Sat.PB.Constr :=
     match fuel with
@@ -1487,9 +2178,9 @@ def normalizeConstr (c : Sat.PB.Constr) : Sat.PB.Constr :=
         | some (i, j) =>
           if hi : i < terms.length then
             if hj : j < terms.length then
-              if hij : i < j then
-                if hlit : terms[j].2 == terms[i].2.negate then
-                  if hle : min terms[i].1 terms[j].1 ≤ degree then
+              if _hij : i < j then
+                if _hlit : terms[j].2 == terms[i].2.negate then
+                  if _hle : min terms[i].1 terms[j].1 ≤ degree then
                     let pre := terms.take i
                     let mid := (terms.drop (i + 1)).take (j - i - 1)
                     let post := terms.drop (j + 1)
@@ -1509,8 +2200,8 @@ def normalizeConstr (c : Sat.PB.Constr) : Sat.PB.Constr :=
           | some (i, j) =>
             if hi : i < terms.length then
               if hj : j < terms.length then
-                if hij : i < j then
-                  if hlit : terms[j].2 == terms[i].2 then
+                if _hij : i < j then
+                  if _hlit : terms[j].2 == terms[i].2 then
                     let pre := terms.take i
                     let mid := (terms.drop (i + 1)).take (j - i - 1)
                     let post := terms.drop (j + 1)
@@ -2755,6 +3446,22 @@ structure OPBInstance where
   names : List (String × Nat)
   deriving Repr
 
+/-- The objective terms the commands pass to the checker: those of the
+normalized objective, or `[]`. -/
+def OPBInstance.objTerms (I : OPBInstance) : List Sat.PB.Term :=
+  match I.objective with
+  | some o => o.terms
+  | none => []
+
+/-- The objective offset the commands pass to the checker: that of the
+normalized objective, or `0`. -/
+def OPBInstance.objOffset (I : OPBInstance) : Int :=
+  match I.objective with
+  | some o => o.offset
+  | none => 0
+
+/-! #### Reference OPB parser (string based, not used at runtime) -/
+
 /-- End-of-line marker in the OPB token stream. -/
 private def opbEOL : String := "\n"
 
@@ -2782,20 +3489,25 @@ private def opbTokens (s : String) : Array String := Id.run do
 
 /-- Byte `b` may occur after the first character of an OPB variable
 (`[_a-zA-Z0-9\-^\[\]{}]`). -/
-@[inline] private def opbVarByte (b : UInt8) : Bool :=
+@[inline] def opbVarByte (b : UInt8) : Bool :=
   (b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || (b ≥ 48 && b ≤ 57) ||
   b == 95 || b == 45 || b == 94 || b == 91 || b == 93 || b == 123 || b == 125
 
 /-- `s` without its first `k` bytes is an OPB variable: VeriPB's `Var`
-token `[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+` (`opb_token.rs`). -/
+token `[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+` (`opb_token.rs`), except `x`
+followed by digits with a leading `0` (`x0`, `x01`; see
+`OPBSpec.isZeroXName`). -/
 private def opbVarAt (s : String) (k : Nat) : Bool := Id.run do
   let n := s.utf8ByteSize
   if k + 2 > n then return false
   let b := byteAt s k
   if !((b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || b == 95) then return false
+  let mut zeroX := b == 120 && byteAt s (k + 1) == 48
   for i in [k + 1:n] do
-    if !opbVarByte (byteAt s i) then return false
-  return true
+    let c := byteAt s i
+    if !opbVarByte c then return false
+    if c < 48 || c > 57 then zeroX := false
+  return !zeroX
 
 /-- Is an OPB token a literal (`name` or `~name`)? -/
 private def opbIsLit (w : String) : Bool :=
@@ -2822,16 +3534,12 @@ private def normIntTerms (terms : List (Int × Sat.PB.Literal)) :
       else (((-c).toNat, l.negate) :: acc, adj + c)
   (ts.reverse, adj)
 
-/-- Parse an OPB file (PB competition format, as VeriPB's `opb_parser.rs`):
-`*` comment lines, an optional `min:`/`max:` objective with an optional
-constant, constraints with `>=`, `<=` or `=` (an `=` constraint becomes its
-`≥` part followed by its `≤` part, which keeps VeriPB's constraint IDs),
-optional `@label` prefixes, and variable names matching VeriPB's `Var`
-token (see the module doc for the index assignment). Integers are
-`[+-]?[0-9]+`. Each statement is on one line of its own and ends with `;`;
-any other token is a parse error. A negative right-hand side is clamped to
-`0` after the adjustment for negative coefficients. -/
-def parseOPBNamed (s : String) : Except String OPBInstance := do
+/-- Reference OPB parser: the string-based implementation that
+`parseOPBNamed` replaced (token array from `opbTokens`, two passes). Not used
+at runtime; the differential tests (`Tests/OPBParse.lean`,
+`applications/difftest_opb.lean`) compare `parseOPBNamed` against it. Same
+language as `parseOPBNamed`. -/
+def parseOPBNamedRef (s : String) : Except String OPBInstance := do
   let toks := opbTokens s
   -- Pass 1: largest x<N> index, then named variables in order of appearance.
   let mut maxX := 0
@@ -2880,6 +3588,8 @@ def parseOPBNamed (s : String) : Except String OPBInstance := do
   while pos < n do
     let w := toks[pos]!
     if w == "min:" || w == "max:" then
+      if objective.isSome || !constrs.isEmpty then
+        throw "OPB parse: an objective must be the first statement and occur only once"
       let isMax := w == "max:"
       pos := pos + 1
       let mut terms : List (Int × Sat.PB.Literal) := []
@@ -2923,6 +3633,456 @@ def parseOPBNamed (s : String) : Except String OPBInstance := do
       else constrs := (constrs.push geq).push leq
   return { numVars := nv, constrs, objective, names := order.toList }
 
+/-! #### Byte-level OPB parser
+
+`parseOPBNamed` reads the file once over its UTF-8 bytes (`byteAt`), without
+a list of lines, per-line copies, per-token strings or a token array; it
+builds the term lists of the constraints directly. All functions are total
+(recursion on the remaining byte count). The language is that of VeriPB's
+`opb_parser.rs` as `parseOPBNamedRef` reads it:
+
+* Lines are separated by LF. A line whose bytes are all space, tab or CR is
+  blank; a line whose first byte other than space, tab and CR is `*` is a
+  comment. Both are skipped. Every other line holds exactly one statement.
+* Within a statement line, a piece is a maximal run of bytes other than
+  space, tab, `;` and LF; `;` is a token of its own. CRs at either end of a
+  piece are dropped (a piece of CRs only is no token), a CR inside a piece
+  makes it invalid. A piece that starts with `>=`, `<=` or `=` and is longer
+  is the relation followed by the rest of the piece as the next token.
+* Statements, followed only by spaces, tabs and CRs up to the end of the line:
+
+      stmt  ::= ("min:" | "max:") (INT LIT)* [INT] ";"
+              | [LABEL] (INT LIT)* REL INT ";"
+      INT   ::= [+-]?[0-9]+
+      LIT   ::= "~"? VAR        VAR   ::= [a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+
+      LABEL ::= "@"[a-zA-Z0-9_^\[\]{}]+      REL ::= ">=" | "<=" | "="
+
+  A trailing INT of an objective is its constant. A VAR of the form `x`
+  followed by digits with a leading `0` (`x0`, `x01`) is rejected. At most
+  one objective, and only as the first statement.
+
+`PBCatcher/OPBSpecCore.lean` states this language declaratively (the trusted
+specification), and `PBCatcher/OPBRefine.lean` proves that `parseOPBNamed`
+computes it (`parseOPBNamed_toOption`).
+
+`x<N>` (`N ≥ 1` without leading zeros) is index `N-1`; every other variable
+name gets an index above the largest `x<N>` index, in order of first
+appearance. Since that largest index is known only at the end, a file that
+mixes named variables with `x<N>` is parsed a second time with the then known
+base index. -/
+
+namespace OPB
+
+/-- A token of an OPB statement line; positions are byte offsets. -/
+inductive Tok where
+  /-- End of the line: the LF at `pos`, or the end of the input (`pos = n`). -/
+  | eol (pos : Nat)
+  /-- `;`; the next token starts at `next`. -/
+  | semi (next : Nat)
+  /-- A piece `[a, e)` (CRs at its ends dropped); the next token starts at `next`. -/
+  | word (a e next : Nat)
+  /-- A piece that starts with a relation (`0`: `>=`, `1`: `<=`, `2`: `=`),
+  the rest `[ra, e)` of the piece (empty if the piece is the relation), and
+  the start `next` of the token after the piece. -/
+  | rel (k ra e next : Nat)
+
+/-- The first position `≥ i` whose byte is not a space, tab or CR (or the end). -/
+def skipWs (s : String) (i : Nat) : Nat :=
+  if h : i < s.utf8ByteSize then
+    let b := byteAt s i
+    if b == 32 || b == 9 || b == 13 then skipWs s (i + 1) else i
+  else i
+termination_by s.utf8ByteSize - i
+
+/-- The end of the piece at `i`: the first position `≥ i` whose byte is a
+space, tab, `;` or LF (or the end). -/
+def pieceEnd (s : String) (i : Nat) : Nat :=
+  if h : i < s.utf8ByteSize then
+    let b := byteAt s i
+    if b == 32 || b == 9 || b == 59 || b == 10 then i else pieceEnd s (i + 1)
+  else i
+termination_by s.utf8ByteSize - i
+
+/-- The first position `≥ i` whose byte is LF (or the end). -/
+def lineEnd (s : String) (i : Nat) : Nat :=
+  if h : i < s.utf8ByteSize then
+    if byteAt s i == 10 then i else lineEnd s (i + 1)
+  else i
+termination_by s.utf8ByteSize - i
+
+/-- `e` moved left past the CRs that end `[a, e)`. -/
+def trimCR (s : String) (a e : Nat) : Nat :=
+  if h : a < e then
+    if byteAt s (e - 1) == 13 then trimCR s a (e - 1) else e
+  else e
+termination_by e - a
+
+/-- The token at `i` (after spaces, tabs and CRs). -/
+def readTok (s : String) (i : Nat) : Tok :=
+  let i := skipWs s i
+  if i < s.utf8ByteSize then
+    let b := byteAt s i
+    if b == 10 then .eol i
+    else if b == 59 then .semi (i + 1)
+    else
+      -- byte `i` is neither a separator nor a CR, so `e > i`
+      let j := pieceEnd s (i + 1)
+      let e := trimCR s i j
+      -- 62 = '>', 60 = '<', 61 = '='
+      if (b == 62 || b == 60) && i + 1 < e && byteAt s (i + 1) == 61 then
+        .rel (if b == 62 then 0 else 1) (i + 2) e j
+      else if b == 61 then .rel 2 (i + 1) e j
+      else .word i e j
+  else .eol i
+
+/-- Every byte of `[i, e)` is a decimal digit. -/
+def allDigits (s : String) (i e : Nat) : Bool :=
+  if h : i < e then
+    let b := byteAt s i
+    b ≥ 48 && b ≤ 57 && allDigits s (i + 1) e
+  else true
+termination_by e - i
+
+/-- The decimal value of the digits `[i, e)` after `acc`. -/
+def digitsVal (s : String) (i e acc : Nat) : Nat :=
+  if h : i < e then digitsVal s (i + 1) e (acc * 10 + (byteAt s i - 48).toNat)
+  else acc
+termination_by e - i
+
+/-- Start of the digits of `[a, e)` after an optional sign (43 = `+`, 45 = `-`). -/
+@[inline] def digitsStart (s : String) (a : Nat) : Nat :=
+  let b := byteAt s a
+  if b == 45 || b == 43 then a + 1 else a
+
+/-- `[a, e)` is an integer `[+-]?[0-9]+`. -/
+@[inline] def isInt (s : String) (a e : Nat) : Bool :=
+  let k := digitsStart s a
+  k < e && allDigits s k e
+
+/-- `[a, e)` starts with `-` (sign of an integer token). -/
+@[inline] def isNeg (s : String) (a : Nat) : Bool := byteAt s a == 45
+
+/-- The value of the integer token `[a, e)` (`isInt s a e`). -/
+@[inline] def intVal (s : String) (a e : Nat) : Int :=
+  let v := digitsVal s (digitsStart s a) e 0
+  if isNeg s a then -(v : Int) else v
+
+/-- Every byte of `[i, e)` may occur after the first byte of a variable. -/
+def allVarBytes (s : String) (i e : Nat) : Bool :=
+  if h : i < e then opbVarByte (byteAt s i) && allVarBytes s (i + 1) e
+  else true
+termination_by e - i
+
+/-- `[k, e)` is `x` followed by decimal digits with a leading `0` (`x0`,
+`x01`, ...: not a variable name, see `OPBSpec.isZeroXName`; 120 = `x`,
+48 = `0`). -/
+@[inline] def isZeroX (s : String) (k e : Nat) : Bool :=
+  byteAt s (k + 1) == 48 && byteAt s k == 120 && allDigits s (k + 2) e
+
+/-- `[k, e)` is an OPB variable (VeriPB's `Var` token
+`[a-zA-Z_][_a-zA-Z0-9\-^\[\]{}]+`, except `isZeroX`). -/
+@[inline] def isVar (s : String) (k e : Nat) : Bool :=
+  let b := byteAt s k
+  k + 2 ≤ e && ((b ≥ 97 && b ≤ 122) || (b ≥ 65 && b ≤ 90) || b == 95) &&
+    allVarBytes s (k + 1) e && !isZeroX s k e
+
+/-- The variable `[k, e)` is `x<N>` with `N ≥ 1` in decimal without leading
+zeros (120 = `x`, 49..57 = `1`..`9`). -/
+@[inline] def isXVar (s : String) (k e : Nat) : Bool :=
+  let b := byteAt s (k + 1)
+  byteAt s k == 120 && b ≥ 49 && b ≤ 57 && allDigits s (k + 2) e
+
+/-- Every byte of `[i, e)` may occur in a label after `@`. -/
+def allLabelBytes (s : String) (i e : Nat) : Bool :=
+  if h : i < e then
+    let b := byteAt s i
+    opbVarByte b && b != 45 && allLabelBytes s (i + 1) e
+  else true
+termination_by e - i
+
+/-- `[a, e)` is a label `@[a-zA-Z0-9_^\[\]{}]+` (64 = `@`). -/
+@[inline] def isLabel (s : String) (a e : Nat) : Bool :=
+  a + 2 ≤ e && byteAt s a == 64 && allLabelBytes s (a + 1) e
+
+/-- `[a, e)` is `min:` (`some false`), `max:` (`some true`) or neither. -/
+def minMax? (s : String) (a e : Nat) : Option Bool :=
+  -- 109 = 'm', 105 = 'i', 110 = 'n', 97 = 'a', 120 = 'x', 58 = ':'
+  if e == a + 4 && byteAt s a == 109 && byteAt s (a + 3) == 58 then
+    let b1 := byteAt s (a + 1)
+    let b2 := byteAt s (a + 2)
+    if b1 == 105 && b2 == 110 then some false
+    else if b1 == 97 && b2 == 120 then some true
+    else none
+  else none
+
+/-- The text of `[a, e)`, for error messages. -/
+def text (s : String) (a e : Nat) : String :=
+  String.Pos.Raw.extract s ⟨a⟩ ⟨e⟩
+
+/-- Parser state between statements: the constraints so far, the objective,
+the named variables (`names`, and `order` in order of first appearance), and
+one above the largest `x<N>` index seen, and the term cache `tc`
+(`termCache`). The statement functions take it apart first and pass the
+fields separately, so that the arrays and the map stay unshared and are
+updated in place. -/
+structure St where
+  constrs : Array Sat.PB.Constr := #[]
+  objective : Option OPBObjective := none
+  names : Std.HashMap String Nat := {}
+  order : Array (String × Nat) := #[]
+  maxX : Nat := 0
+  tc : Array Sat.PB.Term := #[]
+
+/-! The term cache: entry `2v` is the term `(1, .pos v)`, entry `2v+1` is
+`(1, .neg v)`, both filled when variable `v` is first met (and `2v+1` is
+below a cap); unfilled entries are `noTerm`. Every term of the parse result
+with coefficient 1 and a cached variable is the cached object, every other
+term with a cached variable shares the cached literal, so the lists of all
+constraints share these objects. This changes only the memory layout of the
+result, not its value. -/
+
+/-- Unfilled entry of the term cache (a filled entry has coefficient 1). -/
+def noTerm : Sat.PB.Term := (0, .pos 0)
+
+/-- The term cache with the entries of variable `v` filled, if `2v+1 < cap`
+(the cache grows by doubling up to `cap`). -/
+def fillCache (tc : Array Sat.PB.Term) (v cap : Nat) : Array Sat.PB.Term :=
+  if 2 * v + 1 < cap then
+    let tc := if 2 * v + 1 < tc.size then tc
+      else tc ++ Array.replicate (max (2 * v + 2) (min cap (2 * tc.size)) - tc.size) noTerm
+    (tc.set! (2 * v) (1, .pos v)).set! (2 * v + 1) (1, .neg v)
+  else tc
+
+/-- The term `c·l` where `l` has variable `v` and is negated iff `negLit`,
+from the cache `tc` (whose entries for `v` are filled, if `v` is below the
+cap). -/
+@[inline] def mkTerm (tc : Array Sat.PB.Term) (c v : Nat) (negLit : Bool) :
+    Sat.PB.Term :=
+  let t := tc.getD (2 * v + (if negLit then 1 else 0)) noTerm
+  if t.1 == 1 then (if c == 1 then t else (c, t.2))
+  else (c, if negLit then .neg v else .pos v)
+
+/-- A `≥`-form term list (reversed) in `≤` form, in order: the literal of
+every term with a nonzero coefficient negated. For the original integer
+coefficient `c`, the `≥` form of `c·l` is `c·l` (`c ≥ 0`) or `(-c)·¬l`, the
+`≤` form is `(-c)·l` (`c ≤ 0`) or `c·¬l`; the two agree for `c = 0`. -/
+def revFlip (tc : Array Sat.PB.Term) :
+    List Sat.PB.Term → List Sat.PB.Term → List Sat.PB.Term
+  | [], out => out
+  | t :: rest, out =>
+    revFlip tc rest <| (if t.1 == 0 then t else
+      match t.2 with
+      | .pos v => mkTerm tc t.1 v true
+      | .neg v => mkTerm tc t.1 v false) :: out
+
+/-- Relation names, for error messages. -/
+def relName (k : Nat) : String :=
+  if k == 0 then ">=" else if k == 1 then "<=" else "="
+
+/-- Description of an unexpected token, for error messages. -/
+def tokDesc (s : String) : Tok → String
+  | .eol _ => "end of line (statement ends before ';')"
+  | .semi _ => "';'"
+  | .word a e _ => s!"'{text s a e}'"
+  | .rel k ra e _ => s!"'{relName k}{text s ra e}'"
+
+/-- `;` at `i` followed by the end of the line; returns the position of the
+LF (or the end of the input). -/
+def endStmt (s : String) (i : Nat) : Except String Nat :=
+  match readTok s i with
+  | .semi j =>
+    match readTok s j with
+    | .eol p => .ok p
+    | t => .error s!"more than one statement on a line ({tokDesc s t} after ';')"
+  | t => .error s!"expected ';', got {tokDesc s t}"
+
+/-- The `≥`-form term of the integer coefficient `±c` (`neg`: negative) and
+the literal with variable `v`, negated iff `negLit`: `c·l` for a coefficient
+`≥ 0`, `c·¬l` for a negative one; built with the term cache, after filling
+the entries of `v`. Returns the term and the cache. -/
+@[inline] def geTerm (tc : Array Sat.PB.Term) (cap : Nat) (neg : Bool) (c : Nat)
+    (negLit : Bool) (v : Nat) : Sat.PB.Term × Array Sat.PB.Term :=
+  let tc := if (tc.getD (2 * v) noTerm).1 == 1 then tc else fillCache tc v cap
+  (mkTerm tc c v (negLit != (neg && c != 0)), tc)
+
+/-- Terms `(INT LIT)*` of a statement from `i`, then its end: for a
+constraint (`obj = none`) the relation, the right-hand side and `;`; for an
+objective (`obj = some isMax`) an optional constant and `;`. `acc` holds the
+`≥`-form terms read so far, reversed; `nsum` and `psum` are the sums of the
+absolute values of the negative and of the positive coefficients. Named
+variables get the index `base +` their position in `order`. Returns the
+position of the LF that ends the line and the new state. -/
+def terms (s : String) (base cap : Nat) (obj : Option Bool) (i : Nat)
+    (acc : List Sat.PB.Term) (nsum psum : Nat)
+    (cs : Array Sat.PB.Constr) (objective : Option OPBObjective)
+    (names : Std.HashMap String Nat) (order : Array (String × Nat)) (maxX : Nat)
+    (tc : Array Sat.PB.Term) :
+    Except String (Nat × St) :=
+  let finishObj (isMax : Bool) (constant : Int) (semiPos : Nat) :
+      Except String (Nat × St) :=
+    match endStmt s semiPos with
+    | .error msg => .error msg
+    | .ok p =>
+      let o : OPBObjective :=
+        if isMax then { terms := revFlip tc acc [], offset := -constant - psum, fromMax := true }
+        else { terms := acc.reverse, offset := constant - nsum, fromMax := false }
+      .ok (p, { constrs := cs, objective := some o, names, order, maxX, tc })
+  match readTok s i with
+  | .word a e j =>
+    if !isInt s a e then .error s!"bad coefficient {tokDesc s (.word a e j)}" else
+    let neg := isNeg s a
+    let c := digitsVal s (digitsStart s a) e 0
+    match readTok s j with
+    | .word a2 e2 j2 =>
+      -- 126 = '~'
+      let negLit := byteAt s a2 == 126
+      let k := if negLit then a2 + 1 else a2
+      if !isVar s k e2 then .error s!"expected a literal, got '{text s a2 e2}'" else
+      let nsum := if neg && c != 0 then nsum + c else nsum
+      let psum := if neg && c != 0 then psum else psum + c
+      if _h : i < j2 ∧ j2 ≤ s.utf8ByteSize then
+        if isXVar s k e2 then
+          let v := digitsVal s (k + 1) e2 0 - 1
+          let (t, tc) := geTerm tc cap neg c negLit v
+          terms s base cap obj j2 (t :: acc) nsum psum cs objective
+            names order (max maxX (v + 1)) tc
+        else
+          let name := text s k e2
+          match names[name]? with
+          | some v =>
+            let (t, tc) := geTerm tc cap neg c negLit v
+            terms s base cap obj j2 (t :: acc) nsum psum cs objective names order maxX tc
+          | none =>
+            let v := base + order.size
+            let (t, tc) := geTerm tc cap neg c negLit v
+            terms s base cap obj j2 (t :: acc) nsum psum cs objective
+              (names.insert name v) (order.push (name, v)) maxX tc
+      else .error "internal error: no progress"
+    | .semi _ =>
+      match obj with
+      | some isMax => finishObj isMax (intVal s a e) j
+      | none => .error "expected a literal, got ';'"
+    | t => .error s!"expected a literal, got {tokDesc s t}"
+  | .semi _ =>
+    match obj with
+    | some isMax => finishObj isMax 0 i
+    | none => .error "bad coefficient ';'"
+  | .rel k ra e j =>
+    match obj with
+    | some _ => .error s!"bad coefficient {tokDesc s (.rel k ra e j)}"
+    | none =>
+      -- the right-hand side: the rest of the relation's piece, or the next token
+      let rhs : Except String (Nat × Nat × Nat) :=
+        if ra < e then .ok (ra, e, j)
+        else match readTok s j with
+          | .word a e j => .ok (a, e, j)
+          | t => .error s!"bad right-hand side {tokDesc s t}"
+      match rhs with
+      | .error msg => .error msg
+      | .ok (a, e, j) =>
+        if !isInt s a e then .error s!"bad right-hand side '{text s a e}'" else
+        let d := intVal s a e
+        match endStmt s j with
+        | .error msg => .error msg
+        | .ok p =>
+          let cs :=
+            if k == 0 then cs.push ⟨acc.reverse, (d + nsum).toNat⟩
+            else
+              let leq : Sat.PB.Constr := ⟨revFlip tc acc [], (psum - d).toNat⟩
+              if k == 1 then cs.push leq
+              else (cs.push ⟨acc.reverse, (d + nsum).toNat⟩).push leq
+          .ok (p, { constrs := cs, objective, names, order, maxX, tc })
+  | .eol _ => .error "statement ends before ';'"
+termination_by s.utf8ByteSize - i
+
+/-- The statement starting at `i` (the first byte of its line that is not
+a space, tab or CR); returns the position of the LF that ends its line. -/
+def stmt (s : String) (base cap i : Nat) (st : St) : Except String (Nat × St) :=
+  match st with
+  | { constrs, objective, names, order, maxX, tc } =>
+    match readTok s i with
+    | .word a e j =>
+      match minMax? s a e with
+      | some isMax =>
+        -- every constraint adds at least one entry to `constrs`
+        if constrs.isEmpty && objective.isNone then
+          terms s base cap (some isMax) j [] 0 0 constrs objective names order maxX tc
+        else .error "an objective must be the first statement and occur only once"
+      | none =>
+        -- 64 = '@'
+        if byteAt s a == 64 then
+          if isLabel s a e then
+            terms s base cap none j [] 0 0 constrs objective names order maxX tc
+          else .error s!"bad label '{text s a e}'"
+        else terms s base cap none i [] 0 0 constrs objective names order maxX tc
+    | _ => terms s base cap none i [] 0 0 constrs objective names order maxX tc
+
+/-- Parse the lines from `i` (a line start; `line` is its 1-based number). -/
+def lines (s : String) (base cap i line : Nat) (st : St) : Except String St :=
+  if _h : i < s.utf8ByteSize then
+    let j := skipWs s i
+    -- 10 = LF, 42 = '*'
+    let b := byteAt s j
+    if j ≥ s.utf8ByteSize then .ok st
+    else if b == 10 then
+      if h2 : i < j + 1 then lines s base cap (j + 1) (line + 1) st
+      else .error "internal error: no progress"
+    else if b == 42 then
+      let p := lineEnd s j
+      if h2 : i < p + 1 then lines s base cap (p + 1) (line + 1) st
+      else .error "internal error: no progress"
+    else
+      match stmt s base cap j st with
+      | .error msg => .error s!"OPB parse: line {line}: {msg}"
+      | .ok (p, st) =>
+        if h2 : i < p + 1 then lines s base cap (p + 1) (line + 1) st
+        else .error "internal error: no progress"
+  else .ok st
+termination_by s.utf8ByteSize - i
+decreasing_by all_goals (simp_wf; (try simp (config := { zetaDelta := true }) only at h2); omega)
+
+/-- Parse an OPB file with named variables numbered from `base`. The term
+cache covers the variables below `min 2^24 (n/4 + 1)` for a file of `n`
+bytes, so its array has at most `n/2 + 2` entries. -/
+protected def parseWith (s : String) (base : Nat) : Except String St :=
+  lines s base (min (2 ^ 25) (s.utf8ByteSize / 2 + 2)) 0 1 {}
+
+end OPB
+
+/-- Parse an OPB file (the dialect of `PBCatcher/OPBSpecCore.lean`: the
+language of VeriPB's `opb_parser.rs`, restricted to canonical `x`-names and a
+single leading objective): `*` comment lines, an optional `min:`/`max:`
+objective with an optional constant as the first statement, constraints with
+`>=`, `<=` or `=` (an `=` constraint becomes its
+`≥` part followed by its `≤` part, which keeps VeriPB's constraint IDs),
+optional `@label` prefixes, and variable names matching VeriPB's `Var`
+token (see the module doc for the index assignment). Integers are
+`[+-]?[0-9]+`. Each statement is on one line of its own and ends with `;`;
+any other token is a parse error. A negative coefficient `-a·l` becomes
+`a·¬l` with the right-hand side adjusted, and a negative right-hand side is
+then clamped to `0`. The grammar is given above (byte-level OPB parser);
+`parseOPBNamedRef` is the earlier string-based implementation of the same
+function. `PBCatcher/OPBRefine.lean` proves `(parseOPBNamed s).toOption =
+OPBSpec.opbSpec s` for every `s`. -/
+def parseOPBNamed (s : String) : Except String OPBInstance := do
+  let st ← OPB.parseWith s 0
+  -- named variables mixed with `x<N>`: number the names from the largest
+  -- `x<N>` index, now known
+  let st ← if st.order.isEmpty || st.maxX == 0 then pure st else OPB.parseWith s st.maxX
+  return { numVars := st.maxX + st.order.size, constrs := st.constrs,
+           objective := st.objective, names := st.order.toList }
+
+/-- Structural equality of two parsed OPB files (`Sat.PB.Constr` has no
+`BEq` instance); used by the differential tests. -/
+def OPBInstance.sameAs (a b : OPBInstance) : Bool :=
+  let sameObj : Option OPBObjective → Option OPBObjective → Bool
+    | none, none => true
+    | some x, some y => x.terms == y.terms && x.offset == y.offset && x.fromMax == y.fromMax
+    | _, _ => false
+  a.numVars == b.numVars && a.names == b.names && sameObj a.objective b.objective &&
+    a.constrs.size == b.constrs.size &&
+    (a.constrs.zip b.constrs).all fun (x, y) => x.degree == y.degree && x.terms == y.terms
+
 /-- Parse an OPB file into variable count, constraints and objective
 (nonnegative literal terms plus an integer offset). -/
 def parseOPBWithObj (s : String) :
@@ -2948,10 +4108,10 @@ elab "opb_veripb_file " n:ident ppSpace
     let inst ← match parseOPBNamed opbStr with
       | .ok r => pure r
       | .error e => throwError "OPB parse error: {e}"
-    let (_ctx, _ctx', _proof) ←
+    let (_ctx, _ctx', proof) ←
       fromVeriPBDirect inst.constrs inst.numVars proofStr name
         (VarTable.ofList inst.names inst.numVars)
-    Lean.logInfo m!"Registered {name} (OPB: {inst.numVars} vars, \
-      {inst.constrs.size} constraints, fully verified)"
+    Lean.logInfo m!"Registered {proof} : ∀ v, allSat v {name ++ `ctx} → False \
+      (OPB: {inst.numVars} vars, {inst.constrs.size} constraints, fully verified)"
 
 end PBCatcher

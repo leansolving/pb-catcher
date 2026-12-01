@@ -6,9 +6,9 @@ Authors: Stefan Szeider
 import PBCatcher.Reflect
 
 /-!
-Checker-only timing of `checkProofBool` (parse + check, and parse alone) on
-the Paley decision proofs (`paley/`), and of `proofClaim?` on the Paley
-optimization proofs (`paley_mis/`, `conclusion BOUNDS`; the claim is printed). The checker modules are precompiled, so this must be
+Checker-only timing of the fast checker `Fast.checkProofBoolFast` (parse +
+check, and parse alone) on the Paley decision proofs (`paley/`), and of
+`Fast.proofClaimFast?` on the Paley optimization proofs (`paley_mis/`, `conclusion BOUNDS`; the claim is printed). The checker modules are precompiled, so this must be
 run with the checker library loaded, exactly as `lake build` does; otherwise
 the checker runs in the IR interpreter (about 20x slower):
 
@@ -34,13 +34,16 @@ def timeOne (p : Nat) : IO Unit := do
     | .ok r => pure r
     | .error e => throw (IO.userError e)
   let t0 ← IO.monoMsNow
-  let ok ← force (PBCatcher.Reflect.checkProofBool constrs numVars [] [] proofStr)
+  let ok ← force (PBCatcher.Reflect.Fast.checkProofBoolFast constrs numVars [] [] proofStr)
   let t1 ← IO.monoMsNow
   let n ← forceN (match PBCatcher.parseVeriPBProof proofStr with
     | .ok d => d.steps.size | .error _ => 0)
   let t2 ← IO.monoMsNow
-  IO.println s!"Paley({p}): {n} steps, checkProofBool = {ok} in {t1 - t0} ms \
-    (parse alone {t2 - t1} ms)"
+  -- "parse alone" runs the collecting parser `parseVeriPBProof` once; the fast
+  -- checker parses the certificate once, in the fold that parses and checks,
+  -- so it is not the parse share of t1 - t0
+  IO.println s!"Paley({p}): {n} steps, checkProofBoolFast = {ok} in {t1 - t0} ms \
+    (collecting parser alone, one pass: {t2 - t1} ms)"
 
 @[noinline] def forceC (c : Option PBCatcher.Reflect.Claim) :
     IO (Option PBCatcher.Reflect.Claim) := pure c
@@ -62,14 +65,14 @@ def timeOneMis (p : Nat) : IO Unit := do
   let (obj, off) := match inst.objective with
     | some o => (o.terms, o.offset) | none => ([], 0)
   let t0 ← IO.monoMsNow
-  let c ← forceC (PBCatcher.Reflect.proofClaim? inst.constrs inst.numVars obj off
-    inst.names proofStr)
+  let c ← forceC (PBCatcher.Reflect.Fast.proofClaimFast? inst.constrs inst.numVars
+    obj off inst.names proofStr)
   let t1 ← IO.monoMsNow
   let n ← forceN (match PBCatcher.parseVeriPBProofWith
       (PBCatcher.VarTable.ofList inst.names inst.numVars) proofStr with
     | .ok d => d.steps.size | .error _ => 0)
   let t2 ← IO.monoMsNow
-  IO.println s!"Paley({p}) MIS: {n} steps, proofClaim? = {showClaim c} in {t1 - t0} ms \
+  IO.println s!"Paley({p}) MIS: {n} steps, proofClaimFast? = {showClaim c} in {t1 - t0} ms \
     (parse alone {t2 - t1} ms)"
 
 end PBCatcher.Timing

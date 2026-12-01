@@ -7,7 +7,7 @@ import Lean
 import Std
 import PBCatcher.PseudoBoolean
 import PBCatcher.FromVeriPB
-import PBCatcher.Reflect
+import PBCatcher.ReflectCmd
 
 /-!
 # Trusted Ramsey Number Encoding
@@ -99,10 +99,11 @@ def isRamseyFree (n : Nat) (f : Nat → Bool) : Prop :=
 def hasRamseyFreeColoring (n : Nat) : Prop :=
   ∃ f : Nat → Bool, isRamseyFree n f
 
-/-- n is the Ramsey number R(3,3): K_n has a Ramsey-free
-    coloring but K_{n+1} does not. -/
+/-- `n` is the Ramsey number R(3,3): `n` is positive, K_{n-1} has a Ramsey-free
+    2-coloring, and K_n has none. (A coloring of K_m restricts to every smaller
+    complete graph, so `n` is the least size without a Ramsey-free coloring.) -/
 def ramseyNumber (n : Nat) : Prop :=
-  hasRamseyFreeColoring n ∧ ¬hasRamseyFreeColoring (n + 1)
+  0 < n ∧ hasRamseyFreeColoring (n - 1) ∧ ¬hasRamseyFreeColoring n
 
 -- Per-constraint soundness
 
@@ -290,7 +291,7 @@ theorem witness_ramsey_free (n : Nat) (f : Nat → Bool)
 theorem ramsey5_exists : hasRamseyFreeColoring 5 :=
   witness_ramsey_free 5
     (fun | 0 | 3 | 4 | 7 | 9 => true | _ => false)
-    (by native_decide)
+    (by decide)
 
 -- Elaboration commands
 
@@ -367,7 +368,8 @@ elab "ramsey_decide " nm:ident ppSpace nTerm:num
     Lean.logInfo
       m!"Registered {name} : ¬ hasRamseyFreeColoring {n}"
 
--- Reflection-based verification (uses native_decide)
+-- Reflection-based verification: native evaluation of the fast checker
+-- (`Lean.Meta.nativeEqTrue`, one axiom `_native.ramsey_reflect.ax_*` per use)
 elab "ramsey_reflect " nm:ident ppSpace nTerm:num
     ppSpace proofFile:str : command => do
   let name := (← getCurrNamespace) ++ nm.getId
@@ -380,43 +382,28 @@ elab "ramsey_reflect " nm:ident ppSpace nTerm:num
     let constrsExpr := mkApp (mkConst ``encode) nExpr
     let numVarsExpr :=
       mkApp (mkConst ``numVarsInternal) nExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `ramsey_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `ramsey_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     let finalProof := mkApp2
       (mkConst ``no_ramsey_free_of_unsat)
       nExpr unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp (mkConst ``hasRamseyFreeColoring) nExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo
-      m!"Registered {name} : \
-        ¬ hasRamseyFreeColoring {n}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasRamseyFreeColoring {n}"
 
 -- K_6: 15 variables, 20 triangles, 40 constraints
 ramsey_reflect ramsey6_impossible 6
   "applications/ramsey/ramsey6_kernel.pbp"
 
-/-- The Ramsey number R(3,3) = 6. -/
-theorem ramsey_3_3 : ramseyNumber 5 :=
-  ⟨ramsey5_exists, ramsey6_impossible⟩
+/-- The Ramsey number R(3,3) = 6: K_5 has a Ramsey-free 2-coloring and K_6 has none. -/
+theorem ramsey_3_3 : ramseyNumber 6 :=
+  ⟨by decide, ramsey5_exists, ramsey6_impossible⟩
 
 -- ============================================================
 -- Asymmetric Ramsey R(s,t): no red K_s, no blue K_t
@@ -483,7 +470,7 @@ private theorem cliqueEdgeVars_complete (n : Nat) (vs : List Nat)
   simp only [cliqueEdgeVars, List.mem_flatMap, List.mem_filterMap]
   exact ⟨i, hi, j, hj, by simp [hij]⟩
 
-private theorem not_all_has_false (l : List Nat) (f : Nat → Bool)
+private theorem not_all_has_false {n : Nat} (l : List Nat) (f : Nat → Bool)
     (h : ¬(∀ i j, i ∈ l → j ∈ l → i < j → f (edgeVar n i j) = true)) :
     ∃ v ∈ cliqueEdgeVars n l, f v = false := by
   have hdiff : ∃ i j, i ∈ l ∧ j ∈ l ∧ i < j ∧ f (edgeVar n i j) ≠ true :=
@@ -498,7 +485,7 @@ private theorem not_all_has_false (l : List Nat) (f : Nat → Bool)
     · exact absurd hc hne
   exact ⟨edgeVar n i j, cliqueEdgeVars_complete n l i j hi hj hij, hf⟩
 
-private theorem not_all_has_true (l : List Nat) (f : Nat → Bool)
+private theorem not_all_has_true {n : Nat} (l : List Nat) (f : Nat → Bool)
     (h : ¬(∀ i j, i ∈ l → j ∈ l → i < j → f (edgeVar n i j) = false)) :
     ∃ v ∈ cliqueEdgeVars n l, f v = true := by
   have hdiff : ∃ i j, i ∈ l ∧ j ∈ l ∧ i < j ∧ f (edgeVar n i j) ≠ false :=
@@ -630,21 +617,13 @@ elab "ramsey_asym_reflect " nm:ident ppSpace nTerm:num
     let numVarsExpr := mkRawNatLit numVars
     let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
     let constrsExpr := mkApp3 (mkConst ``encodeAsym) nExpr sExpr tExpr
-    let proofStrExpr := mkStrLit proofStr
-    let checkExpr := mkApp5
-      (mkConst ``PBCatcher.Reflect.checkProofBool)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr
-    let hEqTrue ← match ← Lean.Meta.nativeEqTrue `ramsey_asym_reflect checkExpr
-        (axiomDeclRange? := (← getRef)) with
-      | .success prf => pure prf
-      | .notTrue => throwError "Reflection checker returned false for {name}"
-    let unsatProof := mkApp6
-      (mkConst ``PBCatcher.Reflect.checkProof_sound)
-      constrsExpr numVarsExpr
-      PBCatcher.Reflect.emptyObjectiveExpr PBCatcher.Reflect.emptyNamesExpr
-      proofStrExpr hEqTrue
+    -- native evaluation of the fast checker, rewritten to the verified one
+    -- (`mkFormulaUnsatProof?`) → formulaUnsat
+    let unsatProof ← match ← PBCatcher.Reflect.mkFormulaUnsatProof? `ramsey_asym_reflect
+        constrsExpr numVarsExpr proofStr (some (← getRef))
+        PBCatcher.Reflect.emptyObjectiveExpr [] with
+      | some prf => pure prf
+      | none => throwError "Reflection checker returned false for {name}"
     -- Build side-condition proofs: s ≥ 2, t ≥ 2
     if s < 2 then throwError "s must be ≥ 2"
     if t < 2 then throwError "t must be ≥ 2"
@@ -659,14 +638,8 @@ elab "ramsey_asym_reflect " nm:ident ppSpace nTerm:num
       nExpr sExpr tExpr hsProof htProof unsatProof
     let finalType := mkApp (mkConst ``Not)
       (mkApp3 (mkConst ``hasAsymRamseyFreeColoring) nExpr sExpr tExpr)
-    addDecl <| Declaration.thmDecl {
-      name
-      levelParams := []
-      type := finalType
-      value := finalProof
-    }
-    Lean.logInfo
-      m!"Registered {name} : ¬ hasAsymRamseyFreeColoring {n} {s} {t}"
+    PBCatcher.Reflect.registerReflectThm name finalType finalProof
+      s!"¬ hasAsymRamseyFreeColoring {n} {s} {t}"
 
 -- R(3,4) upper bound: K_9 has no 2-coloring avoiding red K_3 and blue K_4
 -- 36 edge variables, 210 constraints (84 no-red-triangle + 126 no-blue-K_4)

@@ -16,12 +16,18 @@ import PBCatcher.ReflectFast
 This module provides a reflection-based approach to VeriPB proof verification.
 Instead of building kernel proof terms for each step, we:
 
-1. Define a checker function `checkProof : ... → Bool`
-2. Prove soundness: `checkProof = true → formula is UNSAT`
-3. Use `native_decide` to evaluate `checkProof` efficiently
+1. Define a checker function `checkProofBool : ... → Bool` (and the claim
+   checker `checkProofClaimBool`)
+2. Prove soundness: `checkProofBool ... = true → formulaUnsat ...`
+   (`checkProof_sound`, `checkProofClaim_sound`)
+3. Evaluate the fast checker `Fast.checkProofBoolFast` natively with
+   `Lean.Meta.nativeEqTrue` and rewrite the resulting axiom with the proved
+   equality `Fast.StepRefine.checkProofBoolFast_eq`; the commands that do
+   this are in `PBCatcher.ReflectCmd`
 
 This approach scales much better than explicit Expr construction because:
-- The kernel proof term is tiny (just the soundness theorem + native_decide)
+- The kernel proof term is small (the soundness theorem, the equality and
+  the evaluation axiom)
 - The heavy computation runs as compiled Lean code, not kernel reduction
 - Memory usage is bounded by the checker state, not accumulated Expr nodes
 
@@ -29,14 +35,39 @@ The checker components it builds on live in two companion modules:
 `PBCatcher.ReflectCheck` (list-based, the definitions the proofs
 reason about) and `PBCatcher.ReflectFast` (array-based runtime
 replacement).  The step loop itself stays here, next to its soundness
-proofs.  This module ties the two checkers together with
-`@[implemented_by]`, proves soundness, and provides the `veripb_reflect`
-command.
+proofs.  This module proves soundness and provides the `Expr` builders that
+the theorem-producing commands share, and the entry points on the OPB text
+(`Fast.checkOPBBoolFast`, `Fast.checkOPBClaimBoolFast`, at the end); the
+commands themselves (`veripb_reflect`, `veripb_reflect_array`,
+`mkFormulaUnsatProof`, `mkClaimProof`) are in `PBCatcher.ReflectCmd`, which
+also imports the proofs that the fast checker equals the verified one
+(`PBCatcher.StepRefine`) and the soundness of the text entry points
+(`PBCatcher.ReflectText`).
 
 ## Trust assumptions
 
-Using `native_decide` adds the Lean compiler to the trusted code base.
-This is the same trust model as Lean's built-in `bv_decide` tactic.
+Native evaluation (`Lean.Meta.nativeEqTrue`, the mechanism of
+`native_decide`) adds the Lean compiler to the trusted code base, the same
+trust model as Lean's built-in `bv_decide` tactic. The produced theorems
+evaluate the fast checker under its own name: the per-use axiom states that
+`Fast.checkProofBoolFast` (or `Fast.checkProofClaimBoolFast`) returns `true`,
+for `veripb_reflect` that `Fast.checkOPBBoolFast` (or
+`Fast.checkOPBClaimBoolFast`) does, which parse the OPB text and then run the
+fast checker. The kernel-checked equality `StepRefine.checkProofBoolFast_eq`
+(or `StepRefine.checkProofClaimBoolFast_eq`) transfers this to the verified
+checker, inside the proof term or, for `veripb_reflect`, inside the proof of
+`Fast.checkOPBBoolFast_sound` (or `Fast.checkOPBClaimBoolFast_sound`), and
+`checkProof_sound` (or `checkProofClaim_sound`) concludes. Trusted: the
+compiler, the runtime and the core-library primitives. The proof parser, which
+both checkers share, is not verified: its `partial` functions are opaque to
+the logic, and soundness holds for every parser output. No
+project-level `@[implemented_by]` remains other than constructor-index
+functions `T.ctorIdx` of the form that Lean generates for inductive types
+(the audit checks each against the generator's terms), and no `@[extern]`; compiled code runs
+`PBCatcher.normalizeConstr` as `normalizeConstrFast` through the
+kernel-checked `@[csimp]` rule `NormRefine.normalizeConstr_eq_fast`. The
+verified checker `checkProofBool`, when called directly (as in the
+differential tests), runs with the same proved replacement.
 
 ## Main definitions
 
@@ -57,11 +88,13 @@ This is the same trust model as Lean's built-in `bv_decide` tactic.
 * `PBCatcher.Reflect.checkProof_sound` — Soundness theorem (UNSAT)
 * `PBCatcher.Reflect.execStepsFuel_bounds` — optimality after a contradiction
   when the threshold and the witnessed value coincide
-* `PBCatcher.Reflect.Fast.checkProofBoolFast` — Array-based runtime replacement
-  via `@[implemented_by]`
-* `PBCatcher.Reflect.mkFormulaUnsatProof` — Reflection bridge term for
-  external `formulaUnsat` proofs (downstream entry point)
-* `veripb_reflect` — Command using reflection
+* `PBCatcher.Reflect.Fast.checkProofBoolFast` — Array-based runtime
+  implementation (`ReflectFast.lean`), the function that native evaluation runs
+* `PBCatcher.Reflect.Fast.checkOPBBoolFast`, `Fast.checkOPBClaimBoolFast` —
+  parse the OPB text, then run the fast checker (soundness in
+  `PBCatcher.ReflectText`)
+* `PBCatcher.Reflect.mkFormulaUnsatProof`, `veripb_reflect` and
+  `veripb_reflect_array` — in `PBCatcher.ReflectCmd`
 -/
 
 namespace PBCatcher.Reflect
@@ -248,7 +281,7 @@ def processScopedItems
           proved' contras'
 
 /-- Redundance check of `C` with witness `subst` under the loaded order
-`(O, z)` (CakePB `check_red` with an order, design §5): the aux variables of
+`(O, z)` (CakePB `check_red` with an order): the aux variables of
 the order must be fresh for `freshDb` (the whole database before the step,
 for checked deletion without the deleted id), `C`, the current objective
 and the image of `ω` (`domFresh`) when the subproof has a `scope` block or
@@ -352,7 +385,7 @@ only them; with a loaded order also the order goals, `checkRedAny`, and the
 aux freshness over the whole remaining database). Without an order and
 without `strengthening_to_core` the check is for parity with VeriPB/CakePB:
 erasing a constraint preserves `DBOpt` on its own; with an order it keeps
-`CoreValid` (design T5). Under
+`CoreValid` (`Sat.PB.Dominance.coreValid_delc`). Under
 `strengthening_to_core` the closing `qed : cid` makes the check an
 implication proof (the surviving core implies `D`), which keeps the
 invariant clause `CoreImplied` (`checkRedAny_qed_implied`). -/
@@ -383,8 +416,8 @@ def delcCheckedStep
             some { state with db := rest, coreIds := core', nextId := fid }
   | _, _ => none
 
-/-- `obju new|diff f : subproof items qed ;` (CakePB `check_change_obj`,
-semantics.md §2.3): needs an objective and no closing `qed : id`; the
+/-- `obju new|diff f : subproof items qed ;` (CakePB `check_change_obj`):
+needs an objective and no closing `qed : id`; the
 goals `#1` (`f_new ≥ f_old`) and `#2` (`f_old ≥ f_new`) are discharged
 over the CORE constraints by `proofgoal` blocks, or trivially; the ids the
 subproof consumed stay consumed, the database is unchanged, and the
@@ -416,7 +449,7 @@ def objuStep
       else none
 
 /-- Dominance check of `C` with witness `subst` under the loaded order
-`(O, z)` (CakePB `Dom`, design §5): `¬C` (normalized, `rupNegate`) is added
+`(O, z)` (CakePB `Dom`): `¬C` (normalized, `rupNegate`) is added
 at `st0.nextId`, the subproof items run (`processScopedItems`), and then
 either the closing hint `qed : cid` names a contradictory constraint of the
 top-level subproof database (every goal is discharged), or the order goals
@@ -689,8 +722,12 @@ def execStepsFuel (fuel : Nat) (state : BoolCheckState)
         | 0 => none
         | n + 1 => delcCheckedStep (execStepsFuel n) state ids substPairs sub
       | .deld ids =>
-        -- `deld` deletes derived constraints only (VeriPB, CakePB); inside
-        -- a core-only subproof every constraint is core
+        -- `deld` deletes derived constraints only (VeriPB, CakePB). The
+        -- `coreOnly` disjunct (inside a core-only subproof every constraint is
+        -- core) decides no verdict any more: `isLStep` and
+        -- `innerStepForbidden` reject `deld` in every subproof before the
+        -- step loop runs it; it is kept so that the definition and its
+        -- proofs stay as they are
         if ids.any state.coreIds.contains ||
             (state.coreOnly && ids.any state.db.contains) then none
         else some { state with
@@ -769,7 +806,7 @@ def execStepsFuel (fuel : Nat) (state : BoolCheckState)
           nextId := state.nextId + 1
           best := updBest state.best v
           coreIds := state.coreIds.insert state.nextId }
-      -- objective statements (P2b): `eobj` checks, `obju` changes the
+      -- objective statements: `eobj` checks, `obju` changes the
       -- current objective after a core-only subproof
       | .eobj pobj =>
         if eobjOk state.hasObj state.curObj state.curOffset pobj then some state
@@ -791,24 +828,33 @@ termination_by (fuel, steps.length)
 
 /-- Main Boolean checker: returns true iff the proof is a valid UNSAT proof
 of `constrs` (logging no value: no `sol`, `soli` or `obji`) with respect to
-`objective` (`[]` for decision instances; the objective only matters for
-solution logging, `obji` and the red objective goal; the offset is fixed at
-0 on this path, which cannot change the verdict). `names` lists the formula's variables that are not
+`objective` (`[]` for decision instances; the objective matters for solution
+logging, `obji`, `eobj`, `obju` and the red objective goal; the offset is fixed
+at 0 on this path, so on a file whose objective has a nonzero constant an
+`eobj` or `obju` step that states the constant is rejected here and accepted
+by `proofClaim?` with the file's offset, and one that leaves the constant out
+is accepted here; the claim `formulaUnsat` does not depend on the objective). `names` lists the formula's variables that are not
 written `x<N>`, with their indices (`PBCatcher.OPBInstance.names`, `[]` when
 all are `x<N>`); the proof parser needs them to resolve such names. The
-checker's variable count is `numVars` raised to the parser's count, which
-includes the fresh (extension) variables the proof introduces. -/
-@[implemented_by Fast.checkProofBoolFast]
+checker's variable count is the parser's variable bound `init.varBound`
+(`parseInit`: the larger of the formula's variable count and one above the
+largest `x<N>` index of the proof, plus the number of tokens of the proof),
+known before the first step is parsed; every variable index of the proof,
+including the fresh (extension) variables it introduces, is below it. The fuel of
+the step loop (the nesting depth of subproofs it can enter) is the byte
+length of the certificate plus one: every nesting level starts with a
+keyword of the certificate, so the depth is below the byte length. -/
 def checkProofBool (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (names : List (String × Nat))
     (proofStr : String) : Bool :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+  | .error _ => false
+  | .ok init =>
+  match PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
   | .error _ => false
   | .ok proofData =>
-    let initState := BoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective
-    let fuel := pbcDepth proofData.steps.toList + 1
+    let initState := BoolCheckState.fromConstrs constrs init.varBound objective
+    let fuel := proofStr.utf8ByteSize + 1
     match execStepsFuel fuel initState proofData.steps.toList with
     | some finalState =>
       hasUnsatConclusion proofData.steps finalState
@@ -821,17 +867,18 @@ claim its conclusion certifies on the final state (`conclusionClaim`), with
 the footer placed and its output step accepted (`lastFooter`,
 `outputClaimOk`), or `none` if a step, the footer or the conclusion is
 rejected. `checkProofClaim_sound` gives the meaning (`Claim.holds`). -/
-@[implemented_by Fast.proofClaimFast?]
 def proofClaim? (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
     (proofStr : String) : Option Claim :=
-  match PBCatcher.parseVeriPBProofWith (PBCatcher.VarTable.ofList names numVars)
-      proofStr with
+  match PBCatcher.parseInit (PBCatcher.VarTable.ofList names numVars) proofStr with
+  | .error _ => none
+  | .ok init =>
+  match PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
   | .error _ => none
   | .ok proofData =>
-    let initState := BoolCheckState.fromConstrs constrs
-      (max numVars proofData.numVars) objective offset
-    let fuel := pbcDepth proofData.steps.toList + 1
+    let initState := BoolCheckState.fromConstrs constrs init.varBound objective
+      offset
+    let fuel := proofStr.utf8ByteSize + 1
     match execStepsFuel fuel initState proofData.steps.toList with
     | some s =>
       match lastFooter proofData.steps with
@@ -915,7 +962,7 @@ theorem DBSat_erase_fold (db : Std.HashMap Nat Constr) (ids : List Nat)
     DBSat (ids.foldl (fun db id => db.erase id) db) := by
   induction ids generalizing db with
   | nil => exact hsat
-  | cons id rest ih => exact ih (db.erase id) (DBSat_erase db id hsat)
+  | cons id _ ih => exact ih (db.erase id) (DBSat_erase db id hsat)
 
 -- HashMap helper lemmas
 
@@ -967,7 +1014,7 @@ theorem evalSum_singleton (v : Valuation) (t : Nat × Sat.PB.Literal) :
     Sat.PB.evalSum v [t] = t.1 * Sat.PB.evalLit v t.2 := by
   simp [Sat.PB.evalSum]
 
-theorem list_take_drop_get (l : List α) (i : Nat) (hi : i < l.length) :
+theorem list_take_drop_get {α : Type _} (l : List α) (i : Nat) (hi : i < l.length) :
     l = l.take i ++ [l[i]] ++ l.drop (i + 1) := by
   induction l generalizing i with
   | nil => simp only [List.length_nil] at hi; omega
@@ -1018,7 +1065,7 @@ theorem evalSum_remove_zero (v : Valuation) (l : List (Nat × Sat.PB.Literal))
 
 -- findIdx helper lemmas
 
-theorem findIdx_go_lt (l : List α) (p : α → Bool) (n i : Nat) :
+theorem findIdx_go_lt {α : Type _} (l : List α) (p : α → Bool) (n i : Nat) :
     List.findIdx?.go p l n = some i → i < n + l.length := by
   induction l generalizing n i with
   | nil => intro h; simp only [List.findIdx?.go] at h; cases h
@@ -1034,7 +1081,7 @@ theorem findZeroIdx_lt (terms : List Sat.PB.Term) (idx : Nat)
   simp only [PBCatcher.findZeroIdx] at h
   have := findIdx_go_lt terms _ 0 idx h; omega
 
-theorem findIdx_go_ge (l : List α) (p : α → Bool) (n i : Nat) :
+theorem findIdx_go_ge {α : Type _} (l : List α) (p : α → Bool) (n i : Nat) :
     List.findIdx?.go p l n = some i → n ≤ i := by
   induction l generalizing n i with
   | nil => intro h; simp only [List.findIdx?.go] at h; cases h
@@ -1044,7 +1091,7 @@ theorem findIdx_go_ge (l : List α) (p : α → Bool) (n i : Nat) :
     · simp [hp] at h; omega
     · simp [hp] at h; have := ih (n + 1) i h; omega
 
-theorem findIdx_go_getElem? (l : List α) (p : α → Bool) (n i : Nat)
+theorem findIdx_go_getElem? {α : Type _} (l : List α) (p : α → Bool) (n i : Nat)
     (h : List.findIdx?.go p l n = some i) :
     ∃ x, l[i - n]? = some x ∧ p x = true := by
   induction l generalizing n with
@@ -1067,17 +1114,8 @@ theorem findZeroIdx_zero (terms : List Sat.PB.Term) (idx : Nat)
   simp only [PBCatcher.findZeroIdx] at h
   obtain ⟨x, hget, hpred⟩ :=
     findIdx_go_getElem? terms (fun (c, _) => c == 0) 0 idx h
-  simp at hget
-  have heq : terms[idx] = x := by
-    rw [List.getElem?_eq_some_iff] at hget; exact hget.2
-  rw [heq]; simp at hpred; exact hpred
-
--- Literal BEq-to-Eq bridge
-
-private theorem Literal_beq_eq (l1 l2 : Sat.PB.Literal) :
-    (l1 == l2) = true → l1 = l2 := by
-  intro h; cases l1 <;> cases l2 <;>
-    simp [BEq.beq, Sat.PB.instBEqLiteral.beq] at h <;> simp [h]
+  rw [Nat.sub_zero, List.getElem?_eq_some_iff] at hget
+  rw [hget.2]; simpa using hpred
 
 -- Two-point list decomposition
 
@@ -1137,7 +1175,7 @@ theorem go_sat (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split
                 · next hi hj hij hlit hle =>
                   apply ih
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2.negate) :=
                     Prod.ext rfl hlit_eq
@@ -1167,7 +1205,7 @@ theorem go_sat (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split
                 · next hi hj hij hlit =>
                   apply ih
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2) :=
                     Prod.ext rfl hlit_eq
@@ -1191,15 +1229,229 @@ theorem normalize_sat (c : Constr) (v : Valuation) (h : c.sat v) :
   simp only [PBCatcher.normalizeConstr, Constr.sat] at *
   exact go_sat _ _ _ v h
 
-instance : LawfulBEq Sat.PB.Literal where
-  eq_of_beq {a b} h := by
-    cases a <;> cases b <;>
-      simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] at h <;>
-      (try exact absurd h Bool.false_ne_true)
-    all_goals exact congrArg _ (of_decide_eq_true h)
-  rfl {a} := by
-    cases a <;> simp only [BEq.beq, Sat.PB.instBEqLiteral.beq] <;>
-      exact decide_eq_true trivial
+/-! ### Normalized constraints have pairwise distinct literals -/
+
+/-- No like-term pair left: the literals are pairwise distinct. -/
+private theorem findLikeTermIdx_go_none_nodup :
+    ∀ (ts : List Sat.PB.Term) (i : Nat), PBCatcher.findLikeTermIdx.go i ts = none →
+      (ts.map Prod.snd).Nodup
+  | [], _, _ => List.nodup_nil
+  | (a, l) :: rest, i, h => by
+    simp only [PBCatcher.findLikeTermIdx.go] at h
+    cases hf : rest.findIdx? (fun (_, l') => l' == l) with
+    | some _ => rw [hf] at h; cases h
+    | none =>
+      rw [hf] at h
+      simp only [List.map_cons, List.nodup_cons]
+      refine ⟨?_, findLikeTermIdx_go_none_nodup rest (i + 1) h⟩
+      intro hmem
+      obtain ⟨t, ht, hteq⟩ := List.mem_map.mp hmem
+      have := List.findIdx?_eq_none_iff.mp hf t ht
+      simp [hteq] at this
+
+/-- A like-term pair found by `findLikeTermIdx` passes the guards of the
+merge step. -/
+private theorem findLikeTermIdx_go_some (terms : List Sat.PB.Term) :
+    ∀ (ts : List Sat.PB.Term) (i p q : Nat), ts = terms.drop i →
+      PBCatcher.findLikeTermIdx.go i ts = some (p, q) →
+      ∃ (hp : p < terms.length) (hq : q < terms.length),
+        p < q ∧ (terms[q].2 == terms[p].2) = true
+  | [], _, _, _, _, h => by simp [PBCatcher.findLikeTermIdx.go] at h
+  | (a, l) :: rest, i, p, q, hts, h => by
+    have hi : i < terms.length := by
+      have := congrArg List.length hts
+      simp only [List.length_cons, List.length_drop] at this; omega
+    have hti : terms[i] = (a, l) := by
+      have := congrArg (·[0]?) hts
+      simp only [List.getElem?_cons_zero, List.getElem?_drop, Nat.add_zero,
+        List.getElem?_eq_getElem hi, Option.some.injEq] at this
+      exact this.symm
+    have hrest : rest = terms.drop (i + 1) := by
+      have := congrArg List.tail hts; simpa using this
+    simp only [PBCatcher.findLikeTermIdx.go] at h
+    cases hf : rest.findIdx? (fun (_, l') => l' == l) with
+    | none => rw [hf] at h; exact findLikeTermIdx_go_some terms rest (i + 1) p q hrest h
+    | some off =>
+      rw [hf] at h
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hoff, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hf
+      have hq : i + 1 + off < terms.length := by
+        have := congrArg List.length hrest; simp only [List.length_drop] at this; omega
+      have htq : terms[i + 1 + off] = rest[off] := by
+        simp only [hrest, List.getElem_drop]
+      refine ⟨hi, hq, by omega, ?_⟩
+      rw [htq, hti]; exact hp
+
+/-- A complementary pair found by `findValidCompPairIdx` passes the guards
+of the cancellation step. -/
+private theorem findValidCompPairIdx_go_some (terms : List Sat.PB.Term) (degree : Nat) :
+    ∀ (ts : List Sat.PB.Term) (i p q : Nat), ts = terms.drop i →
+      PBCatcher.findValidCompPairIdx.go terms degree i ts = some (p, q) →
+      ∃ (hp : p < terms.length) (hq : q < terms.length),
+        p < q ∧ (terms[q].2 == terms[p].2.negate) = true ∧
+        min terms[p].1 terms[q].1 ≤ degree
+  | [], _, _, _, _, h => by simp [PBCatcher.findValidCompPairIdx.go] at h
+  | (a, l) :: rest, i, p, q, hts, h => by
+    have hi : i < terms.length := by
+      have := congrArg List.length hts
+      simp only [List.length_cons, List.length_drop] at this; omega
+    have hti : terms[i] = (a, l) := by
+      have := congrArg (·[0]?) hts
+      simp only [List.getElem?_cons_zero, List.getElem?_drop, Nat.add_zero,
+        List.getElem?_eq_getElem hi, Option.some.injEq] at this
+      exact this.symm
+    have hrest : rest = terms.drop (i + 1) := by
+      have := congrArg List.tail hts; simpa using this
+    simp only [PBCatcher.findValidCompPairIdx.go] at h
+    cases hf : rest.findIdx? (fun (_, l') => l' == l.negate) with
+    | none =>
+      rw [hf] at h; exact findValidCompPairIdx_go_some terms degree rest (i + 1) p q hrest h
+    | some off =>
+      rw [hf] at h
+      obtain ⟨hoff, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hf
+      have hq : i + 1 + off < terms.length := by
+        have := congrArg List.length hrest; simp only [List.length_drop] at this; omega
+      have htq : terms[i + 1 + off] = rest[off] := by
+        simp only [hrest, List.getElem_drop]
+      have hbang : terms[i + 1 + off]! = terms[i + 1 + off] := getElem!_pos terms _ hq
+      simp only [hbang] at h
+      split at h
+      · next hle =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        refine ⟨hi, hq, by omega, ?_, ?_⟩
+        · rw [htq, hti]; exact hp
+        · rw [hti]; exact hle
+      · exact findValidCompPairIdx_go_some terms degree rest (i + 1) p q hrest h
+
+private theorem findLikeTermIdx_some (terms : List Sat.PB.Term) (p q : Nat)
+    (h : PBCatcher.findLikeTermIdx terms = some (p, q)) :
+    ∃ (hp : p < terms.length) (hq : q < terms.length),
+      p < q ∧ (terms[q].2 == terms[p].2) = true :=
+  findLikeTermIdx_go_some terms terms 0 p q (by simp) h
+
+private theorem findValidCompPairIdx_some (terms : List Sat.PB.Term) (degree p q : Nat)
+    (h : PBCatcher.findValidCompPairIdx terms degree = some (p, q)) :
+    ∃ (hp : p < terms.length) (hq : q < terms.length),
+      p < q ∧ (terms[q].2 == terms[p].2.negate) = true ∧
+      min terms[p].1 terms[q].1 ≤ degree :=
+  findValidCompPairIdx_go_some terms degree terms 0 p q (by simp) h
+
+private theorem findZeroIdx_none_ne (ts : List Sat.PB.Term)
+    (h : PBCatcher.findZeroIdx ts = none) : ∀ t ∈ ts, t.1 ≠ 0 := by
+  intro t ht h0
+  unfold PBCatcher.findZeroIdx at h
+  have := List.findIdx?_eq_none_iff.mp h t ht
+  simp [h0] at this
+
+/-- The normalization loop returns pairwise distinct literals when its fuel
+covers the potential `2 · length + [no zero coefficient]`: removing a zero
+or merging a like-term pair shortens the list, and a cancellation (only
+without zero coefficients) creates a zero. -/
+private theorem go_nodup : ∀ (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat),
+    2 * terms.length + (if PBCatcher.findZeroIdx terms = none then 1 else 0) ≤ fuel →
+    ((PBCatcher.normalizeConstr.go fuel terms degree).terms.map Prod.snd).Nodup
+  | 0, terms, _, h => by
+    cases terms with
+    | nil => simp [PBCatcher.findZeroIdx] at h
+    | cons t ts => simp only [List.length_cons] at h; omega
+  | n + 1, terms, degree, h => by
+    simp only [PBCatcher.normalizeConstr.go]
+    cases hzero : PBCatcher.findZeroIdx terms with
+    | some idx =>
+      rw [hzero] at h
+      simp only [reduceCtorEq, ite_false, Nat.add_zero] at h
+      have hidx : idx < terms.length := by
+        unfold PBCatcher.findZeroIdx at hzero
+        exact (List.findIdx?_eq_some_iff_getElem.mp hzero).1
+      apply go_nodup n
+      have hlen : (terms.take idx ++ terms.drop (idx + 1)).length = terms.length - 1 := by
+        simp only [List.length_append, List.length_take, List.length_drop]; omega
+      rw [hlen]; split <;> omega
+    | none =>
+      rw [hzero] at h
+      simp only [ite_true] at h
+      cases hpair : PBCatcher.findValidCompPairIdx terms degree with
+      | some pair =>
+        obtain ⟨i, j⟩ := pair
+        obtain ⟨hi, hj, hij, hlit, hle⟩ := findValidCompPairIdx_some terms degree i j hpair
+        simp only [dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit, dite_eq_left hle]
+        apply go_nodup n
+        have hdecomp := list_two_point_decomp terms i j hi hj hij
+        have hlen := congrArg List.length hdecomp
+        have hz : PBCatcher.findZeroIdx (terms.take i ++
+            (terms[i].1 - min terms[i].1 terms[j].1, terms[i].2) ::
+              (terms.drop (i + 1)).take (j - i - 1) ++
+            (terms[j].1 - min terms[i].1 terms[j].1, terms[i].2.negate) ::
+              terms.drop (j + 1)) ≠ none := by
+          intro hnone
+          have h1 := findZeroIdx_none_ne _ hnone
+            (terms[i].1 - min terms[i].1 terms[j].1, terms[i].2) (by simp)
+          have h2 := findZeroIdx_none_ne _ hnone
+            (terms[j].1 - min terms[i].1 terms[j].1, terms[i].2.negate) (by simp)
+          simp only at h1 h2
+          omega
+        rw [ite_eq_right hz]
+        simp only [List.length_append, List.length_cons] at hlen ⊢
+        omega
+      | none =>
+        cases hlike : PBCatcher.findLikeTermIdx terms with
+        | some pair =>
+          obtain ⟨i, j⟩ := pair
+          obtain ⟨hi, hj, hij, hlit⟩ := findLikeTermIdx_some terms i j hlike
+          simp only [dite_eq_left hi, dite_eq_left hj, dite_eq_left hij, dite_eq_left hlit]
+          apply go_nodup n
+          have hdecomp := list_two_point_decomp terms i j hi hj hij
+          have hlen := congrArg List.length hdecomp
+          simp only [List.length_append, List.length_cons] at hlen ⊢
+          split <;> omega
+        | none => exact findLikeTermIdx_go_none_nodup terms 0 hlike
+
+/-- The verified normalizer returns pairwise distinct literals (a
+complementary pair `x`, `¬x` may remain when the degree guard blocks the
+cancellation). -/
+theorem normalizeConstr_nodup (c : Constr) :
+    ((PBCatcher.normalizeConstr c).terms.map Prod.snd).Nodup := by
+  unfold PBCatcher.normalizeConstr
+  apply go_nodup
+  simp only [PBCatcher.normFuel]; split <;> omega
+
+private theorem negate_terms_nodup : ∀ ts : List Sat.PB.Term, (ts.map Prod.snd).Nodup →
+    ((ts.map fun (a, l) => (a, l.negate)).map Prod.snd).Nodup
+  | [], _ => List.nodup_nil
+  | (a, l) :: rest, h => by
+    simp only [List.map_cons, List.nodup_cons] at h ⊢
+    refine ⟨?_, negate_terms_nodup rest h.2⟩
+    intro hmem
+    apply h.1
+    obtain ⟨t, ht, hteq⟩ := List.mem_map.mp hmem
+    obtain ⟨⟨b, l'⟩, ht', rfl⟩ := List.mem_map.mp ht
+    refine List.mem_map.mpr ⟨(b, l'), ht', ?_⟩
+    cases l <;> cases l' <;> simp_all [Sat.PB.Literal.negate]
+
+/-- The negated `rup` target has pairwise distinct literals. -/
+theorem rupNegate_nodup (c : Constr) : ((rupNegate c).terms.map Prod.snd).Nodup := by
+  have h := negate_terms_nodup _ (normalizeConstr_nodup c)
+  unfold rupNegate
+  dsimp only
+  split <;> exact h
+
+/-- `impliesSyntactic` no longer tests at runtime that the literals of the
+source are pairwise distinct (the earlier `litsNodup S` conjunct). On the
+sources every caller passes, `normalizeConstr c` and `rupNegate c`, the
+version with the test returns the same result. -/
+theorem impliesSyntactic_eq_checked (c T : Constr) :
+    (∀ S, (S = PBCatcher.normalizeConstr c ∨ S = rupNegate c) →
+      impliesSyntactic S T = (T.degree == 0 || decide (S.coeffSum < S.degree) ||
+        (decide (S.terms.map Prod.snd).Nodup &&
+          decide (T.degree + impCostSum T.terms T.degree S.terms ≤ S.degree)))) := by
+  intro S hS
+  have hnd : (S.terms.map Prod.snd).Nodup := by
+    rcases hS with rfl | rfl
+    · exact normalizeConstr_nodup c
+    · exact rupNegate_nodup c
+  simp only [impliesSyntactic, hnd, decide_true, Bool.true_and]
 
 /-! ### Reverse normalization (for constrInDB soundness) -/
 
@@ -1266,7 +1518,7 @@ theorem go_sat_rev (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split at h
                 · next hi hj hij hlit hle =>
                   have hih := ih _ _ h
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2.negate) :=
                     Prod.ext rfl hlit_eq
@@ -1295,7 +1547,7 @@ theorem go_sat_rev (fuel : Nat) (terms : List Sat.PB.Term) (degree : Nat)
               · split at h
                 · next hi hj hij hlit =>
                   have hih := ih _ _ h
-                  have hlit_eq := Literal_beq_eq _ _ hlit
+                  have hlit_eq := eq_of_beq hlit
                   have hj_eq : terms[j] =
                       (terms[j].1, terms[i].2) :=
                     Prod.ext rfl hlit_eq
@@ -1486,7 +1738,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .constr c2 :: .constr c1 :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have h1 := StackSound_head_constr _ _ c1 rest
         (StackSound_tail _ _ _ _ hstack)
       have h2 := StackSound_head_constr _ _ c2 _ hstack
@@ -1499,7 +1751,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .nat k :: .constr c :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have hc := StackSound_head_constr _ _ c rest
         (StackSound_tail _ _ _ _ hstack)
       exact StackSound_cons_constr _ _ _ rest
@@ -1528,7 +1780,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .constr c :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have hc := StackSound_head_constr _ _ c rest hstack
       exact StackSound_cons_constr _ _ _ rest
         (StackSound_tail _ _ _ _ hstack)
@@ -1561,7 +1813,7 @@ theorem execPolOne_sound (db : Std.HashMap Nat Constr)
     simp only [execPolOne] at hexec
     match stack, hstack with
     | .nat k :: .constr c :: rest, hstack =>
-      simp at hexec; subst hexec
+      injection hexec with hexec; subst hexec
       have hc := StackSound_head_constr _ _ c rest
         (StackSound_tail _ _ _ _ hstack)
       exact StackSound_cons_constr _ _ _ rest
@@ -1726,7 +1978,7 @@ theorem propagateConstr_sound {a : PAsgn} {v : Valuation} {c : Constr}
   have hle := evalSum_le_activeSum he c.terms
   simp only [Constr.sat] at hc
   have hnc : ¬ activeSum a c.terms < c.degree := by omega
-  simp only [propagateConstr, hnc, if_false]
+  simp only [propagateConstr, hnc, ite_false]
   constructor
   · split <;> simp
   · intro ls hls l hl
@@ -1843,9 +2095,9 @@ private theorem resolveHints_implied (negConstr : Constr)
 theorem rupNegate_sat_of_not_sat (c : Constr) (v : Valuation)
     (h : ¬ c.sat v) : (rupNegate c).sat v := by
   by_cases hle : (PBCatcher.normalizeConstr c).degree ≤ (PBCatcher.normalizeConstr c).coeffSum
-  · simp only [rupNegate, hle, if_true]
+  · simp only [rupNegate, hle, ite_true]
     exact negate_sat_of_not_sat _ v hle fun hs => h (normalize_sat_rev c v hs)
-  · simp only [rupNegate, hle, if_false]
+  · simp only [rupNegate, hle, ite_false]
     exact Nat.zero_le _
 
 /-- Soundness of `rup`: if the propagation pass over the hint constraints
@@ -1943,7 +2195,7 @@ private theorem tsum_indicator_zero (l0 : Sat.PB.Literal) (c : Nat) :
     intro hn
     simp only [List.map_cons, List.mem_cons, not_or] at hn
     simp only [tsum]
-    rw [if_neg (fun h => hn.1 h.symm), tsum_indicator_zero l0 c rest hn.2]
+    rw [ite_eq_right (fun h => hn.1 h.symm), tsum_indicator_zero l0 c rest hn.2]
 
 private theorem tsum_indicator_le (l0 : Sat.PB.Literal) (c : Nat) :
     ∀ ts : List Sat.PB.Term, (ts.map Prod.snd).Nodup →
@@ -1955,9 +2207,9 @@ private theorem tsum_indicator_le (l0 : Sat.PB.Literal) (c : Nat) :
     simp only [tsum]
     by_cases hl : l = l0
     · subst hl
-      rw [if_pos rfl, tsum_indicator_zero l c rest hnd.1]
+      rw [ite_eq_left rfl, tsum_indicator_zero l c rest hnd.1]
       omega
-    · rw [if_neg hl]
+    · rw [ite_eq_right hl]
       have := tsum_indicator_le l0 c rest hnd.2
       omega
 
@@ -2002,7 +2254,7 @@ private theorem coeffOf_le_evalSum (v : Valuation) (l : Sat.PB.Literal) :
     simp only [Sat.PB.evalSum]
     by_cases heq : l' = l
     · subst heq
-      rw [if_pos (beq_self_eq_true l'), Option.some.injEq] at h
+      rw [ite_eq_left (beq_self_eq_true l'), Option.some.injEq] at h
       subst h
       rw [hl]; omega
     · have : (l' == l) = false := by simpa using heq
@@ -2030,16 +2282,18 @@ private theorem evalSum_le_cost (v : Valuation) (T : List Sat.PB.Term) (B : Nat)
           have htB := hT l t hc h1
           simp only [Option.getD_some, Nat.mul_one]
           by_cases hts : t < s
-          · rw [if_pos ⟨hts, htB⟩]; omega
-          · rw [if_neg (fun h => hts h.1)]; omega
+          · rw [ite_eq_left ⟨hts, htB⟩]; omega
+          · rw [ite_eq_right (fun h => hts h.1)]; omega
     omega
 
-/-- Soundness of the syntactic implication check. -/
+/-- Soundness of the syntactic implication check, for a source with pairwise
+distinct literals (`normalizeConstr_nodup`, `rupNegate_nodup`). -/
 theorem impliesSyntactic_sound (S T : Constr) (v : Valuation)
-    (h : impliesSyntactic S T = true) (hS : S.sat v) : T.sat v := by
+    (h : impliesSyntactic S T = true) (hS : S.sat v)
+    (hnd : (S.terms.map Prod.snd).Nodup) : T.sat v := by
   unfold impliesSyntactic at h
-  simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  rcases h with (h0 | hc) | ⟨hnd, hle⟩
+  simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  rcases h with (h0 | hc) | hle
   · simp [Constr.sat, h0]
   · exact absurd hS (contra_unsat S v hc)
   · apply Classical.byContradiction
@@ -2049,19 +2303,17 @@ theorem impliesSyntactic_sound (S T : Constr) (v : Valuation)
     have hT : ∀ l t, coeffOf l T.terms = some t → Sat.PB.evalLit v l = 1 →
         t < T.degree := fun l t hc hl =>
       Nat.lt_of_le_of_lt (coeffOf_le_evalSum v l T.terms t hc hl) hlt
-    have hnd' : (S.terms.map Prod.snd).Nodup := by
-      simpa [litsNodup] using hnd
     have h1 := evalSum_le_cost v T.terms T.degree hT S.terms
-    have h2 := tsum_coeffOf_le v S.terms hnd' T.terms
+    have h2 := tsum_coeffOf_le v S.terms hnd T.terms
     omega
 
 /-- A falsified constraint satisfies its `negTriv`. -/
 theorem negTriv_sat_of_not_sat (c : Constr) (v : Valuation) (h : ¬ c.sat v) :
     (negTriv c).sat v := by
   by_cases hle : c.degree ≤ c.coeffSum
-  · simp only [negTriv, hle, if_true]
+  · simp only [negTriv, hle, ite_true]
     exact negate_sat_of_not_sat _ v hle h
-  · simp only [negTriv, hle, if_false]
+  · simp only [negTriv, hle, ite_false]
     exact Nat.zero_le _
 
 private theorem mem_evalSum_le (v : Valuation) (a : Nat) (l : Sat.PB.Literal) :
@@ -2188,6 +2440,7 @@ theorem dbGoalCovered_sound (subst : List (Nat × Sat.PB.SubstVal))
     (proved : List (String × Constr)) (D : Constr) (w : Valuation)
     (h : dbGoalCovered subst nC goalDb proved D = true)
     (hdb : DBSatBy goalDb w) (hD : D.sat w) (hnC : nC.sat w)
+    (hnCnd : (nC.terms.map Prod.snd).Nodup)
     (hp : ∀ p ∈ proved, p.2.sat w) :
     D.sat (Sat.PB.applyValuation subst w) := by
   unfold dbGoalCovered at h
@@ -2198,7 +2451,8 @@ theorem dbGoalCovered_sound (subst : List (Nat × Sat.PB.SubstVal))
   rcases h with ((((htr | himp) | hnimp) | hmatch) | hin)
   · exact trivialByPair_sat _ w htr
   · exact impliesSyntactic_sound _ _ w himp (normalize_sat D w hD)
-  · exact impliesSyntactic_sound _ _ w hnimp hnC
+      (normalizeConstr_nodup D)
+  · exact impliesSyntactic_sound _ _ w hnimp hnC hnCnd
   · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hmatch
     simp only [Bool.and_eq_true] at hpc
     exact constrMatchNorm_sat _ _ w hpc.2 (hp p hpm)
@@ -2207,8 +2461,8 @@ theorem dbGoalCovered_sound (subst : List (Nat × Sat.PB.SubstVal))
 /-! ### Redundance subproofs -/
 
 /-- The items of a redundance subproof keep a valuation of the subproof
-database (top-level steps are `lstep`s, which derive implied constraints or
-delete), and every proved goal constraint holds for it (a `proofgoal`
+database (top-level steps are `lstep`s, which derive implied constraints),
+and every proved goal constraint holds for it (a `proofgoal`
 derives a contradiction from the database plus the negated goal). -/
 theorem processRedItems_sound
     (execFn : BoolCheckState → List PBCatcher.ProofStep → Option BoolCheckState)
@@ -2235,8 +2489,8 @@ theorem processRedItems_sound
     · -- proofgoal with a closing id
       rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       cases hG : goalOf gid with
       | none => rw [hG] at h; cases h
@@ -2254,7 +2508,7 @@ theorem processRedItems_sound
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               have hGv : G.sat v := by
                 apply Classical.byContradiction
                 intro hn
@@ -2269,7 +2523,7 @@ theorem processRedItems_sound
                 rcases hpm with rfl | hpm
                 · exact hGv
                 · exact hp p hpm)
-            · rw [if_neg hcon] at h; cases h
+            · rw [ite_eq_right hcon] at h; cases h
     · -- every other item: an lstep runs at the top level of the subproof
       split at h
       · rename_i hl
@@ -2343,14 +2597,14 @@ theorem checkRedundance_sound
           · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hpr
             simp only [Bool.and_eq_true] at hpc
             exact constrMatchNorm_sat _ _ w hpc.2 (hproved p hpm)
-          · exact impliesSyntactic_sound _ _ w himp hnC
+          · exact impliesSyntactic_sound _ _ w himp hnC (rupNegate_nodup C)
         · intro id D hget
           have hmem : (id, D) ∈ goalDb.toList := by
             rw [Std.HashMap.get?_eq_getElem?] at hget
             exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hget
           have hcov := List.all_eq_true.mp hall (id, D) hmem
           exact dbGoalCovered_sound subst _ lookupDb proved D w hcov
-            (hlook w hw) (hgoal w hw id D hget) hnC hproved
+            (hlook w hw) (hgoal w hw id D hget) hnC (rupNegate_nodup C) hproved
         · rcases h2 with hna | (htr | hpr) | himp
           · show Sat.PB.evalSum _ st0.curObj ≤ _
             rw [Sat.PB.evalSum_applyValuation_noSubst subst w _ hna]
@@ -2361,8 +2615,8 @@ theorem checkRedundance_sound
             exact objGoalConstr_sound subst _ w
               (constrMatchNorm_sat _ _ w hpc.2 (hproved p hpm))
           · exact objGoalConstr_sound subst _ w
-              (impliesSyntactic_sound _ _ w himp hnC)
-      · rw [if_neg hok] at h; cases h
+              (impliesSyntactic_sound _ _ w himp hnC (rupNegate_nodup C))
+      · rw [ite_eq_right hok] at h; cases h
 
 /-- A redundance check closed by `qed : cid` is an implication proof: the
 subproof derives a contradiction from the database plus `¬C`, so every
@@ -2428,8 +2682,8 @@ theorem processRedItems_nextId_le
     split at h
     · rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       cases hG : goalOf gid with
       | none => rw [hG] at h; cases h
@@ -2448,11 +2702,11 @@ theorem processRedItems_nextId_le
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               have h2 := ih _ _ fin proved' h
               simp only [] at h1 h2
               omega
-            · rw [if_neg hcon] at h; cases h
+            · rw [ite_eq_right hcon] at h; cases h
     · split at h
       · rename_i hl
         cases hx : execFn st [item] with
@@ -2873,7 +3127,7 @@ theorem checkSpecChain_sound
           rw [hs] at h
           dsimp only at h
           by_cases hsupp : (subst.all fun p => decide (p.1 ∈ aux)) = true
-          · rw [if_neg (by simp [hsupp])] at h
+          · rw [ite_eq_right (by simp [hsupp])] at h
             cases hchk : checkRedundance execFn st st.db st.db subst C items qedHint with
             | none => rw [hchk] at h; cases h
             | some fid =>
@@ -2918,7 +3172,7 @@ theorem checkSpecChain_sound
                         h _ (List.mem_append_right _ (List.mem_singleton.mpr rfl))⟩
                   · exact IdsBelowDb_insert hib (Nat.lt_succ_self _)
                       (by show st.nextId ≤ fid + 1; omega)
-          · rw [if_pos (by simpa using hsupp)] at h; cases h
+          · rw [ite_eq_left (by simpa using hsupp)] at h; cases h
 
 /-- Covered order-proof goals hold for every valuation satisfying the proved
 goals. -/
@@ -2960,7 +3214,7 @@ theorem checkOrderProof_sound
       (DBSatBy_mkDBRec hρ) (by simp)).2
     by_cases hcov : hashGoalsAllCovered proved 1 goals = true
     · exact hashGoalsAllCovered_sound proved ρ hpr 1 goals hcov
-    · rw [if_neg hcov] at h; cases h
+    · rw [ite_eq_right hcov] at h; cases h
 
 /-- Normalized substituted constraints hold where the substituted ones do. -/
 theorem substGoal_map_sat {σ : List (Nat × Sat.PB.SubstVal)} {cs : List Constr}
@@ -3058,12 +3312,12 @@ theorem findOrder_mem {name : String} {O : Sat.PB.Dominance.OrderData} :
   | (n, O') :: rest, h => by
     simp only [findOrder] at h
     by_cases hn : (n == name) = true
-    · rw [if_pos hn] at h
+    · rw [ite_eq_left hn] at h
       simp only [Option.some.injEq] at h
       subst h
       rw [beq_iff_eq] at hn; subst hn
       exact List.mem_cons_self
-    · rw [if_neg hn] at h
+    · rw [ite_eq_right hn] at h
       exact List.mem_cons_of_mem _ (findOrder_mem h)
 
 /-- A `load_order` loads a stored order with accepted literals, moves every
@@ -3086,16 +3340,16 @@ theorem loadOrderStep_spec (state : BoolCheckState) (name : String)
       rw [hz] at h
       dsimp only at h
       by_cases hok : loadOrderOk O z = true
-      · rw [if_pos hok] at h
+      · rw [ite_eq_left hok] at h
         simp only [Option.some.injEq] at h
         subst h
         simp only [loadOrderOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
           decide_eq_true_eq] at hok
         exact ⟨O, z, findOrder_mem hf, hok.1, hok.2, rfl⟩
-      · rw [if_neg hok] at h; cases h
+      · rw [ite_eq_right hok] at h; cases h
 
 /-- Subproof lemma: a sequence of `lstep`s keeps every valuation of the
-database (they derive implied constraints or delete). Used for `pbc`
+database (they derive implied constraints). Used for `pbc`
 subproofs, `proofgoal` blocks and the top level of redundance subproofs. -/
 theorem execStepsFuel_implied : ∀ (fuel : Nat)
     (state state' : BoolCheckState) (steps : List PBCatcher.ProofStep),
@@ -3169,14 +3423,15 @@ theorem execStepsFuel_implied : ∀ (fuel : Nat)
               simp only [hparse] at hsteps
               by_cases himp : impliesSyntactic (PBCatcher.normalizeConstr S)
                   (PBCatcher.normalizeConstr T0) = true
-              · rw [if_pos himp] at hsteps
+              · rw [ite_eq_left himp] at hsteps
                 intro v hv
                 apply ih_rest _ hsteps v
                 apply DBSatBy_insert _ _ _ v hv
                 exact impliesSyntactic_sound _ _ v himp
                   (normalize_sat S v (hv pid S
                     (by rwa [Std.HashMap.get?_eq_getElem?])))
-              · rw [if_neg himp] at hsteps; simp at hsteps
+                  (normalizeConstr_nodup S)
+              · rw [ite_eq_right himp] at hsteps; simp at hsteps
       | pbc constr innerSteps resultId =>
         by_cases hany : innerSteps.any innerStepForbidden = true
         · simp [hany] at hsteps
@@ -3223,14 +3478,6 @@ theorem execStepsFuel_implied : ∀ (fuel : Nat)
                   | none => simp [hres] at hsteps
                 | none => simp [hinner] at hsteps
             | .error _ => simp [hparse] at hsteps
-      | deld ids =>
-        cases hc : (ids.any state.coreIds.contains ||
-            (state.coreOnly && ids.any state.db.contains)) with
-        | true => simp [hc] at hsteps
-        | false =>
-          simp only [hc, Bool.false_eq_true, ↓reduceIte] at hsteps
-          intro v hv
-          exact ih_rest _ hsteps v (DBSatBy_erase_fold state.db ids v hv)
       | _ => simp [isLStep] at hl
 
 
@@ -3292,11 +3539,11 @@ theorem execStepsFuel_nextId_le : ∀ (fuel : Nat)
               simp only [hparse] at hsteps
               by_cases himp : impliesSyntactic (PBCatcher.normalizeConstr S)
                   (PBCatcher.normalizeConstr T0) = true
-              · rw [if_pos himp] at hsteps
+              · rw [ite_eq_left himp] at hsteps
                 have h1 := ih_rest _ hsteps
                 dsimp only at h1
                 omega
-              · rw [if_neg himp] at hsteps; simp at hsteps
+              · rw [ite_eq_right himp] at hsteps; simp at hsteps
       | pbc constr innerSteps resultId =>
         by_cases hany : innerSteps.any innerStepForbidden = true
         · simp [hany] at hsteps
@@ -3334,14 +3581,6 @@ theorem execStepsFuel_nextId_le : ∀ (fuel : Nat)
                   | none => simp [hres] at hsteps
                 | none => simp [hinner] at hsteps
             | .error _ => simp [hparse] at hsteps
-      | deld ids =>
-        cases hc : (ids.any state.coreIds.contains ||
-            (state.coreOnly && ids.any state.db.contains)) with
-        | true => simp [hc] at hsteps
-        | false =>
-          simp only [hc, Bool.false_eq_true, ↓reduceIte] at hsteps
-          have h1 := ih_rest _ hsteps
-          exact h1
       | _ => simp [isLStep] at hl
 
 /-! ## Optimization-preserving invariant
@@ -3381,7 +3620,7 @@ def BestWitnessed (F : Array Constr) (obj : Objective) (offset : Int)
   ∀ b, bestWit = some b → ∃ ρ, FormulaSat F ρ ∧ opbVal obj offset ρ = b
 
 /-- While `strengthening_to_core` is on, every model of the core satisfies
-the whole database (design D3): the derived constraints are implied by the
+the whole database: the derived constraints are implied by the
 core. This is what lets `red` database goals range over the core only. -/
 def CoreImplied (s : BoolCheckState) : Prop :=
   s.s2c = true → ∀ ρ, CoreSatBy s.db s.coreIds ρ → DBSatBy s.db ρ
@@ -3434,14 +3673,14 @@ theorem coreValid_iff_DB {O : Sat.PB.Dominance.OrderData} {z : List Sat.PB.Liter
     exact ⟨ρ', (forall_dbList_iff db ρ').mpr h1, h2, h3⟩
 
 /-- Every stored order is good: its spec is valid and the induced relation is
-reflexive and transitive (design T7, checked by `def_order`). -/
+reflexive and transitive (checked by `def_order`). -/
 def StoredGood (s : BoolCheckState) : Prop :=
   ∀ p ∈ s.orders, Sat.PB.Dominance.GoodOrder p.2
 
 /-- While an order is loaded: it is good, its literals fit it and avoid its
 aux variables, and every core model has a database model below it in the
-order that is at least as good under the current objective (`CoreValid`,
-design §3; what the dominance rule needs). -/
+order that is at least as good under the current objective (`CoreValid`;
+what the dominance rule needs). -/
 def OrdInv (s : BoolCheckState) : Prop :=
   ∀ O z, s.ord = some (O, z) → Sat.PB.Dominance.GoodOrder O ∧
     z.length = O.left.length ∧ (∀ l ∈ z, l.var ∉ O.aux) ∧
@@ -3496,7 +3735,7 @@ theorem coreValidDB_erase_derived {O : Sat.PB.Dominance.OrderData}
     intro id c hid hget
     have hnot : id ∉ ids := fun hm => by rw [hnc id hm] at hid; cases hid
     exact hρ id c (HashSet_contains_erase_fold _ _ _ hid hnot)
-      (by rw [HashMap_get?_erase_fold, if_neg hnot]; exact hget))
+      (by rw [HashMap_get?_erase_fold, ite_eq_right hnot]; exact hget))
   exact ⟨ρ', DBSatBy_erase_fold db ids ρ' h1, h2, h3⟩
 
 /-- `load_order`: with every constraint in the core, reflexivity gives
@@ -3549,7 +3788,7 @@ theorem StoredGood_of {s s' : BoolCheckState} (h : s'.orders = s.orders)
 /-- The checker's top-level invariant: `DBOpt` and `BestWitnessed` carry the
 theorems; `CoreImplied` justifies core-only `red` goals; `IdsBelowDb` says
 the id counter is fresh (an insertion never overwrites a core constraint);
-`StoredGood` and `OrdInv` are the order clauses (design §3: every stored
+`StoredGood` and `OrdInv` are the order clauses (every stored
 order is good, and `CoreValid` holds while an order is loaded). -/
 def StateInv (s : BoolCheckState) : Prop :=
   DBOpt s.origConstrs s.objective s.offset s.best s.curObj s.curOffset s.db ∧
@@ -3751,11 +3990,11 @@ theorem processGoalItems_sound
     split at h
     · rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       by_cases hs : strictId gid = true
-      · rw [if_pos hs] at h
+      · rw [ite_eq_left hs] at h
         cases hx : execFn { st with db := insertAll st.db st.nextId strictPrem, nextId := st.nextId + strictPrem.length } steps.toList with
         | none => rw [hx] at h; cases h
         | some fin' =>
@@ -3767,7 +4006,7 @@ theorem processGoalItems_sound
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               refine ih _ _ _ fin proved' contras' h v hv ⟨hp.1, ?_⟩
               intro pv hpv
               rcases List.mem_cons.mp hpv with rfl | hpv
@@ -3778,8 +4017,8 @@ theorem processGoalItems_sound
                 exact contra_unsat c v (by simpa [Constr.isContra] using hcon)
                   (hfin hid c (by rwa [Std.HashMap.get?_eq_getElem?]))
               · exact hp.2 pv hpv
-            · rw [if_neg hcon] at h; cases h
-      · rw [if_neg hs] at h
+            · rw [ite_eq_right hcon] at h; cases h
+      · rw [ite_eq_right hs] at h
         cases hG : goalOf gid with
         | none => rw [hG] at h; cases h
         | some G =>
@@ -3796,7 +4035,7 @@ theorem processGoalItems_sound
               rw [hc] at h
               simp only [] at h
               by_cases hcon : c.isContra = true
-              · rw [if_pos hcon] at h
+              · rw [ite_eq_left hcon] at h
                 refine ih _ _ _ fin proved' contras' h v hv ⟨?_, hp.2⟩
                 intro p hpm
                 rcases List.mem_cons.mp hpm with rfl | hpm
@@ -3809,7 +4048,7 @@ theorem processGoalItems_sound
                   exact contra_unsat c v (by simpa [Constr.isContra] using hcon)
                     (hfin hid c (by rwa [Std.HashMap.get?_eq_getElem?]))
                 · exact hp.1 p hpm
-              · rw [if_neg hcon] at h; cases h
+              · rw [ite_eq_right hcon] at h; cases h
     · split at h
       · rename_i hl
         cases hx : execFn st [item] with
@@ -3904,11 +4143,11 @@ theorem processGoalItems_nextId_le
     split at h
     · rename_i gid steps hid
       by_cases hany : steps.any innerStepForbidden = true
-      · rw [if_pos hany] at h; cases h
-      rw [if_neg hany] at h
+      · rw [ite_eq_left hany] at h; cases h
+      rw [ite_eq_right hany] at h
       have hls := lsteps_of_not_any steps hany
       by_cases hs : strictId gid = true
-      · rw [if_pos hs] at h
+      · rw [ite_eq_left hs] at h
         cases hx : execFn { st with db := insertAll st.db st.nextId strictPrem, nextId := st.nextId + strictPrem.length } steps.toList with
         | none => rw [hx] at h; cases h
         | some fin' =>
@@ -3921,12 +4160,12 @@ theorem processGoalItems_nextId_le
             rw [hc] at h
             simp only [] at h
             by_cases hcon : c.isContra = true
-            · rw [if_pos hcon] at h
+            · rw [ite_eq_left hcon] at h
               have h2 := ih _ _ _ fin proved' contras' h
               simp only [] at h1 h2
               omega
-            · rw [if_neg hcon] at h; cases h
-      · rw [if_neg hs] at h
+            · rw [ite_eq_right hcon] at h; cases h
+      · rw [ite_eq_right hs] at h
         cases hG : goalOf gid with
         | none => rw [hG] at h; cases h
         | some G =>
@@ -3944,11 +4183,11 @@ theorem processGoalItems_nextId_le
               rw [hc] at h
               simp only [] at h
               by_cases hcon : c.isContra = true
-              · rw [if_pos hcon] at h
+              · rw [ite_eq_left hcon] at h
                 have h2 := ih _ _ _ fin proved' contras' h
                 simp only [] at h1 h2
                 omega
-              · rw [if_neg hcon] at h; cases h
+              · rw [ite_eq_right hcon] at h; cases h
     · split at h
       · rename_i hl
         cases hx : execFn st [item] with
@@ -4035,7 +4274,8 @@ theorem provGeqOk_ctx {sp : PBCatcher.ScopeKind → Option (List Constr)}
 theorem domHashCovered_sound (nC : Constr)
     (proved : List (String × Constr × Option PBCatcher.ScopeKind)) (gid : String)
     (G : Constr) (v : Valuation) (h : domHashCovered nC proved gid G = true)
-    (hnC : nC.sat v) (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
+    (hnC : nC.sat v) (hnCnd : (nC.terms.map Prod.snd).Nodup)
+    (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
     G.sat v := by
   unfold domHashCovered at h
   simp only [Bool.or_eq_true] at h
@@ -4044,11 +4284,12 @@ theorem domHashCovered_sound (nC : Constr)
   · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hpr
     simp only [Bool.and_eq_true] at hpc
     exact constrMatchNorm_sat _ _ v hpc.2 (hp p hpm hpc.1.2)
-  · exact impliesSyntactic_sound _ _ v himp hnC
+  · exact impliesSyntactic_sound _ _ v himp hnC hnCnd
 
 theorem domOrderGoalsCovered_sound (nC : Constr)
     (proved : List (String × Constr × Option PBCatcher.ScopeKind)) (v : Valuation)
-    (hnC : nC.sat v) (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
+    (hnC : nC.sat v) (hnCnd : (nC.terms.map Prod.snd).Nodup)
+    (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat v) :
     ∀ (j : Nat) (gs : List Constr), domOrderGoalsCovered nC proved j gs = true →
       ∀ G ∈ gs, G.sat v
   | _, [], _ => by simp
@@ -4056,8 +4297,8 @@ theorem domOrderGoalsCovered_sound (nC : Constr)
     simp only [domOrderGoalsCovered, Bool.and_eq_true] at h
     intro G' hG'
     rcases List.mem_cons.mp hG' with rfl | hG'
-    · exact domHashCovered_sound nC proved _ _ v h.1 hnC hp
-    · exact domOrderGoalsCovered_sound nC proved v hnC hp (j + 1) gs h.2 G' hG'
+    · exact domHashCovered_sound nC proved _ _ v h.1 hnC hnCnd hp
+    · exact domOrderGoalsCovered_sound nC proved v hnC hnCnd hp (j + 1) gs h.2 G' hG'
 
 /-- A covered core goal of a `dom` step holds after applying the witness. -/
 theorem dbGoalCoveredDom_sound (subst : List (Nat × Sat.PB.SubstVal))
@@ -4065,6 +4306,7 @@ theorem dbGoalCoveredDom_sound (subst : List (Nat × Sat.PB.SubstVal))
     (proved : List (String × Constr × Option PBCatcher.ScopeKind)) (D : Constr)
     (w : Valuation) (h : dbGoalCoveredDom subst nC goalDb lookupDb proved D = true)
     (hdb : DBSatBy lookupDb w) (hD : D.sat w) (hnC : nC.sat w)
+    (hnCnd : (nC.terms.map Prod.snd).Nodup)
     (hp : ∀ p ∈ proved, provLeqOk p.2.2 = true → p.2.1.sat w) :
     D.sat (Sat.PB.applyValuation subst w) := by
   unfold dbGoalCoveredDom at h
@@ -4075,7 +4317,8 @@ theorem dbGoalCoveredDom_sound (subst : List (Nat × Sat.PB.SubstVal))
   rcases h with ((((htr | himp) | hnimp) | hmatch) | hin)
   · exact trivialByPair_sat _ w htr
   · exact impliesSyntactic_sound _ _ w himp (normalize_sat D w hD)
-  · exact impliesSyntactic_sound _ _ w hnimp hnC
+      (normalizeConstr_nodup D)
+  · exact impliesSyntactic_sound _ _ w hnimp hnC hnCnd
   · obtain ⟨p, hpm, hpc⟩ := List.any_eq_true.mp hmatch
     simp only [Bool.and_eq_true] at hpc
     exact constrMatchNorm_sat _ _ w hpc.2 (hp p hpm hpc.1.1)
@@ -4172,8 +4415,8 @@ theorem objGoalRaw_auxFree {A : List Nat} {subst : List (Nat × Sat.PB.SubstVal)
   · exact hobj x hx
   · exact hs x hx
 
-/-- Soundness of the dominance check (`checkDominance`, design T3 with the
-bridges T7): with the loaded order good, its literals fitting it, the aux
+/-- Soundness of the dominance check (`checkDominance`;
+`Sat.PB.Dominance.coreValid_dom` with the order lemmas): with the loaded order good, its literals fitting it, the aux
 variables fresh (`domFresh`) and `CoreValid` before the step, `CoreValid`
 holds with `C` (normalized) added to the database. With `qed : cid`, `C` is
 implied by the database; otherwise the checked goals give, for every model
@@ -4286,7 +4529,8 @@ theorem checkDominance_sound
             have hcov := List.all_eq_true.mp hcore (id, D') hmemt
             exact Sat.PB.applySubstConstr_sound subst _ ρ'
               (dbGoalCoveredDom_sound subst _ _ st0.db proved D' ρ' hcov hdbρ
-                (hdb' _ (mem_coreList_dbList hD)) hnC' (hleq ρ' hG hS)))
+                (hdb' _ (mem_coreList_dbList hD)) hnC' (rupNegate_nodup C)
+                (hleq ρ' hG hS)))
           ρ hGρ
         have g1 : ∀ d ∈ coreList st0.db st0.coreIds,
             d.sat (Sat.PB.applyValuation subst ρ) := fun d hd =>
@@ -4296,7 +4540,7 @@ theorem checkDominance_sound
           hgood.wf hgood.vars hgood.isSpec hz hzaux himg hGaux
           (fun ρ' hG hS d hd => by
             have := domOrderGoalsCovered_sound (rupNegate C) proved ρ'
-              (List.forall_mem_cons.mp hG).1 (hleq ρ' hG hS) 1 _ hord
+              (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG hS) 1 _ hord
             exact normalize_sat_rev _ ρ' (this _ (List.mem_map.mpr ⟨d, hd, rfl⟩)))
           ρ hGρ
         -- g3: the strict goal
@@ -4333,7 +4577,7 @@ theorem checkDominance_sound
                 rw [List.mem_singleton] at hmem
                 subst hmem
                 have := domHashCovered_sound _ proved _ _ ρ' hcov
-                  (List.forall_mem_cons.mp hG).1 (hleq ρ' hG hS)
+                  (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG hS)
                 rw [objGoalConstr_eq] at this
                 exact normalize_sat_rev _ ρ' this)
               ρ hGρ _ (List.mem_singleton_self _)
@@ -4472,10 +4716,10 @@ theorem leqProved_sat {proved : List (String × Constr × Option PBCatcher.Scope
   unfold leqProved at hp
   obtain ⟨q, hq, hqe⟩ := List.mem_filterMap.mp hp
   by_cases hk : provLeqOk q.2.2 = true
-  · rw [if_pos hk] at hqe
+  · rw [ite_eq_left hk] at hqe
     cases hqe
     exact h q hq hk
-  · rw [if_neg hk] at hqe; cases hqe
+  · rw [ite_eq_right hk] at hqe; cases hqe
 
 theorem mem_dbList_of_get? {db : Std.HashMap Nat Constr} {id : Nat} {c : Constr}
     (h : db.get? id = some c) : c ∈ dbList db := by
@@ -4525,8 +4769,8 @@ theorem checkRedOrder_qed_implied
           (hfin cid c (by rwa [Std.HashMap.get?_eq_getElem?]))
       · simp [hc, hcon] at h
 
-/-- Soundness of the redundance check under a loaded order (`checkRedOrder`,
-design T4/T5 with the bridges T7): for every model `w` of the subproof
+/-- Soundness of the redundance check under a loaded order (`checkRedOrder`;
+`Sat.PB.Dominance.coreValid_red` and `coreValid_delc` with the order lemmas): for every model `w` of the subproof
 database that falsifies `C`, `w∘ω` satisfies `C` and `goalDb`, the objective
 does not grow, and `w∘ω ⪯ w` in the loaded order. Goals proved in `scope leq`
 are transferred to `w` by `specElim_leq` (the aux variables are fresh then);
@@ -4659,7 +4903,7 @@ theorem checkRedOrder_sound
             rw [List.mem_singleton] at hmem
             subst hmem
             have hg1 := domHashCovered_sound _ proved _ _ ρ' h1 (List.forall_mem_cons.mp hG).1
-              (hleq ρ' hG hS)
+              (rupNegate_nodup C) (hleq ρ' hG hS)
             exact Sat.PB.applySubstConstr_sound subst _ ρ'
               (normalize_sat C _ (substGoal_sat subst C ρ' hg1)))
           _ (List.mem_singleton_self _)
@@ -4682,7 +4926,7 @@ theorem checkRedOrder_sound
               exact Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmemt
             exact Sat.PB.applySubstConstr_sound subst _ ρ'
               (dbGoalCovered_sound subst _ lookupDb (leqProved proved) D' ρ' hcov
-                (hlook ρ' hdbρ) (hgoal ρ' hdbρ id D' hget) hnC'
+                (hlook ρ' hdbρ) (hgoal ρ' hdbρ id D' hget) hnC' (rupNegate_nodup C)
                 (leqProved_sat (hleq ρ' hG hS))))
         intro id D hget
         exact Sat.PB.applySubstConstr_sat_rev subst D w
@@ -4704,7 +4948,7 @@ theorem checkRedOrder_sound
               rw [List.mem_singleton] at hmem
               subst hmem
               have := domHashCovered_sound _ proved _ _ ρ' hcov
-                (List.forall_mem_cons.mp hG).1 (hleq ρ' hG hS)
+                (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG hS)
               rw [objGoalConstr_eq] at this
               exact normalize_sat_rev _ ρ' this)
             _ (List.mem_singleton_self _)
@@ -4725,7 +4969,8 @@ theorem checkRedOrder_sound
             hgood.wf hgood.vars hgood.isSpec hz hzaux (fun l _ => himg' l.var) hGaux
             (fun ρ' hG hS d hd => by
               have := domOrderGoalsCovered_sound (rupNegate C) proved ρ'
-                (List.forall_mem_cons.mp hG).1 (hleq ρ' hG (fun _ => hS)) 2 _ hordc
+                (List.forall_mem_cons.mp hG).1 (rupNegate_nodup C) (hleq ρ' hG (fun _ => hS))
+                2 _ hordc
               exact normalize_sat_rev _ ρ' (this _ (List.mem_map.mpr ⟨d, hd, rfl⟩)))
             w hGw
     · cases h
@@ -4854,7 +5099,7 @@ theorem checkRedAny_nextId_le
 
 /-- `CoreValidDB` carries over to a new database whose core models are models
 of the old core, when every model of the old database has a model of the new
-one that is below it in the order and not worse (design T4: the `red` step;
+one that is below it in the order and not worse (the `red` step;
 `Sat.PB.Dominance.coreValid_red`). -/
 theorem coreValidDB_transport {O : Sat.PB.Dominance.OrderData}
     {z : List Sat.PB.Literal} {db db' : Std.HashMap Nat Constr}
@@ -4996,7 +5241,7 @@ core, changes no other field the invariant depends on, and never decreases
 the id counter. Under `strengthening_to_core` its check closes with
 `qed : cid`, so the surviving core implies the erased constraint: a model of
 the new core is a model of the old one. While an order is loaded the
-check keeps `CoreValid` (design T5): a model of the new core falsifying the
+check keeps `CoreValid` (`Sat.PB.Dominance.coreValid_delc`): a model of the new core falsifying the
 erased constraint is mapped by the witness to a model of the old core below
 it, whose database counterpart is below it again. -/
 theorem delcCheckedStep_spec
@@ -5202,7 +5447,7 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
         exact coreImplied_insert_core (IdsBelowDb_fresh hib hfid) (hci hs0)
       · rw [hdb', hnext]
         exact IdsBelowDb_insert hib (Nat.lt_succ_self _) (by omega)
-      · -- `CoreValid` with the new constraint (design T4)
+      · -- `CoreValid` with the new constraint (as in `Sat.PB.Dominance.coreValid_red`)
         apply OrdInv_of hoi hordst hsame.curObj hsame.curOffset
         intro O z hoz hcv
         refine coreValidDB_transport (hoi O z hoz).1.trans ?_ ?_ hcv
@@ -5272,13 +5517,14 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
             simp only [hparse] at hsteps
             by_cases himp : impliesSyntactic (PBCatcher.normalizeConstr S)
                 (PBCatcher.normalizeConstr T0) = true
-            · rw [if_pos himp] at hsteps
+            · rw [ite_eq_left himp] at hsteps
               refine himplied _ ?_ hsteps
               intro v hdb
               exact impliesSyntactic_sound _ _ v himp
                 (normalize_sat S v (hdb pid S
                   (by rwa [Std.HashMap.get?_eq_getElem?])))
-            · rw [if_neg himp] at hsteps; simp at hsteps
+                (normalizeConstr_nodup S)
+            · rw [ite_eq_right himp] at hsteps; simp at hsteps
     | pbc constr innerSteps resultId =>
       by_cases hany : innerSteps.any innerStepForbidden = true
       · simp [hany] at hsteps
@@ -5433,10 +5679,10 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
           have h1 := List.any_eq_true.mpr ⟨id, hm, hid⟩
           rw [hany] at h1; cases h1
         exact hρ id c (HashSet_contains_erase_fold _ _ _ hid hnot)
-          (by rw [HashMap_get?_erase_fold, if_neg hnot]; exact hget)
+          (by rw [HashMap_get?_erase_fold, ite_eq_right hnot]; exact hget)
     | delc ids =>
       by_cases hc : ((state.ord.isSome || state.s2c) && !allCore state) = true
-      · simp only [hc, if_true] at hsteps; simp at hsteps
+      · simp only [hc, ite_true] at hsteps; simp at hsteps
       · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hsteps
         apply ih_rest _ _ hsteps
         have hall : (state.ord.isSome || state.s2c) = true → allCore state = true := by
@@ -5471,7 +5717,7 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
           Sat.PB.Dominance.leq_refl hgo.refl hz ρ, Int.le_refl _⟩
     | core ids =>
       by_cases hc : ids.all state.db.contains = true
-      · simp only [hc, if_true] at hsteps
+      · simp only [hc, ite_true] at hsteps
         apply ih_rest _ _ hsteps
         exact ⟨hinv.1, hinv.2.1, fun hs ρ hρ => hci hs ρ (CoreSatBy_mono
           (fun id hid => HashSet_contains_insert_fold _ _ _ (Or.inl hid)) hρ),
@@ -5722,14 +5968,16 @@ theorem checkProof_sound (constrs : Array Constr) (numVars : Nat)
     (h : checkProofBool constrs numVars objective names proofStr = true) :
     formulaUnsat constrs := by
   unfold checkProofBool at h
-  match hparse : PBCatcher.parseVeriPBProofWith
+  match hinit : PBCatcher.parseInit
       (PBCatcher.VarTable.ofList names numVars) proofStr with
-  | .error _ => simp [hparse] at h
+  | .error _ => simp [hinit] at h
+  | .ok init =>
+  match hparse : PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
+  | .error _ => simp [hinit, hparse] at h
   | .ok proofData =>
-    simp only [hparse] at h
-    match hexec : execStepsFuel (pbcDepth proofData.steps.toList + 1)
-        (BoolCheckState.fromConstrs constrs (max numVars proofData.numVars)
-          objective)
+    simp only [hinit, hparse] at h
+    match hexec : execStepsFuel (proofStr.utf8ByteSize + 1)
+        (BoolCheckState.fromConstrs constrs init.varBound objective)
         proofData.steps.toList with
     | some finalState =>
       simp only [hexec] at h
@@ -5846,7 +6094,7 @@ theorem StateInv_lower {s : BoolCheckState} (hinv : StateInv s)
   · obtain ⟨w, hw, hle⟩ := hinv.1 v hv himp
     have hDw : D.sat w := hw id D (by rw [Std.HashMap.get?_eq_getElem?]; exact hD)
     have hT := normalize_sat_rev _ w
-      (impliesSyntactic_sound _ _ w himpl (normalize_sat D w hDw))
+      (impliesSyntactic_sound _ _ w himpl (normalize_sat D w hDw) (normalizeConstr_nodup D))
     simp only [lowerBoundConstr, Constr.sat] at hT
     simp only [opbVal, objVal] at hle ⊢
     have := Int.self_le_toNat (l - s.curOffset)
@@ -5925,14 +6173,14 @@ theorem conclusionClaim_sound (s : BoolCheckState) (hinv : StateInv s)
       · cases hb : s.best with
         | none =>
           simp only [conclusionClaim, BoolCheckState.conclCtx, hc, hcon, hb,
-            if_true, Option.some.injEq] at h
+            ite_true, Option.some.injEq] at h
           subst h
           exact formulaUnsat_of_forall (StateInv_unsat hinv hb hc hcon)
         | some b => simp [conclusionClaim, BoolCheckState.conclCtx, hc, hcon, hb] at h
       · simp [conclusionClaim, hc, hcon] at h
   | conclusionSat lits =>
     by_cases hs : satOk s.origConstrs s.objective s.bestWit lits = true
-    · simp only [conclusionClaim, BoolCheckState.conclCtx, hs, if_true,
+    · simp only [conclusionClaim, BoolCheckState.conclCtx, hs, ite_true,
         Option.some.injEq] at h
       subst h
       simp only [Claim.holds, formulaSatisfiable]
@@ -5954,13 +6202,13 @@ theorem conclusionClaim_sound (s : BoolCheckState) (hinv : StateInv s)
         upperBoundOk s.origConstrs s.objective s.offset s.bestWit
           (boundOpt ub) lits) = true
     · simp only [conclusionClaim, BoolCheckState.conclCtx] at h
-      rw [if_pos hok, Option.some.injEq] at h
+      simp only [hok, ↓reduceIte, Option.some.injEq] at h
       subst h
       simp only [Bool.and_eq_true] at hok
       exact ⟨lowerBoundOk_sound hinv _ hint hok.1,
         upperBoundOk_sound _ _ s.offset _ _ lits hinv.2.1 hok.2⟩
     · simp only [conclusionClaim, BoolCheckState.conclCtx] at h
-      rw [if_neg hok] at h
+      simp only [hok, Bool.false_eq_true, ↓reduceIte] at h
       cases h
   | _ => simp [conclusionClaim] at h
 
@@ -5973,14 +6221,16 @@ theorem proofClaim?_sound (constrs : Array Constr) (numVars : Nat)
       some claim) :
     claim.holds constrs objective offset := by
   unfold proofClaim? at h
-  match hparse : PBCatcher.parseVeriPBProofWith
+  match hinit : PBCatcher.parseInit
       (PBCatcher.VarTable.ofList names numVars) proofStr with
-  | .error _ => simp [hparse] at h
+  | .error _ => simp [hinit] at h
+  | .ok init =>
+  match hparse : PBCatcher.runProofParser (proofStr.utf8ByteSize + 1) init with
+  | .error _ => simp [hinit, hparse] at h
   | .ok proofData =>
-    simp only [hparse] at h
-    match hexec : execStepsFuel (pbcDepth proofData.steps.toList + 1)
-        (BoolCheckState.fromConstrs constrs (max numVars proofData.numVars)
-          objective offset)
+    simp only [hinit, hparse] at h
+    match hexec : execStepsFuel (proofStr.utf8ByteSize + 1)
+        (BoolCheckState.fromConstrs constrs init.varBound objective offset)
         proofData.steps.toList with
     | some s =>
       simp only [hexec] at h
@@ -5993,11 +6243,11 @@ theorem proofClaim?_sound (constrs : Array Constr) (numVars : Nat)
       | some (o, step) =>
         simp only [hlast] at h
         by_cases ho : outputClaimOk s.conclCtx o = true
-        · rw [if_pos ho] at h
+        · rw [ite_eq_left ho] at h
           rw [← hF'] at h
           rw [← hF', ← hO', ← hOff']
           exact conclusionClaim_sound s hinv step claim h
-        · rw [if_neg ho] at h
+        · rw [ite_eq_right ho] at h
           cases h
       | none => simp [hlast] at h
     | none => simp [hexec] at h
@@ -6014,12 +6264,63 @@ theorem checkProofClaim_sound (constrs : Array Constr) (numVars : Nat)
   proofClaim?_sound constrs numVars objective offset names proofStr claim
     (of_decide_eq_true h)
 
-/-! ## Decidable instance for native_decide -/
+/-! ## Entry points on the OPB text
 
-instance (constrs : Array Constr) (numVars : Nat) (objective : Objective)
-    (names : List (String × Nat)) (proofStr : String) :
-    Decidable (checkProofBool constrs numVars objective names proofStr = true) :=
-  inferInstance
+`veripb_reflect` states its theorems about the OPB text with the predicates
+of `PBCatcher/OPBSpecCore.lean`. Its native evaluation runs one of the two
+functions below, which parse the text with `parseOPBNamed` and run the fast
+checker on the result; their soundness theorems are in the non-precompiled
+module `PBCatcher/ReflectText.lean` (they need the refinement proofs). -/
+
+/-- A statement about an OPB text, as `veripb_reflect` produces it, with the
+bounds in the orientation of the file's objective: `minBounds lb ub` is
+`OPBMinBounds`, `maxBounds lb ub` is `OPBMaxBounds`. -/
+inductive TextClaim where
+  | unsat
+  | sat
+  | minBounds (lb ub : Option Int)
+  | maxBounds (lb ub : Option Int)
+  deriving DecidableEq, Repr
+
+/-- The checker claim about the parsed instance `I` that gives the text
+claim: the bounds of a `max:` file turned into bounds on the normalized
+objective `-f` (lower bound `-ub`, upper bound `-lb`); `none` if the file has
+no objective or one of the other sense. -/
+def TextClaim.toClaim (I : PBCatcher.OPBInstance) : TextClaim → Option Claim
+  | .unsat => some .unsat
+  | .sat => some .sat
+  | .minBounds lb ub =>
+    match I.objective with
+    | some o => if o.fromMax then none else some (.bounds lb ub)
+    | none => none
+  | .maxBounds lb ub =>
+    match I.objective with
+    | some o => if o.fromMax then some (.bounds (ub.map (- ·)) (lb.map (- ·))) else none
+    | none => none
+
+namespace Fast
+
+/-- UNSAT on the texts: `parseOPBNamed opb`, then `checkProofBoolFast` on the
+instance (objective terms and name table as `veripb_reflect_array` passes
+them). `false` if the OPB text does not parse. -/
+def checkOPBBoolFast (opb proof : String) : Bool :=
+  match PBCatcher.parseOPBNamed opb with
+  | .ok I => checkProofBoolFast I.constrs I.numVars I.objTerms I.names proof
+  | .error _ => false
+
+/-- A text claim on the texts: `parseOPBNamed opb`, then
+`checkProofClaimBoolFast` on the instance with the checker claim of
+`TextClaim.toClaim`. `false` if the OPB text does not parse or the claim does
+not fit its objective. -/
+def checkOPBClaimBoolFast (opb proof : String) (c : TextClaim) : Bool :=
+  match PBCatcher.parseOPBNamed opb with
+  | .ok I =>
+    match c.toClaim I with
+    | some k => checkProofClaimBoolFast I.constrs I.numVars I.objTerms I.objOffset I.names proof k
+    | none => false
+  | .error _ => false
+
+end Fast
 
 /-! ## Elaboration command using reflection -/
 
@@ -6074,86 +6375,21 @@ def mkNamesExpr (names : List (String × Nat)) : MetaM Expr := do
     mkApp4 (mkConst ``Prod.mk [.zero, .zero]) (mkConst ``String)
       (mkConst ``Nat) (mkStrLit s) (mkRawNatLit i))
 
-/-- `mkFormulaUnsatProof`, returning `none` if the checker rejects the
-proof. -/
-def mkFormulaUnsatProof? (tacName : Name) (constrsExpr numVarsExpr : Expr)
-    (proofStr : String) (ref? : Option Syntax) (objExpr : Expr)
-    (names : List (String × Nat)) : MetaM (Option Expr) := do
-  let constrsExpr ← instantiateMVars constrsExpr
-  let numVarsExpr ← instantiateMVars numVarsExpr
-  let objExpr ← instantiateMVars objExpr
-  let namesExpr ← if names.isEmpty then pure emptyNamesExpr
-    else mkNamesExpr names
-  let proofStrExpr := mkStrLit proofStr
-  let checkBoolExpr := mkApp5 (mkConst ``checkProofBool)
-    constrsExpr numVarsExpr objExpr namesExpr proofStrExpr
-  match ← Lean.Meta.nativeEqTrue tacName checkBoolExpr (axiomDeclRange? := ref?) with
-  | .success hEqTrue =>
-    return some <| mkApp6 (mkConst ``checkProof_sound)
-      constrsExpr numVarsExpr objExpr namesExpr proofStrExpr hEqTrue
-  | .notTrue => return none
-
-/-- Build a proof of `formulaUnsat constrs` from a VeriPB kernel proof.
-
-`constrsExpr : Array Constr`, `numVarsExpr : Nat` and `objExpr : Objective`
-must be closed terms (no free variables or metavariables); `objExpr`
-defaults to the empty objective. `names` are the formula's variables not
-written `x<N>` with their indices (`PBCatcher.OPBInstance.names`, default
-`[]`). The proof text is checked by native
-evaluation of `checkProofBool` through `Lean.Meta.nativeEqTrue`, which
-records a per-use axiom
-`checkProofBool constrs numVars obj names proofStr = true`
-(the same mechanism as `native_decide`); the result is
-`checkProof_sound constrs numVars obj names proofStr ax : formulaUnsat constrs`.
-An UNSAT conclusion is accepted only if the proof logs no solution.
-
-Downstream tools that produce their own `formulaUnsat` theorems (for
-example from an encoding function) should call this instead of building the
-bridge term by hand. `tacName` labels the axiom; `ref?` sets its declaration
-range for `#print axioms`-style tooling. -/
-def mkFormulaUnsatProof (tacName : Name) (constrsExpr numVarsExpr : Expr)
-    (proofStr : String) (ref? : Option Syntax := none)
-    (objExpr : Expr := emptyObjectiveExpr)
-    (names : List (String × Nat) := []) : MetaM Expr := do
-  match ← mkFormulaUnsatProof? tacName constrsExpr numVarsExpr proofStr ref?
-      objExpr names with
-  | some proof => return proof
-  | none => throwError "VeriPB reflection checker rejected the proof"
-
 /-- `Expr` of a claim. -/
-private def mkClaimExpr : Claim → Expr
+protected def mkClaimExpr : Claim → Expr
   | .unsat => mkConst ``Claim.unsat
   | .sat => mkConst ``Claim.sat
   | .bounds lb ub => mkApp2 (mkConst ``Claim.bounds) (toExpr lb) (toExpr ub)
 
 /-- Statement of a claim: `Claim.holds` unfolded one step. -/
-private def claimTypeExpr (constrsExpr objExpr offsetExpr : Expr) : Claim → Expr
+protected def claimTypeExpr (constrsExpr objExpr offsetExpr : Expr) : Claim → Expr
   | .unsat => mkApp (mkConst ``formulaUnsat) constrsExpr
   | .sat => mkApp (mkConst ``formulaSatisfiable) constrsExpr
   | .bounds lb ub => mkAppN (mkConst ``formulaBounds)
       #[constrsExpr, objExpr, offsetExpr, toExpr lb, toExpr ub]
 
-/-- Build a proof of `claim.holds constrs obj offset` from a VeriPB kernel
-proof, by native evaluation of `checkProofClaimBool` (per-use axiom, as in
-`mkFormulaUnsatProof`). The arguments must be closed terms. -/
-def mkClaimProof (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : Expr)
-    (proofStr : String) (claim : Claim) (ref? : Option Syntax := none)
-    (names : List (String × Nat) := []) : MetaM Expr := do
-  let constrsExpr ← instantiateMVars constrsExpr
-  let numVarsExpr ← instantiateMVars numVarsExpr
-  let objExpr ← instantiateMVars objExpr
-  let offsetExpr ← instantiateMVars offsetExpr
-  let namesExpr ← if names.isEmpty then pure emptyNamesExpr
-    else mkNamesExpr names
-  let args := #[constrsExpr, numVarsExpr, objExpr, offsetExpr, namesExpr,
-    mkStrLit proofStr, mkClaimExpr claim]
-  let checkBoolExpr := mkAppN (mkConst ``checkProofClaimBool) args
-  match ← Lean.Meta.nativeEqTrue tacName checkBoolExpr (axiomDeclRange? := ref?) with
-  | .success hEqTrue => return mkAppN (mkConst ``checkProofClaim_sound) (args.push hEqTrue)
-  | .notTrue => throwError "VeriPB reflection checker rejected the proof"
-
 /-- The last `conclusion` line of a proof text is `conclusion UNSAT`. -/
-private def lastConclusionIsUnsat (proofStr : String) : Bool :=
+protected def lastConclusionIsUnsat (proofStr : String) : Bool :=
   let ls := (proofStr.splitOn "\n").filterMap fun l =>
     let t := l.trimAscii.toString
     if t.startsWith "conclusion" then some t else none
@@ -6162,14 +6398,14 @@ private def lastConclusionIsUnsat (proofStr : String) : Bool :=
   | none => false
 
 /-- Human-readable form of a bound. -/
-private def showBound : Option Int → String
+protected def showBound : Option Int → String
   | none => "INF"
   | some v => toString v
 
 /-- A note for an `output` claim other than `NONE` in the proof text: the
 claim about the output formula is not certified (the theorem is the
 conclusion's; `outputClaimOk` checks the bound side only). -/
-private def outputClaimNote (proofStr : String) : String :=
+protected def outputClaimNote (proofStr : String) : String :=
   let ls := (proofStr.splitOn "\n").filterMap fun l =>
     let t := l.trimAscii.toString
     if t.startsWith "output" then some t else none
@@ -6179,75 +6415,5 @@ private def outputClaimNote (proofStr : String) : String :=
     if r.startsWith "NONE" then "" else
       s!" [output claim {((r.splitOn ";").headD r).trimAscii.toString} not certified]"
   | none => ""
-
-/-- `veripb_reflect name "file.opb" "proof.pbp"` checks a VeriPB kernel proof
-by reflection (native evaluation of the checker, `nativeEqTrue`: one per-use
-axiom `_native.veripb_reflect.ax_*`, as `native_decide`; see
-`mkFormulaUnsatProof`) and registers a theorem matching the proof's conclusion (which
-must close the proof: `output ... ; conclusion ... ; end pseudo-Boolean
-proof ;`; an output claim `output DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL
-FILE` is accepted when its bound-side preconditions hold, `outputClaimOk`,
-but is not certified: the theorem is the conclusion's):
-* `conclusion UNSAT : id` (no logged solution): `name : formulaUnsat F`;
-* `conclusion SAT [: lits]`: `name : formulaSatisfiable F`;
-* `conclusion BOUNDS lb : id ub [: lits]`:
-  `name : formulaBounds F obj offset lb ub` (`INF` is `none`).
-The objective in the statement is the normalized min-form `objVal obj v +
-offset` (normalized nonnegative terms `obj`, constant `offset`). For
-`max: f` the parser negates the objective, so the statement is about `−f`:
-`lb` gives `f ≤ −lb` for every solution and `ub` gives a solution with
-`f ≥ −ub`. -/
-elab "veripb_reflect " n:ident
-    ppSpace opbFile:str ppSpace proofFile:str : command => do
-  let name := (← getCurrNamespace) ++ n.getId
-  let opbPath := opbFile.getString
-  let proofPath := proofFile.getString
-  liftTermElabM do
-    let opbStr ← IO.FS.readFile (System.FilePath.mk opbPath)
-    let proofStr ← IO.FS.readFile (System.FilePath.mk proofPath)
-    let inst ← match PBCatcher.parseOPBNamed opbStr with
-      | .ok r => pure r
-      | .error e => throwError "OPB parse error: {e}"
-    let (objective, offset, fromMax) : Objective × Int × Bool :=
-      match inst.objective with
-      | some o => (o.terms, o.offset, o.fromMax)
-      | none => ([], 0, false)
-    let constrsExpr ← mkConstrArrayExpr inst.constrs
-    let numVarsExpr := mkRawNatLit inst.numVars
-    let objExpr ← mkObjectiveExpr objective
-    let offsetExpr := toExpr offset
-    let register (type value : Expr) (what : String) : TermElabM Unit := do
-      addAndCompile <| Declaration.thmDecl {
-        name
-        levelParams := []
-        type := type
-        value := value
-      }
-      Lean.logInfo m!"Registered {name} : {what} (checked via reflection)"
-    let maxNote := (if fromMax then
-      " [max: objective, bounds on its negation]" else "") ++
-      outputClaimNote proofStr
-    -- UNSAT without solution logging: the established `checkProofBool` path
-    if lastConclusionIsUnsat proofStr then
-      if let some proof ← mkFormulaUnsatProof? `veripb_reflect
-          constrsExpr numVarsExpr proofStr (some (← getRef)) objExpr inst.names then
-        register (mkApp (mkConst ``formulaUnsat) constrsExpr) proof
-          ("formulaUnsat" ++ outputClaimNote proofStr)
-        return
-      -- rejected: `proofClaim?` below rejects it too (`hasUnsatConclusion`
-      -- and the `.unsat` claim use the same footer rule; they can only
-      -- differ if the text scan and the parser disagree on the conclusion)
-    match proofClaim? inst.constrs inst.numVars objective offset inst.names
-        proofStr with
-    | none => throwError "VeriPB reflection checker rejected the proof"
-    | some claim =>
-      let proof ← mkClaimProof `veripb_reflect constrsExpr numVarsExpr objExpr
-        offsetExpr proofStr claim (ref? := some (← getRef)) (names := inst.names)
-      let what := match claim with
-        | .unsat => "formulaUnsat" ++ outputClaimNote proofStr
-        | .sat => "formulaSatisfiable" ++ outputClaimNote proofStr
-        | .bounds lb ub =>
-          s!"formulaBounds, {showBound lb} ≤ objective ≤ {showBound ub}{maxNote}"
-      register (claimTypeExpr constrsExpr objExpr offsetExpr claim) proof what
 
 end PBCatcher.Reflect

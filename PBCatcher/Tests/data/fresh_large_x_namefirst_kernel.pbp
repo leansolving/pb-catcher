@@ -1,0 +1,10 @@
+pseudo-Boolean proof version 3.0
+f 2 ;
+red 1 ext >= 1 : ext -> 1 : subproof
+qed ;
+red 1 x51 >= 1 : x51 -> 1 : subproof
+qed ;
+pol 1 2 + ;
+output NONE ;
+conclusion UNSAT : 7 ;
+end pseudo-Boolean proof ;
