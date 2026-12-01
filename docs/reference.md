@@ -1,6 +1,6 @@
 # pb-catcher reference
 
-This file contains the architecture of pb-catcher, the supported VeriPB rules, the known differences to VeriPB 3 and CakePB, and the trust base. Its commands and terms are introduced in the [README](../README.md).
+This file contains the architecture of pb-catcher, the supported VeriPB rules, the known differences from VeriPB 3 and CakePB, and the trust base. Its commands and terms are introduced in the [README](../README.md).
 
 ## Architecture
 
@@ -54,16 +54,16 @@ The trusted components and the guarantees of the CI checks are listed under [Tru
 - `f` (formula size)
 - `output NONE` and `output DERIVABLE/EQUISATISFIABLE/EQUIOPTIMAL FILE`
 - `conclusion UNSAT/SAT/BOUNDS`. The checker rejects `conclusion UNSAT` after a logged solution, as VeriPB and CakePB do. It also checks the steps of a certificate with `conclusion NONE`, but no theorem follows from such a certificate (see [Usage](../README.md#usage)).
-- `def_order` (spec, transitivity and reflexivity proofs checked, with the conditions listed under the [known differences](#known-differences-to-veripb-3-and-cakepb))
+- `def_order` (spec, transitivity and reflexivity proofs checked, with the conditions listed under the [known differences](#known-differences-from-veripb-3-and-cakepb))
 - `load_order`
-- `dom` (dominance-based strengthening under a loaded order, with `scope leq`/`scope geq` blocks and the conditions listed under the [known differences](#known-differences-to-veripb-3-and-cakepb))
+- `dom` (dominance-based strengthening under a loaded order, with `scope leq`/`scope geq` blocks and the conditions listed under the [known differences](#known-differences-from-veripb-3-and-cakepb))
 - `red`, checked `delc` and `obju` while an order is loaded (`red` and checked `delc` with the conditions listed under the known differences)
 
 `output ... IMPLICIT/PERMUTATION/CONSTRAINTS` is parsed but rejected by the checker.
 
-## Known differences to VeriPB 3 and CakePB
+## Known differences from VeriPB 3 and CakePB
 
-pb-catcher has the following known differences to VeriPB 3 and CakePB in checking certificates. The OPB dialect is described under "Input and limits" in [Usage](../README.md#usage), and the rules that pb-catcher supports under [Supported VeriPB rules](#supported-veripb-rules). VeriPB and CakePB are called the reference checkers below. The verdicts are those of VeriPB 3.0.2, unless an item names another version, and of CakePB at commit `438b8f8`.
+pb-catcher has the following known differences from VeriPB 3 and CakePB in checking certificates. The OPB dialect is described under "Input and limits" in [Usage](../README.md#usage), and the rules that pb-catcher supports under [Supported VeriPB rules](#supported-veripb-rules). VeriPB and CakePB are called the reference checkers below. The verdicts are those of VeriPB 3.0.2, unless an item names another version, and of CakePB at commit `438b8f8`.
 
 **pb-catcher follows CakePB where VeriPB accepts**
 
