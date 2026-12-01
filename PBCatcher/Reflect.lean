@@ -281,7 +281,7 @@ def processScopedItems
           proved' contras'
 
 /-- Redundance check of `C` with witness `subst` under the loaded order
-`(O, z)` (CakePB `check_red` with an order, design §5): the aux variables of
+`(O, z)` (CakePB `check_red` with an order): the aux variables of
 the order must be fresh for `freshDb` (the whole database before the step,
 for checked deletion without the deleted id), `C`, the current objective
 and the image of `ω` (`domFresh`) when the subproof has a `scope` block or
@@ -385,7 +385,7 @@ only them; with a loaded order also the order goals, `checkRedAny`, and the
 aux freshness over the whole remaining database). Without an order and
 without `strengthening_to_core` the check is for parity with VeriPB/CakePB:
 erasing a constraint preserves `DBOpt` on its own; with an order it keeps
-`CoreValid` (design T5). Under
+`CoreValid` (`Sat.PB.Dominance.coreValid_delc`). Under
 `strengthening_to_core` the closing `qed : cid` makes the check an
 implication proof (the surviving core implies `D`), which keeps the
 invariant clause `CoreImplied` (`checkRedAny_qed_implied`). -/
@@ -449,7 +449,7 @@ def objuStep
       else none
 
 /-- Dominance check of `C` with witness `subst` under the loaded order
-`(O, z)` (CakePB `Dom`, design §5): `¬C` (normalized, `rupNegate`) is added
+`(O, z)` (CakePB `Dom`): `¬C` (normalized, `rupNegate`) is added
 at `st0.nextId`, the subproof items run (`processScopedItems`), and then
 either the closing hint `qed : cid` names a contradictory constraint of the
 top-level subproof database (every goal is discharged), or the order goals
@@ -806,7 +806,7 @@ def execStepsFuel (fuel : Nat) (state : BoolCheckState)
           nextId := state.nextId + 1
           best := updBest state.best v
           coreIds := state.coreIds.insert state.nextId }
-      -- objective statements (P2b): `eobj` checks, `obju` changes the
+      -- objective statements: `eobj` checks, `obju` changes the
       -- current objective after a core-only subproof
       | .eobj pobj =>
         if eobjOk state.hasObj state.curObj state.curOffset pobj then some state
@@ -3620,7 +3620,7 @@ def BestWitnessed (F : Array Constr) (obj : Objective) (offset : Int)
   ∀ b, bestWit = some b → ∃ ρ, FormulaSat F ρ ∧ opbVal obj offset ρ = b
 
 /-- While `strengthening_to_core` is on, every model of the core satisfies
-the whole database (design D3): the derived constraints are implied by the
+the whole database: the derived constraints are implied by the
 core. This is what lets `red` database goals range over the core only. -/
 def CoreImplied (s : BoolCheckState) : Prop :=
   s.s2c = true → ∀ ρ, CoreSatBy s.db s.coreIds ρ → DBSatBy s.db ρ
@@ -3673,14 +3673,14 @@ theorem coreValid_iff_DB {O : Sat.PB.Dominance.OrderData} {z : List Sat.PB.Liter
     exact ⟨ρ', (forall_dbList_iff db ρ').mpr h1, h2, h3⟩
 
 /-- Every stored order is good: its spec is valid and the induced relation is
-reflexive and transitive (design T7, checked by `def_order`). -/
+reflexive and transitive (checked by `def_order`). -/
 def StoredGood (s : BoolCheckState) : Prop :=
   ∀ p ∈ s.orders, Sat.PB.Dominance.GoodOrder p.2
 
 /-- While an order is loaded: it is good, its literals fit it and avoid its
 aux variables, and every core model has a database model below it in the
-order that is at least as good under the current objective (`CoreValid`,
-design §3; what the dominance rule needs). -/
+order that is at least as good under the current objective (`CoreValid`;
+what the dominance rule needs). -/
 def OrdInv (s : BoolCheckState) : Prop :=
   ∀ O z, s.ord = some (O, z) → Sat.PB.Dominance.GoodOrder O ∧
     z.length = O.left.length ∧ (∀ l ∈ z, l.var ∉ O.aux) ∧
@@ -3788,7 +3788,7 @@ theorem StoredGood_of {s s' : BoolCheckState} (h : s'.orders = s.orders)
 /-- The checker's top-level invariant: `DBOpt` and `BestWitnessed` carry the
 theorems; `CoreImplied` justifies core-only `red` goals; `IdsBelowDb` says
 the id counter is fresh (an insertion never overwrites a core constraint);
-`StoredGood` and `OrdInv` are the order clauses (design §3: every stored
+`StoredGood` and `OrdInv` are the order clauses (every stored
 order is good, and `CoreValid` holds while an order is loaded). -/
 def StateInv (s : BoolCheckState) : Prop :=
   DBOpt s.origConstrs s.objective s.offset s.best s.curObj s.curOffset s.db ∧
@@ -4415,8 +4415,8 @@ theorem objGoalRaw_auxFree {A : List Nat} {subst : List (Nat × Sat.PB.SubstVal)
   · exact hobj x hx
   · exact hs x hx
 
-/-- Soundness of the dominance check (`checkDominance`, design T3 with the
-bridges T7): with the loaded order good, its literals fitting it, the aux
+/-- Soundness of the dominance check (`checkDominance`;
+`Sat.PB.Dominance.coreValid_dom` with the order lemmas): with the loaded order good, its literals fitting it, the aux
 variables fresh (`domFresh`) and `CoreValid` before the step, `CoreValid`
 holds with `C` (normalized) added to the database. With `qed : cid`, `C` is
 implied by the database; otherwise the checked goals give, for every model
@@ -4769,8 +4769,8 @@ theorem checkRedOrder_qed_implied
           (hfin cid c (by rwa [Std.HashMap.get?_eq_getElem?]))
       · simp [hc, hcon] at h
 
-/-- Soundness of the redundance check under a loaded order (`checkRedOrder`,
-design T4/T5 with the bridges T7): for every model `w` of the subproof
+/-- Soundness of the redundance check under a loaded order (`checkRedOrder`;
+`Sat.PB.Dominance.coreValid_red` and `coreValid_delc` with the order lemmas): for every model `w` of the subproof
 database that falsifies `C`, `w∘ω` satisfies `C` and `goalDb`, the objective
 does not grow, and `w∘ω ⪯ w` in the loaded order. Goals proved in `scope leq`
 are transferred to `w` by `specElim_leq` (the aux variables are fresh then);
@@ -5099,7 +5099,7 @@ theorem checkRedAny_nextId_le
 
 /-- `CoreValidDB` carries over to a new database whose core models are models
 of the old core, when every model of the old database has a model of the new
-one that is below it in the order and not worse (design T4: the `red` step;
+one that is below it in the order and not worse (the `red` step;
 `Sat.PB.Dominance.coreValid_red`). -/
 theorem coreValidDB_transport {O : Sat.PB.Dominance.OrderData}
     {z : List Sat.PB.Literal} {db db' : Std.HashMap Nat Constr}
@@ -5241,7 +5241,7 @@ core, changes no other field the invariant depends on, and never decreases
 the id counter. Under `strengthening_to_core` its check closes with
 `qed : cid`, so the surviving core implies the erased constraint: a model of
 the new core is a model of the old one. While an order is loaded the
-check keeps `CoreValid` (design T5): a model of the new core falsifying the
+check keeps `CoreValid` (`Sat.PB.Dominance.coreValid_delc`): a model of the new core falsifying the
 erased constraint is mapped by the witness to a model of the old core below
 it, whose database counterpart is below it again. -/
 theorem delcCheckedStep_spec
@@ -5447,7 +5447,7 @@ theorem execStepsFuel_inv_preserve_fields : ∀ (fuel : Nat)
         exact coreImplied_insert_core (IdsBelowDb_fresh hib hfid) (hci hs0)
       · rw [hdb', hnext]
         exact IdsBelowDb_insert hib (Nat.lt_succ_self _) (by omega)
-      · -- `CoreValid` with the new constraint (design T4)
+      · -- `CoreValid` with the new constraint (as in `Sat.PB.Dominance.coreValid_red`)
         apply OrdInv_of hoi hordst hsame.curObj hsame.curOffset
         intro O z hoz hcv
         refine coreValidDB_transport (hoi O z hoz).1.trans ?_ ?_ hcv

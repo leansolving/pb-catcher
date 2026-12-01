@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-"""Generate OPB optimization instances for the P2b showcase theorems.
+"""Generate OPB optimization instances for the showcase theorems.
 
 All objectives are written as `min:` (RoundingSat and cake_pb reject `max:`);
 a maximization is written as `min:` with negated coefficients.

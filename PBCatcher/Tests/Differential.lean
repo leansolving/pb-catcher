@@ -307,11 +307,11 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
     (v ++ "solution_logging_improving_optimal_optional_value.opb")
     (v ++ "solution_logging_improving_optimal_optional_value_kernel.pbp")
     (some (.bounds (some (-2)) (some (-2))))
-  -- `obji` (P2b): the bound comes from the asserted value, the witness from
+  -- `obji`: the bound comes from the asserted value, the witness from
   -- the conclusion solution
   runExpect "objective_improving" (v ++ "objective_improving.opb")
     (v ++ "objective_improving_kernel.pbp") (some (.bounds (some (-2)) (some (-2))))
-  -- `obju`/`eobj` (P2b): objective updates with core-only subproofs
+  -- `obju`/`eobj`: objective updates with core-only subproofs
   for n in ["objective_update_subproof", "objective_update_diff_check",
       "objective_update_diff", "conclusion_BOUNDS_objective_change"] do
     runExpect n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
@@ -362,7 +362,8 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   for n in ["dominance_simple_order", "dominance_with_aux_vars",
       "redundance_non_touching_order", "dominance_load_order_literal"] do
     runOne n (v ++ n ++ ".opb") (v ++ n ++ "_kernel.pbp")
-  -- Hand-written tests for the T3 statements (Tests/data/t3). Every accepted
+  -- Hand-written tests for `ia`, `red`, `core`, `deld`/`delc` and
+  -- `strengthening_to_core` (Tests/data/t3). Every accepted
   -- proof is accepted by VeriPB 3.0.1 and CakePB (core_range: VeriPB only,
   -- CakePB cannot parse `core range`; delc_s2c_wit: CakePB only, VeriPB
   -- rejects it); every rejected one is rejected by CakePB, and by VeriPB
@@ -387,7 +388,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       ("base4", "delc_derived", 2),           -- checked delc of a derived constraint
       ("base4", "delc_twoids", 1),            -- two ids with a subproof
       ("base4", "deld_core", 1),              -- deld of a core constraint
-      ("base4", "delc_s2c_noqed", 2),         -- s2c without qed : id (VeriPB accepts, F4)
+      ("base4", "delc_s2c_noqed", 2),         -- s2c without qed : id (VeriPB accepts, CakePB requires qed : id)
       ("base3", "red_goal_bad", 1),           -- proofgoal derives no contradiction
       ("base3", "red_goal_nohint", 1),        -- proofgoal without qed : id (VeriPB accepts)
       ("obj2", "obj_bad", 1),                 -- objective goal neither implied nor proved
@@ -411,7 +412,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- over the core only while it is on; the "goal already in the database"
   -- lookup sees the whole database (CakePB `check_red`). Verdicts of VeriPB
   -- 3.0.1 / CakePB in the comments; every proof is accepted by VeriPB (it
-  -- autoproves missing goals and, F1, does not move constraints to the core).
+  -- autoproves missing goals and does not move constraints to the core).
   let sc := d ++ "s2c/"
   for (o, n) in [("s2c4", "s2c_skip_derived"),  -- derived pol skipped, red result's goal proved
       ("s2c4", "s2c_moved_goal"),               -- red result derived before `on`, its goal proved
@@ -574,7 +575,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- (sound: it is the input constraint 6).
   runOne "polcut_clamp" (pc ++ "polcut.opb") (pc ++ "polcut_clamp.pbp")
   -- Conclusions SAT and BOUNDS, solution values and the objective offset
-  -- (Tests/data/concl, P2a). The expected claim is PBLean's verdict; every
+  -- (Tests/data/concl). The expected claim is PBLean's verdict; every
   -- verdict agrees with CakePB (cake_pb, CakeML master 2026-10-21), and with
   -- VeriPB 3.0.1 except where noted.
   let cd := d ++ "concl/"
@@ -672,11 +673,11 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   runExpect "php21_obj_unsat" (d ++ "php21_obj.opb") (d ++ "php21_kernel.pbp")
     (some Claim.unsat)
 
--- interactions of the dominance statements (Tests/data/inter, design §7 B4).
+-- interactions of the dominance statements (Tests/data/inter).
 -- Verdicts of VeriPB 3.0.1 / CakePB
 -- in the comments; PBLean agrees with CakePB everywhere except c1_red and
--- c1_dom (PARITY C1, accept side) and goalid_01_dom, goalid_02_red,
--- goalid_03_obj (PARITY B3, reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
+-- c1_dom (accept side) and goalid_01_dom, goalid_02_red,
+-- goalid_03_obj (reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   let it := "PBCatcher/Tests/data/inter/"
@@ -701,11 +702,11 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
       ("sym4", "load_comprev_ok"),              -- (c) load_order lex2 ~x1 x1 (key 2 - x1)
       ("delc2", "copy_delc_dom"),               -- (d) derived copy 3 of core c2, checked delc 2
                                                 -- with order goal, dom whose core goal equals copy 3
-      ("c1red5", "c1_red"),                     -- (e) PARITY C1: goal 2 discharged by the proved
+      ("c1red5", "c1_red"),                     -- (e) goal 2 discharged by the proved
                                                 -- goal 1 whose goal CakePB drops (c1 is a
                                                 -- contradiction); CakePB rejects, VeriPB accepts
       ("c1red5", "c1_red_goal2"),               -- twin: goal 2 proved itself
-      ("c1red5", "c1_dom"),                     -- (e) C1 for a dom core goal (CakePB rejects)
+      ("c1red5", "c1_dom"),                     -- (e) the same for a dom core goal (CakePB rejects)
       ("c1red5", "c1_dom_goal2"),               -- twin
       ("sym4", "goalid_02_strict"),             -- (f) strict goal written `#02` (numeric match;
                                                 -- VeriPB rejects at parse time)
@@ -737,11 +738,11 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
                                                 -- satisfiable formula (both reject)
       ("one1", "delc_copy_ref", 4),             -- (d) the delc goal proved from the derived copy
                                                 -- (core-only subproof; both reject)
-      ("sym4", "goalid_01_dom", 3),             -- (f) order goal written `#01`: PARITY B3
+      ("sym4", "goalid_01_dom", 3),             -- (f) order goal written `#01`: no match (string comparison)
                                                 -- (CakePB accepts, VeriPB rejects at parse time)
-      ("red3", "goalid_02_red", 3),             -- (f) red order goal written `#02`: PARITY B3
+      ("red3", "goalid_02_red", 3),             -- (f) red order goal written `#02`: no match (string comparison)
       ("wobj6", "goalid_03_obj", 5),            -- (f) soli_dom_obj with the objective goal
-                                                -- written `#03`: PARITY B3 (CakePB accepts,
+                                                -- written `#03`: no match (CakePB accepts,
                                                 -- VeriPB rejects at parse time)
       ("ou5", "obju_dom_noobju", 4),            -- (g) the OLD objective's goal #3 needs a proof
                                                 -- (CakePB rejects, VeriPB autoproves)
@@ -758,7 +759,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
                                                 -- the second (both reject)
     runOne n (it ++ o ++ ".opb") (it ++ n ++ ".pbp") (expectReject := some k)
 
--- repeated witness entries (Tests/data/wit, found by the P3 mutation campaign):
+-- repeated witness entries (Tests/data/wit, found by a mutation campaign):
 -- a repeated entry with the same target is accepted (VeriPB and CakePB accept),
 -- a conflicting one is rejected (CakePB rejects, VeriPB keeps the first entry)
 open PBCatcher.Tests.Differential PBCatcher.Reflect in

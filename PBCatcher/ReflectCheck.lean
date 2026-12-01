@@ -1086,7 +1086,7 @@ def BoolCheckState.withLocalDb (state : BoolCheckState) (db : Std.HashMap Nat Co
 
 /-! ### Dominance (`dom`)
 
-The goals of `dom C : ω` with the order `(O, z)` loaded (design §5, CakePB
+The goals of `dom C : ω` with the order `(O, z)` loaded (CakePB
 `dom_subgoals`), `k = |O.defs|`: `#1..#k` the order goals `Def_j[σ≤]`, `#k+1`
 the strict goal (premises `Def[σ≥]`, the block derives a contradiction),
 `#k+2` the objective goal `f|ω ≤ f` (only with an objective), and a goal
@@ -1128,7 +1128,7 @@ def substAuxFree (A : List Nat) (subst : List (Nat × Sat.PB.SubstVal)) : Bool :
   subst.all fun p => (Sat.PB.Dominance.svVars p.2).all fun j => decide (j ∉ A)
 
 /-- Freshness of the aux variables `A` of the loaded order at a `dom` step
-(CakePB `check_fresh_aspo`, design T-D2): no aux variable in any database
+(CakePB `check_fresh_aspo`): no aux variable in any database
 constraint (F1), in the new constraint `nc` (normalized, F2), in the current
 objective (F3), or in the image of the witness (F4). -/
 def domFresh (A : List Nat) (db : Std.HashMap Nat Constr) (nc : Constr)
@@ -1216,7 +1216,7 @@ def dbGoalCoveredDom (subst : List (Nat × Sat.PB.SubstVal)) (nC : Constr)
 
 /-! ### Redundance under a loaded order (`red`, checked `delc`)
 
-With the order `(O, z)` loaded the goals of `red C : ω` are (design §5, CakePB
+With the order `(O, z)` loaded the goals of `red C : ω` are (CakePB
 `red_subgoals`), `k = |O.defs|`: `#1` is `C|ω`, `#2..#k+1` the order goals
 `Def_j[σ≤]` (skipped when `ω` maps no variable of `z`, CakePB
 `skip_ord_subgoal`), `#k+2` the objective goal (only with an objective), and
