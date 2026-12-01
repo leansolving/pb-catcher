@@ -27,7 +27,7 @@ The checker modules are precompiled to native code (`precompileModules`, like `b
 
 After `lake build`, the following commands run the CI checks in CI order, then the differential test on the certificates of the [application modules](#application-modules), which takes a few minutes:
 ```
-lake build PBCatcherReflect:shared    # link the checker library that the scripts load
+lake build PBCatcherReflect:shared    # make sure the checker library that the scripts load exists
 lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/Axioms.lean
 lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/AxiomsNeg.lean
 lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib scripts/NativeConsistency.lean

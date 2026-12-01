@@ -46,9 +46,9 @@ The trusted components and the guarantees of the CI checks are listed under [Tru
 - `rup` (reverse unit propagation)
 - `ia` (implication)
 - `pbc`/`subproof`/`qed` (proof by contradiction)
-- `red` (redundance-based strengthening with explicit subproofs and proof goals: the obligations of the step, each proved in a nested subproof)
+- `red` (redundance-based strengthening with explicit subproofs and proof goals: the obligations of the step, each proved in a nested subproof); in `red` and `dom` the keyword `begin` is accepted in place of `subproof`
 - `deld`/`delc` (deletion, including checked core deletion `delc id : witness : subproof`; the core is VeriPB's core set, a marked subset of the constraint database)
-- `core`, `strengthening_to_core`
+- `core id` and `core range lo hi` (`core range` adds the constraints with ids from lo to hi - 1 to the core; CakePB does not parse it), `strengthening_to_core`
 - `sol`/`soli`/`obji` (solution logging and objective-improvement assertions)
 - `eobj`/`obju new|diff` (objective equality and objective updates with core-only subproofs)
 - `f` (formula size)
@@ -71,8 +71,11 @@ pb-catcher has the following known differences from VeriPB 3 and CakePB in check
 - `rup C : hints` is checked by verified PB unit propagation in one pass over the hints in order, with the negated target only through an explicit `~`, as CakePB checks it (VeriPB repeats passes over the hints until nothing propagates and propagates the negated target first in every check, so it accepts some hint orders that pb-catcher rejects). `veripb_proof` builds an addition-based proof for `rup` steps instead.
 - Directly before the end line, a `%` comment line that ends with a carriage return without a line feed is rejected (VeriPB 3.0.2 accepts it; CakePB rejects it). Only a line feed ends a comment, so this comment includes the end line.
 - As in CakePB, pb-catcher rejects a `dom` step without a loaded order (VeriPB accepts `dom` without an order). If its subproof closes with `qed : id` on a contradiction, every goal counts as discharged. Otherwise each of its core, order and objective goals must be proved or syntactically discharged, and its strict goal must be proved by an explicit `proofgoal` outside any scope or in `scope geq` (VeriPB autoproves missing goals).
-- Under a loaded order, pb-catcher requires a proof or a syntactic discharge of the order goals and the objective goal of `red` and checked `delc` (VeriPB autoproves them), and for a plain `delc` it requires every constraint to be in the core (CakePB; VeriPB accepts). It does not require the order goals when the substitution witness maps no variable of the loaded literals.
+- Under a loaded order, pb-catcher requires a proof or a syntactic discharge of the order goals and the objective goal of `red` and checked `delc` (VeriPB autoproves them). It does not require the order goals when the substitution witness maps no variable of the loaded literals.
+- Under a loaded order or under `strengthening_to_core`, pb-catcher requires every constraint to be in the core at a plain `delc` (CakePB; VeriPB accepts). Under `strengthening_to_core` this rejects a plain `delc` while the database contains a constraint derived after `on` (VeriPB 3.0.2 accepts it).
 - Under `strengthening_to_core`, pb-catcher adds every constraint to the core at `on` and requires a proof or a syntactic discharge of the `red` goals of core constraints (CakePB; VeriPB only sets a flag and autoproves missing goals).
+- Without a loaded order, each goal of a `red` step that is not syntactically discharged needs a `proofgoal` that ends with `qed : id`, unless the subproof itself ends with `qed : id` on a contradiction. pb-catcher rejects a missing database or objective goal and a `proofgoal` that ends with `qed ;` (CakePB rejects both; VeriPB 3.0.2 autoproves the missing goals and accepts the `proofgoal`).
+- `ia` without the hint `: id` is parsed and rejected (CakePB rejects it at parse time; VeriPB 3.0.2 accepts it).
 - `scope geq` in a `red` is rejected, as by CakePB (VeriPB 3.0.2 accepts an empty `scope geq` there).
 - The order's aux variables must not occur in the database, the constraint, the objective or the image of the substitution witness at any `dom`, and at a `red` or checked `delc` that uses a scope or touches the loaded literals and does not close with `qed : id` (CakePB; VeriPB checks none of these conditions and accepts such certificates).
 - A `def_order` without a reflexivity block is rejected (CakePB; VeriPB accepts it when every reflexivity goal is trivial).
@@ -94,6 +97,7 @@ pb-catcher has the following known differences from VeriPB 3 and CakePB in check
 - All `rup` hint ids are resolved before propagation, so a step with an unknown id after the conflicting hint is rejected.
 - A substitution witness that maps a variable twice to different targets is rejected (both reference checkers use the last entry).
 - An OPB objective without terms counts as absent, so `obji`/`eobj`/`obju` on it are rejected (both reference checkers accept).
+- `scope leq` in a `red` without a loaded order is rejected (VeriPB 3.0.2 accepts it, and CakePB accepts it with no premises).
 - A certificate that names a variable `x<N>` with N greater than a bound is rejected (VeriPB and CakePB accept it). The bound is the OPB parser's variable count plus the number of tokens of the certificate. The variable count is the largest N of an `x<N>` name in the OPB file plus the number of its other variable names; the `#variable=` header is not used. The tokens are the parser's tokens: words separated by blanks and line breaks, each `;` a token of its own; text from `%` to the end of the line is not counted.
 
 **pb-catcher accepts, a reference checker rejects**
@@ -110,6 +114,7 @@ pb-catcher accepts these certificates, and the produced theorems are still true:
 - The output line is `output NONE ;` or an output claim `output DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL FILE ;`. Output claims `output G FILE` are accepted without the output formula when CakePB's bound-side conditions hold (CakePB rejects `EQUISATISFIABLE`/`EQUIOPTIMAL` without the file). The claim about the output formula is not certified, and the command says so in its message. The produced theorem states only the claim of the `conclusion` line.
 - `sol : v` on an instance without an objective is accepted with `v = 0` (CakePB; VeriPB rejects).
 - An upper bound above the best solution value and `conclusion SAT`/`UNSAT` on an instance with an objective are accepted (as in CakePB; VeriPB rejects them).
+- `conclusion SAT : ;` is read as the all-false assignment, as CakePB does, and accepted when that assignment satisfies the formula. VeriPB 3.0.2 reads it as no hint and rejects it when no solution was logged (it reads an upper bound `ub : ;` likewise).
 
 **Other behavior**
 
@@ -120,9 +125,7 @@ pb-catcher accepts these certificates, and the produced theorems are still true:
 
 **Verdict of a reference checker not recorded**
 
-- `scope leq` in a `red` without a loaded order is rejected (CakePB accepts it with no premises).
 - An objective without terms, including one that `obju` reduced to a constant, has no objective goal in `red` and `dom`. pb-catcher then rejects a `proofgoal` for `#k+2`, or for `#2` without an order (CakePB has the goal, and it is trivially true).
-- `conclusion SAT : ;` is read as the all-false assignment, as CakePB does. VeriPB reads it as no hint (it reads an upper bound `ub : ;` likewise).
 
 ## Trust base
 

@@ -10,7 +10,7 @@ Checker-only timing of the fast checker `Fast.checkProofBoolFast` (parse +
 check, and parse alone) on the Paley decision proofs (`paley/`), and of
 `Fast.proofClaimFast?` on the Paley optimization proofs (`paley_mis/`, `conclusion BOUNDS`; the claim is printed). The checker modules are precompiled, so this must be
 run with the checker library loaded, exactly as `lake build` does; otherwise
-the checker runs in the IR interpreter (about 20x slower):
+the checker runs in the IR interpreter (about 17 times slower):
 
     lake env lean --load-dynlib=.lake/build/lib/libPBCatcher_PBCatcherReflect.dylib \
       applications/timing.lean

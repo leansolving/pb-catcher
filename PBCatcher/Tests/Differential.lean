@@ -575,7 +575,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- (sound: it is the input constraint 6).
   runOne "polcut_clamp" (pc ++ "polcut.opb") (pc ++ "polcut_clamp.pbp")
   -- Conclusions SAT and BOUNDS, solution values and the objective offset
-  -- (Tests/data/concl). The expected claim is PBLean's verdict; every
+  -- (Tests/data/concl). The expected claim is pb-catcher's verdict; every
   -- verdict agrees with CakePB (cake_pb, CakeML master 2026-10-21), and with
   -- VeriPB 3.0.1 except where noted.
   let cd := d ++ "concl/"
@@ -675,7 +675,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 
 -- interactions of the dominance statements (Tests/data/inter).
 -- Verdicts of VeriPB 3.0.1 / CakePB
--- in the comments; PBLean agrees with CakePB everywhere except c1_red and
+-- in the comments; pb-catcher agrees with CakePB everywhere except c1_red and
 -- c1_dom (accept side) and goalid_01_dom, goalid_02_red,
 -- goalid_03_obj (reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
@@ -761,7 +761,8 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 
 -- repeated witness entries (Tests/data/wit, found by a mutation campaign):
 -- a repeated entry with the same target is accepted (VeriPB and CakePB accept),
--- a conflicting one is rejected (CakePB rejects, VeriPB keeps the first entry)
+-- a conflicting one is rejected (VeriPB and CakePB use the last entry; here
+-- VeriPB accepts by autoproving the goals, CakePB rejects since they have no proof)
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   let w := "PBCatcher/Tests/data/wit/"

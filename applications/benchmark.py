@@ -18,7 +18,7 @@ Usage:
 
 Requirements:
     - lake (Lean 4 build tool) available in PATH
-    - VeriPB project built (lake build from project root)
+    - pb-catcher built (lake build from project root)
     - For --full: roundingsat and veripb in PATH
 """
 
@@ -32,7 +32,7 @@ import re
 import argparse
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-VERIBP_DIR = os.path.dirname(SCRIPT_DIR)
+PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 
 # ============================================================
 # Utility functions
@@ -45,9 +45,9 @@ def dynlib_args():
     `lake build` passes `libPBCatcher_PBCatcherReflect` (the shared library of the
     `PBCatcherReflect` lib) to every module that imports the checker; a plain
     `lake env lean <file>` does not, and then the checker runs in the IR
-    interpreter (about 20x slower, e.g. 157 s instead of 9 s on Paley(101)
+    interpreter (about 17 times slower, e.g. 157 s instead of 9 s on Paley(101)
     with v0.3.1)."""
-    libdir = os.path.join(VERIBP_DIR, ".lake", "build", "lib")
+    libdir = os.path.join(PROJECT_DIR, ".lake", "build", "lib")
     for ext in ("dylib", "so"):
         lib = os.path.join(libdir, f"libPBCatcher_PBCatcherReflect.{ext}")
         if os.path.exists(lib):
@@ -63,14 +63,14 @@ def run_lean(code, timeout=600):
 
     Status is True (success), False (error), 'TO' (timeout), or 'MO' (memory).
     Uses process groups so the entire lean process tree is killed on timeout."""
-    fd, path = tempfile.mkstemp(suffix='.lean', dir=VERIBP_DIR)
+    fd, path = tempfile.mkstemp(suffix='.lean', dir=PROJECT_DIR)
     try:
         with os.fdopen(fd, 'w') as f:
             f.write(code)
         t0 = time.time()
         proc = subprocess.Popen(
             ["lake", "env", "lean"] + dynlib_args() + [path],
-            cwd=VERIBP_DIR,
+            cwd=PROJECT_DIR,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=True
         )
