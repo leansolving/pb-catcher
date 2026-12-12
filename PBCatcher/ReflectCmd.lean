@@ -215,9 +215,12 @@ when a line of the certificate body starts with a variable named
 starting with a variable named `output...`: it printed that line's note, or
 no note when the real `output` token does not start its line.
 
-The functions below read at most `scanBudgetBytes` bytes from the end of the
-text and allocate nothing but tokens and two lines. This module is not
-precompiled, so they run in the interpreter (about 0.3 µs per byte read). -/
+The functions below read no byte before the last `scanBudgetBytes` bytes of
+the text. This module is not precompiled, so they run in the interpreter; the
+loops over bytes are calls of precompiled functions of `FromVeriPB.lean`
+(`OPB.lineEnd`, `tokenStartFrom`, `tokenStop`, `scanToken`), and the
+interpreter loops over lines and tokens only (an exhausted 4 MiB budget costs
+0.1 s on a laptop, against 1.4 s for a byte loop in the interpreter). -/
 
 /-- The number of bytes at the end of a certificate that `scanConclusion?`
 reads at most (4 MiB). A footer that starts further from the end takes the
@@ -231,23 +234,26 @@ def maxBoundTokenBytes : Nat := 40
 
 /-- The start of the line of `s` that contains byte `q`, if it is after byte
 `lo`, or 0; `none` if no line break lies in `[lo, q)` and `lo > 0`. The search
-reads forward from `max lo (q - w)` with the precompiled `OPB.lineEnd`,
-doubling `w` until a line break before `q` is found or `lo` is reached, so
-that the interpreter does not loop over bytes. -/
+reads forward with the precompiled `OPB.lineEnd`: from `max lo (q - w)` with
+`w` doubling until a line break lies before `q`, then by bisection to the last
+one, so that the interpreter does not loop over bytes or lines. -/
 private def lineStartIn? (s : String) (lo q : Nat) : Option Nat := Id.run do
-  let mut w := 256
+  let mut w := 1
+  -- no line break in `[hi, q)`
+  let mut hi := q
   for _ in [0:64] do
     let c0 := max lo (q - w)
-    let e := OPB.lineEnd s c0
-    if e < q then
-      -- the last line break in `[c0, q)`
-      let mut last := e
-      let mut e2 := OPB.lineEnd s (e + 1)
-      while e2 < q do
-        last := e2
-        e2 := OPB.lineEnd s (e2 + 1)
-      return some (last + 1)
+    if OPB.lineEnd s c0 < hi then
+      -- a line break in `[x, y)`, none in `[y, q)`
+      let mut x := c0
+      let mut y := hi
+      for _ in [0:64] do
+        if y ≤ x + 1 then break
+        let m := (x + y) / 2
+        if OPB.lineEnd s m < y then x := m else y := m
+      return some (x + 1)
     if c0 == lo then return if lo == 0 then some 0 else none
+    hi := c0
     w := 2 * w
   return none
 
@@ -262,6 +268,14 @@ and the start `a` of its line, as below: only blanks are in the bytes
 @[inline] private def firstTokenAt (s : String) (a q : Nat) : Bool :=
   tokenStartFrom s (q + 1) a false == q
 
+/-- The first line start of `s` at or after `x = max lo (b - w)`: 0 if `x = 0`,
+and for `x = lo > 0` the first one after `lo` (byte `lo - 1` is not read). The
+backward searches below read the bytes from there to `b` forward, as the
+certificate parser does. -/
+@[inline] private def regionStart (s : String) (lo b w : Nat) : Nat :=
+  let x := max lo (b - w)
+  if x == 0 then 0 else if x == lo then OPB.lineEnd s x + 1 else OPB.lineEnd s (x - 1) + 1
+
 /-- The result of a backward search: found at a byte, the start of the text
 reached, or the byte budget exhausted. -/
 private inductive Found where
@@ -270,48 +284,80 @@ private inductive Found where
   | exhausted
 
 /-- The byte after the `k`-th last `;` (`k ≥ 1`) of `s` that lies before byte
-`e` and outside a `%` comment, reading no byte before `lo`. A `%` starts a
-comment up to the end of its line, and a `;` outside a comment is a token of
-its own, as in the certificate parser (`PBCatcher.tokenStart`, `tokenStop`). -/
+`e` (a `;`, a line break or the end of the text) and outside a `%` comment,
+reading no byte before `lo`. A `%` starts a comment up to the end of its line,
+and a `;` outside a comment is a token of its own, as in the certificate parser
+(`PBCatcher.tokenStart`, `tokenStop`). The search reads regions `[a, b)` that
+start at a line start (so no comment is open there) backward from `e`, each
+twice as long as the one before, token by token with the precompiled
+`tokenStartFrom` (which skips blanks, line breaks and comments) and
+`tokenStop`; the interpreter loops over regions and tokens, not over bytes or
+lines. -/
 private def afterLastSemicolonIn (s : String) (lo k e : Nat) : Found := Id.run do
   let mut left := k
   let mut b := e
-  for _ in [0:e + 1] do
-    let some a := lineStartIn? s lo b | return .exhausted
-    -- the `;` tokens of the line before `b`, read token by token with the
-    -- precompiled `tokenStartFrom` and `tokenStop`, bounded by `b` (a line
-    -- break, a `;` or the end of the text, so no token crosses it)
-    let mut semis : Array Nat := #[]
-    let mut t := tokenStartFrom s b a false
-    while t < b do
-      if byteAt s t == 59 then semis := semis.push t
-      t := tokenStartFrom s b (tokenStop s b t) false
-    if left ≤ semis.size then return .found (semis[semis.size - left]! + 1)
-    left := left - semis.size
-    if a == 0 then return .textStart
-    b := a - 1
+  let mut w := 64
+  for _ in [0:e + 128] do
+    let x := max lo (b - w)
+    let a := regionStart s lo b w
+    if a ≤ b then
+      -- the `;` tokens in `[a, b)`; no token crosses `b` (a `;`, a line break
+      -- or the end of the text)
+      let mut semis : Array Nat := #[]
+      let mut t := tokenStartFrom s b a false
+      while t < b do
+        if byteAt s t == 59 then semis := semis.push t
+        t := tokenStartFrom s b (tokenStop s b t) false
+      if left ≤ semis.size then return .found (semis[semis.size - left]! + 1)
+      left := left - semis.size
+      if a == 0 then return .textStart
+      if x == lo then return .exhausted
+      -- the line break before `a`
+      b := a - 1
+    else if x == lo then return .exhausted
+    w := 2 * w
   return .exhausted
+
+/-- The bytes of `kw` are at byte `t` of `s`. -/
+private def bytesAt (s kw : String) (t : Nat) : Bool := Id.run do
+  for i in [0:kw.utf8ByteSize] do
+    if byteAt s (t + i) != byteAt kw i then return false
+  return true
 
 /-- The last line of `s` that ends at or before byte `b` (a line break or the
 end of the text) and whose text, after leading blanks, starts with the bytes of
 `kw`, without the line break; `some none` if there is none, `none` if the
-search would read a byte before `lo`. -/
+search would read a byte before `lo`. The lines are read in regions, as in
+`afterLastSemicolonIn`: such a line is one whose first token starts with `kw`,
+and a token is the first of its line if it is the first of the region (which
+starts at a line start) or a line break lies between it and the token before
+(a comment ends at a line break, so only blanks precede it on its line). -/
 private def lastLineStartingIn? (s : String) (kw : String) (lo b : Nat) :
     Option (Option String) := Id.run do
   let k := kw.utf8ByteSize
   let mut b := b
-  for _ in [0:b + 1] do
-    let some a := lineStartIn? s lo b | return none
-    -- the first byte after the leading blanks, or `b` if the rest of the line
-    -- is blank or a comment (which does not start with `kw`)
-    let j := tokenStartFrom s b a false
-    if j + k ≤ b then
-      let mut ok := true
-      for i in [0:k] do
-        if byteAt s (j + i) != byteAt kw i then ok := false
-      if ok then return some (some (String.Pos.Raw.extract s ⟨a⟩ ⟨b⟩))
-    if a == 0 then return some none
-    b := a - 1
+  let mut w := 64
+  for _ in [0:b + 128] do
+    let x := max lo (b - w)
+    let a := regionStart s lo b w
+    if a ≤ b then
+      let mut hit : Option Nat := none
+      let mut first := true
+      let mut pe := a
+      let mut t := tokenStartFrom s b a false
+      while t < b do
+        if (first || OPB.lineEnd s pe < t) && t + k ≤ b && bytesAt s kw t then hit := some t
+        first := false
+        pe := tokenStop s b t
+        t := tokenStartFrom s b pe false
+      if let some h := hit then
+        let ls := (lineStartIn? s a h).getD a
+        return some (some (String.Pos.Raw.extract s ⟨ls⟩ ⟨lineEndAt s h⟩))
+      if a == 0 then return some none
+      if x == lo then return none
+      b := a - 1
+    else if x == lo then return none
+    w := 2 * w
   return none
 
 /-- The first token at or after byte `p` and its first byte. -/
