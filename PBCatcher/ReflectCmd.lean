@@ -200,29 +200,45 @@ certificate's `conclusion` statement, read from the end of the text
 not a footer validator: it reads `x ; conclusion SAT ; y ;` as `.sat`, and the
 native check decides. If the scan finds no claim (or reaches its byte budget),
 the conclusion is BOUNDS on a file without an objective, or the checker rejects
-the scanned claim, the commands run the code of version 0.8.0 unchanged (claim
-from the checker, `Reflect.lastConclusionIsUnsat`, `Reflect.outputClaimNote`).
+the scanned claim, the commands run the code of version 0.8.0 (claim from the
+checker, `Reflect.lastConclusionIsUnsat`, `Reflect.outputClaimNote`), unchanged
+except for one skip: its UNSAT entry point is not evaluated again when the
+first attempt evaluated the same term and it was rejected.
 
 On certificates that the checker accepts, the result differs from version 0.8.0
 in two known ways, both about line rules that 0.8.0 applies to the whole text:
 (a) the proof term and its axiom use the claim entry point
 (`Fast.checkOPBClaimBoolFast` with `.unsat`) instead of the UNSAT entry point
-when a line of the certificate body starts with a variable named
-`conclusionUNSAT...` and the real `conclusion` token does not start its line
-(0.8.0 took that body line for the conclusion; the statement is the same);
+when a line of the certificate body starts, after blanks, with `conclusion`
+followed after blanks by `UNSAT` (a variable named `conclusionUNSAT...`, or
+variables `conclusion` and `UNSAT...` in a `pol` step) and the real
+`conclusion` token does not start its line (0.8.0 took that body line for the
+conclusion; the statement is the same);
 (b) the output-claim note is read from the real `output` statement where the
-0.8.0 rule (the last line that starts with `output`) was fooled by a line
-starting with a variable named `output...`: it printed that line's note, or
-no note when the real `output` token does not start its line.
+0.8.0 rule (the last line that starts with `output`) was fooled by another
+line that starts with `output` (a variable, or for example a continued
+`def_order` name): it printed that line's note, or no note when the real
+`output` token does not start its line.
+The messages agree with 0.8.0 otherwise for evaluations that complete
+normally; an exception inside the first native evaluation propagates, as one
+inside 0.8.0's single evaluation does.
 
 The functions below read no byte before the last `scanBudgetBytes` bytes of
 the text. This module is not precompiled, so they run in the interpreter; the
 loops over bytes are calls of precompiled functions of `FromVeriPB.lean`
 (`OPB.lineEnd`, `tokenStartFrom`, `tokenStop`, `scanToken`), and the
 interpreter loops over regions of doubling length and the tokens in them only.
-Measured on a laptop: 4 MiB of comment lines, blanks or empty lines cost at
-most 0.02 s; 4 MiB of one-token lines, the most tokens per byte, cost 0.8 s;
-a byte loop in the interpreter took 1.4 s for 4 MiB. -/
+
+Bound on the bytes read, with `m = min n scanBudgetBytes` for a text of `n`
+bytes: each call of a precompiled function starts at or after byte `n - m`
+and reads at most `m` bytes. Outside the token loops the scan makes
+`O(log m)` such calls (`lineStartIn?`: at most `2 log₂ m + 3`; each region
+loop: at most `log₂ m + 2` regions, since the region length doubles in every
+round), and the token loops read disjoint parts of the regions
+(`lastLineStartingIn?` reads each line of a region once). The whole scan reads `O(m log m)`
+bytes on every input. Measured on a laptop: 4 MiB of comment lines, blanks or
+empty lines cost at most 0.02 s; 4 MiB of one-token lines, the most tokens per
+byte, cost 0.8 s; a byte loop in the interpreter took 1.4 s for 4 MiB. -/
 
 /-- The number of bytes at the end of a certificate that `scanConclusion?`
 reads at most (4 MiB). A footer that starts further from the end takes the
@@ -330,10 +346,9 @@ private def bytesAt (s kw : String) (t : Nat) : Bool := Id.run do
 end of the text) and whose text, after leading blanks, starts with the bytes of
 `kw`, without the line break; `some none` if there is none, `none` if the
 search would read a byte before `lo`. The lines are read in regions, as in
-`afterLastSemicolonIn`: such a line is one whose first token starts with `kw`,
-and a token is the first of its line if it is the first of the region (which
-starts at a line start) or a line break lies between it and the token before
-(a comment ends at a line break, so only blanks precede it on its line). -/
+`afterLastSemicolonIn`: such a line is one whose first token starts with `kw`
+(a comment ends at a line break, so only blanks precede the first token of a
+line), and only the first token of each line is read. -/
 private def lastLineStartingIn? (s : String) (kw : String) (lo b : Nat) :
     Option (Option String) := Id.run do
   let k := kw.utf8ByteSize
@@ -344,14 +359,14 @@ private def lastLineStartingIn? (s : String) (kw : String) (lo b : Nat) :
     let a := regionStart s lo b w
     if a ≤ b then
       let mut hit : Option Nat := none
-      let mut first := true
-      let mut pe := a
+      -- `t` is the first token of its line: `a` is a line start, and after
+      -- each token the loop continues at the end of its line (`OPB.lineEnd`,
+      -- at most `b`, a line break or the end of the text), so each line of the
+      -- region is read once and the interpreter loops over lines with a token
       let mut t := tokenStartFrom s b a false
       while t < b do
-        if (first || OPB.lineEnd s pe < t) && t + k ≤ b && bytesAt s kw t then hit := some t
-        first := false
-        pe := tokenStop s b t
-        t := tokenStartFrom s b pe false
+        if t + k ≤ b && bytesAt s kw t then hit := some t
+        t := tokenStartFrom s b (OPB.lineEnd s t) false
       if let some h := hit then
         let ls := (lineStartIn? s a h).getD a
         return some (some (String.Pos.Raw.extract s ⟨ls⟩ ⟨lineEndAt s h⟩))

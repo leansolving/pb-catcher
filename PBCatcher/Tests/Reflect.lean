@@ -821,9 +821,11 @@ last `conclusion` statement (`scanConclusion?`) and run the code of version
 token longer than `maxBoundTokenBytes`) or the checker rejects the claim. The
 statements below are those of version 0.8.0. So are the proof terms, except in
 the two known differences listed in the module docstring of
-`PBCatcher/ReflectCmd.lean` (entry point when a body line starts with a
-variable `conclusionUNSAT...`; output-claim note when a line starts with a
-variable `output...`), which the tests at the end of this section pin. -/
+`PBCatcher/ReflectCmd.lean` (entry point when a body line starts, after
+blanks, with `conclusion` followed after blanks by `UNSAT`, as a variable
+`conclusionUNSAT...` or variables `conclusion` and `UNSAT...` in a `pol` step,
+and the real `conclusion` token does not start its line; output-claim note
+when another line starts with `output`), which the tests below pin. -/
 
 section ClaimScan
 open PBCatcher.Reflect (scanConclusion? maxBoundTokenBytes outputClaimNote lastConclusionIsUnsat
@@ -912,6 +914,59 @@ private def scanClaim? (t : String) : Option Claim := (scanConclusion? t).map (�
     "f 2 ; output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;",
     "f 2 ;\noutput NONE ;\nconclusion\n UNSAT : 6 % c\n;\nend pseudo-Boolean proof;"].map
   lastConclusionIsUnsat) == [true, false, true, false]
+
+
+-- region cuts: blanks move the decisive `;` over every position relative to the
+-- cuts of the first regions (64, 128, 256 bytes). Blanks before `end` move the
+-- `;` of `output` (the third-last; missing it gives no claim); blanks before
+-- `output` move the `;` of `f 1` (the end of the statement before; missing it
+-- reads the note of the line `outputx 1 ;`, finding it gives none, since the
+-- `output` token does not start its line)
+private def cutText (i j : Nat) : String :=
+  "outputx 1 ;\nf 1 ;" ++ "".pushn ' ' i ++ "output NONE ;\nconclusion SAT ;\n" ++
+    "".pushn ' ' j ++ "end pseudo-Boolean proof;"
+#guard ((List.range 300).map (cutText 0)).all fun t =>
+  match scanConclusion? t with
+  | some r => r.claim == .sat && r.note == "" | none => false
+#guard ((List.range 300).map (cutText · 0)).all fun t =>
+  match scanConclusion? t with
+  | some r => r.claim == .sat && r.note == "" | none => false
+-- a text without a line break, longer than the first region: read after the
+-- region length doubled to the start of the text; with the budget one byte
+-- short (`lo > 0` inside the only line) no claim
+private def oneLine : String :=
+  "output NONE ; conclusion SAT ; " ++ "".pushn ' ' 100 ++ "end pseudo-Boolean proof;"
+#guard scanClaim? oneLine == some .sat
+#guard (scanConclusion? oneLine (oneLine.utf8ByteSize - 1)).isNone
+-- `lo > 0` at a line start: the line that starts at `lo` is not read (byte
+-- `lo - 1` is not read), so the budget must reach one byte further
+#guard (scanConclusion? "f 1 ;\noutput NONE ;\nconclusion SAT ;\nend pseudo-Boolean proof;" 62).isSome
+#guard (scanConclusion? "f 1 ;\noutput NONE ;\nconclusion SAT ;\nend pseudo-Boolean proof;" 56).isNone
+-- known difference (a) with variables `conclusion` and `UNSAT` in a `pol` step:
+-- the rule of version 0.8.0 holds, the scan reads `.unsat` with `lineUnsat`
+-- false, so the claim entry point is used
+#guard let t := "f 2 ;\npol 1\nconclusion UNSAT + + ;\noutput NONE ; conclusion UNSAT : 6 ;\nend pseudo-Boolean proof;"
+  lastConclusionIsUnsat t &&
+    (scanConclusion? t).map (fun r => (r.claim == .unsat, r.lineUnsat)) == some (true, false)
+-- long lines (regressions of a scan quadratic in the line length; each of these
+-- takes under 0.5 s): one line of `a ` tokens before `; conclusion SAT ; y ;`
+-- (no output statement, so the note search reads the whole line), and
+-- `output DERIVABLE CONSTRAINTS` with one long constraint line, at 100 kB and
+-- 1 MB; one line of 4 MiB and more (budget exhausted)
+private def rep (k : Nat) (u : String) : String := String.join (List.replicate k u)
+private def longA (bytes : Nat) : String := rep (bytes / 2) "a " ++ "; conclusion SAT ; y ;"
+private def longC (bytes : Nat) : String :=
+  "f 1 ;\noutput DERIVABLE CONSTRAINTS opb min: 1 x1 ;\n 1 x1 " ++ rep (bytes / 5) "1 x2 " ++
+    ">= 1 ;\nend opb ;\nconclusion SAT ;\nend pseudo-Boolean proof;"
+#guard [100000, 1000000].all fun m =>
+  (match scanConclusion? (longA m) with
+    | some r => r.claim == .sat && r.note == "" | none => false) &&
+  (let t := longC m
+   match scanConclusion? t with
+    | some r => r.claim == .sat && r.note == outputClaimNote t &&
+        r.note == " [output claim DERIVABLE CONSTRAINTS opb min: 1 x1 not certified]"
+    | none => false)
+#guard (scanConclusion? (longA (4 * 1024 * 1024 + 100))).isNone
 
 end ClaimScan
 
@@ -1121,5 +1176,16 @@ private def provedWith (thm yes no : Lean.Name) : Lean.MetaM Bool := do
       (``scan_vc6_long_lb_reflect, c, u)] do
     unless ← provedWith thm yes no do
       throwError "{thm}: not proved with {yes}"
+
+
+-- The array command on `conclusion UNSAT` at a line start with objective
+-- constant 0, rejected: the fallback skips its UNSAT entry point (the same
+-- term was just rejected) and the claim path rejects with the message of
+-- version 0.8.0 (the text command: `vc6_fakeunsat_bad`).
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect_array vc6_fakeunsat_array_bad
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/vc6_fakeunsat_kernel.pbp"
 
 end PBCatcher.Tests.Reflect
