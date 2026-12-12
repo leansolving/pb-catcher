@@ -219,8 +219,10 @@ The functions below read no byte before the last `scanBudgetBytes` bytes of
 the text. This module is not precompiled, so they run in the interpreter; the
 loops over bytes are calls of precompiled functions of `FromVeriPB.lean`
 (`OPB.lineEnd`, `tokenStartFrom`, `tokenStop`, `scanToken`), and the
-interpreter loops over lines and tokens only (an exhausted 4 MiB budget costs
-0.1 s on a laptop, against 1.4 s for a byte loop in the interpreter). -/
+interpreter loops over regions of doubling length and the tokens in them only.
+Measured on a laptop: 4 MiB of comment lines, blanks or empty lines cost at
+most 0.02 s; 4 MiB of one-token lines, the most tokens per byte, cost 0.8 s;
+a byte loop in the interpreter took 1.4 s for 4 MiB. -/
 
 /-- The number of bytes at the end of a certificate that `scanConclusion?`
 reads at most (4 MiB). A footer that starts further from the end takes the
