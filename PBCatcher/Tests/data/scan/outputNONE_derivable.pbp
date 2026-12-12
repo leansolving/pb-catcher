@@ -1,0 +1,6 @@
+pseudo-Boolean proof version 3.0
+f 2;
+output DERIVABLE FILE ;
+conclusion SAT :
+outputNONE ~yb zc ;
+end pseudo-Boolean proof;

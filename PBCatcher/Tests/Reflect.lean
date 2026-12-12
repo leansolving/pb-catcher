@@ -816,63 +816,102 @@ open PBCatcher.Reflect in
 /-! ## The claim read from the end of the certificate
 
 The commands first evaluate the checker with the claim of the certificate's
-last `conclusion` statement (`scanConclusionClaim?`) and fall back to the
-claim the checker derives (`Fast.proofClaimFast?`) if the scan finds none or
-the checker rejects it. The theorems below have the statements (and, compared
-by `#print` against version 0.8.0, the proof terms) of the command before the
-scan was added. -/
+last `conclusion` statement (`scanConclusion?`) and run the code of version
+0.8.0 if the scan finds none (or reaches its byte budget, or reads a bound
+token longer than `maxBoundTokenBytes`) or the checker rejects the claim. The
+statements below are those of version 0.8.0. So are the proof terms, except in
+the two known differences listed in the module docstring of
+`PBCatcher/ReflectCmd.lean` (entry point when a body line starts with a
+variable `conclusionUNSAT...`; output-claim note when a line starts with a
+variable `output...`), which the tests at the end of this section pin. -/
 
 section ClaimScan
-open PBCatcher.Reflect (scanConclusionClaim? scanConclusion? scanOutputNote scanUnsatEntry
-  outputClaimNote lastConclusionIsUnsat Claim)
+open PBCatcher.Reflect (scanConclusion? maxBoundTokenBytes outputClaimNote lastConclusionIsUnsat
+  Claim)
+
+/-- The claim that `scanConclusion?` reads (default budget). -/
+private def scanClaim? (t : String) : Option Claim := (scanConclusion? t).map (·.claim)
 
 -- the scanner on texts: UNSAT, SAT with and without a solution, BOUNDS with
 -- and without the `: id` hint and a solution, `INF`, signs, a statement over
 -- several lines with comments, a `;` and the word `conclusion` in comments
-#guard scanConclusionClaim? "output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n" ==
-  some .unsat
-#guard scanConclusionClaim? "output NONE ;\nconclusion SAT;\nend pseudo-Boolean proof;" ==
-  some .sat
-#guard scanConclusionClaim? "output NONE ;\nconclusion SAT : x1 ~x2 ;\nend pseudo-Boolean proof;" ==
-  some .sat
-#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS INF : 6 INF;\nend pseudo-Boolean proof;" ==
+#guard scanClaim? "output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n" == some .unsat
+#guard scanClaim? "output NONE ;\nconclusion SAT;\nend pseudo-Boolean proof;" == some .sat
+#guard scanClaim? "output NONE ;\nconclusion SAT : x1 ~x2 ;\nend pseudo-Boolean proof;" == some .sat
+#guard scanClaim? "output NONE ;\nconclusion BOUNDS INF : 6 INF;\nend pseudo-Boolean proof;" ==
   some (.bounds none none)
-#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS -2 : 6 -2 : x1 ~x2;\nend pseudo-Boolean proof;" ==
+#guard scanClaim? "output NONE ;\nconclusion BOUNDS -2 : 6 -2 : x1 ~x2;\nend pseudo-Boolean proof;" ==
   some (.bounds (some (-2)) (some (-2)))
-#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS +3 5 ;\nend pseudo-Boolean proof;" ==
+#guard scanClaim? "output NONE ;\nconclusion BOUNDS +3 5 ;\nend pseudo-Boolean proof;" ==
   some (.bounds (some 3) (some 5))
-#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS 3 : 11 INF : ;\nend pseudo-Boolean proof;" ==
+#guard scanClaim? "output NONE ;\nconclusion BOUNDS 3 : 11 INF : ;\nend pseudo-Boolean proof;" ==
   some (.bounds (some 3) none)
-#guard scanConclusionClaim?
+#guard scanClaim?
     "output NONE ; % x ;\nconclusion % conclusion UNSAT ;\n BOUNDS 3\n : 11\n 4 ;  % ; ;\n\nend pseudo-Boolean proof;\n\n" ==
   some (.bounds (some 3) (some 4))
-#guard scanConclusionClaim? "output NONE ; conclusion SAT ; end pseudo-Boolean proof ;" == some .sat
+#guard scanClaim? "output NONE ; conclusion SAT ; end pseudo-Boolean proof ;" == some .sat
+#guard scanClaim? "output NONE ;\r\nconclusion UNSAT : 6;\r\nend pseudo-Boolean proof;\r\n" ==
+  some .unsat
+#guard scanClaim? "\toutput\tNONE\t;\n\tconclusion\tSAT\t;\n\tend pseudo-Boolean proof\t;\n" ==
+  some .sat
 -- no claim: `conclusion NONE`, a bad bound, too few statements, no conclusion
-#guard scanConclusionClaim? "output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof;" == none
-#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS -INF : 6 INF;\nend pseudo-Boolean proof;" ==
-  none
-#guard scanConclusionClaim? "conclusion SAT ;\nend pseudo-Boolean proof;" == none
-#guard scanConclusionClaim? "f 2 ;\noutput NONE ;\nend pseudo-Boolean proof;" == none
-#guard scanConclusionClaim? "" == none
+#guard scanClaim? "output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof;" == none
+#guard scanClaim? "output NONE ;\nconclusion BOUNDS -INF : 6 INF;\nend pseudo-Boolean proof;" == none
+#guard scanClaim? "conclusion SAT ;\nend pseudo-Boolean proof;" == none
+#guard scanClaim? "f 2 ;\noutput NONE ;\nend pseudo-Boolean proof;" == none
+#guard scanClaim? "" == none
 
--- the UNSAT entry rule and the output-claim note agree with the line-splitting
--- helpers of version 0.8.0 on footers of the accepted form: one statement per
--- line, several lines, comments, an output claim, `output ... CONSTRAINTS`
--- over several lines, output and conclusion on one line
-#guard [ "f 2 ;\noutput NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n",
-    "f 2 ;\noutput EQUIOPTIMAL FILE;\nconclusion BOUNDS 3 : 11 3;\nend pseudo-Boolean proof;",
-    "f 2 ;\n  output DERIVABLE FILE ; \r\nconclusion SAT;\nend pseudo-Boolean proof;",
+-- a bound token of `maxBoundTokenBytes` bytes is read, a longer one gives no
+-- claim (the command then takes the path of version 0.8.0)
+#guard scanClaim? ("output NONE ;\nconclusion BOUNDS " ++ "".pushn '7' maxBoundTokenBytes ++
+    " : 6 INF ;\nend pseudo-Boolean proof;") ==
+  some (.bounds (some 7777777777777777777777777777777777777777) none)
+#guard scanClaim? ("output NONE ;\nconclusion BOUNDS -" ++ "".pushn '7' maxBoundTokenBytes ++
+    " : 6 INF ;\nend pseudo-Boolean proof;") == none
+#guard scanClaim? ("output NONE ;\nconclusion BOUNDS 3 : 6 " ++ "".pushn '7' (maxBoundTokenBytes + 1) ++
+    " ;\nend pseudo-Boolean proof;") == none
+
+-- the byte budget: the scan reads the conclusion and the statement before it,
+-- back to the `;` before that statement; 56 bytes here
+#guard (scanConclusion? "output NONE ;\nconclusion SAT ;\nend pseudo-Boolean proof;" 56).isSome
+#guard (scanConclusion? "output NONE ;\nconclusion SAT ;\nend pseudo-Boolean proof;" 55).isNone
+#guard (scanConclusion? "output NONE ;\nconclusion SAT ;\nend pseudo-Boolean proof;" 20).isNone
+-- the default budget (4 MiB): a comment of that size before the footer is not
+-- read, one between `output` and `conclusion` exhausts the budget
+#guard (scanConclusion? ("%" ++ "".pushn 'a' (4 * 1024 * 1024) ++
+    "\nf 1 ;\noutput NONE ;\nconclusion SAT ;\nend pseudo-Boolean proof;")).isSome
+#guard (scanConclusion? ("f 1 ;\noutput NONE ;\n%" ++ "".pushn 'a' (4 * 1024 * 1024) ++
+    "\nconclusion SAT ;\nend pseudo-Boolean proof;")).isNone
+
+-- footers of the accepted form (one statement per line, several lines,
+-- comments, an output claim, `output ... CONSTRAINTS` over several lines,
+-- output and conclusion on one line): the claim is the listed one, the note
+-- is the one of version 0.8.0 (`outputClaimNote`), and the UNSAT entry point
+-- is chosen exactly when the rule of version 0.8.0 (`lastConclusionIsUnsat`)
+-- holds (objective constant 0)
+#guard [ ("f 2 ;\noutput NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n", Claim.unsat),
+    ("f 2 ;\noutput EQUIOPTIMAL FILE;\nconclusion BOUNDS 3 : 11 3;\nend pseudo-Boolean proof;",
+      .bounds (some 3) (some 3)),
+    ("f 2 ;\n  output DERIVABLE FILE ; \r\nconclusion SAT;\nend pseudo-Boolean proof;", .sat),
+    ("f 2 ;\noutput NONE ; conclusion UNSAT : 6;\nend pseudo-Boolean proof;", .unsat),
+    ("f 2 ; output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;", .unsat),
+    ("f 2 ; output EQUISATISFIABLE FILE ;\n conclusion UNSAT : 6;\nend pseudo-Boolean proof;", .unsat),
+    ("f 2 ;\noutput NONE ;\nconclusion\n UNSAT : 6 % c\n;\nend pseudo-Boolean proof;", .unsat),
+    ("f 2 ;\noutput NONE ;\n% conclusion UNSAT ;\n  conclusion UNSAT : 6 ; % x ;\nend\npseudo-Boolean proof ;\n\n",
+      .unsat),
+    ("f 2 ;\noutput EQUIOPTIMAL CONSTRAINTS opb min: 1 x1 ;\n 1 x1 >= 1 ;\n 1 x2 >= 1 ;\nend opb ;\nconclusion BOUNDS 1 : 4 1 ;\nend pseudo-Boolean proof;",
+      .bounds (some 1) (some 1)),
+    ("output PERMUTATION 1 2 ;\nconclusion SAT ;\nend pseudo-Boolean proof;", .sat) ].all
+  fun (t, c) => match scanConclusion? t with
+    | some r => r.claim == c && r.note == outputClaimNote t &&
+        (r.claim == .unsat && r.lineUnsat) == lastConclusionIsUnsat t
+    | none => false
+-- both outcomes of the rule of version 0.8.0 occur among these footers
+#guard (["f 2 ;\noutput NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n",
     "f 2 ;\noutput NONE ; conclusion UNSAT : 6;\nend pseudo-Boolean proof;",
     "f 2 ; output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;",
-    "f 2 ; output EQUISATISFIABLE FILE ;\n conclusion UNSAT : 6;\nend pseudo-Boolean proof;",
-    "f 2 ;\noutput NONE ;\nconclusion\n UNSAT : 6 % c\n;\nend pseudo-Boolean proof;",
-    "f 2 ;\noutput NONE ;\n% conclusion UNSAT ;\n  conclusion UNSAT : 6 ; % x ;\nend\npseudo-Boolean proof ;\n\n",
-    "f 2 ;\noutput EQUIOPTIMAL CONSTRAINTS opb min: 1 x1 ;\n 1 x1 >= 1 ;\n 1 x2 >= 1 ;\nend opb ;\nconclusion BOUNDS 1 : 4 1 ;\nend pseudo-Boolean proof;",
-    "output PERMUTATION 1 2 ;\nconclusion SAT ;\nend pseudo-Boolean proof;" ].all fun t =>
-  (scanConclusion? t).isSome &&
-    scanOutputNote t (scanConclusion? t) == outputClaimNote t &&
-    scanUnsatEntry t 0 (scanConclusion? t) ==
-      (lastConclusionIsUnsat t && scanConclusionClaim? t == some .unsat)
+    "f 2 ;\noutput NONE ;\nconclusion\n UNSAT : 6 % c\n;\nend pseudo-Boolean proof;"].map
+  lastConclusionIsUnsat) == [true, false, true, false]
 
 end ClaimScan
 
@@ -959,5 +998,128 @@ veripb_reflect scan_vc6_multiline_lb_bad
 veripb_reflect_array scan_vc6_multiline_lb_bad_array
   "PBCatcher/Tests/data/vc6.opb"
   "PBCatcher/Tests/data/scan/vc6_multiline_lb_bad.pbp"
+
+
+-- `max:` objective with unequal bounds (VeriPB 3.0.2: `s VERIFIED BOUNDS -2 <=
+-- obj <= 0`): VeriPB's bounds are on `-f`, so the statement is `0 ≤ max f ≤ 2`
+-- (`OPBMaxBounds text (-ub) (-lb)`); a missing swap or negation changes it.
+veripb_reflect scan_max_unequal_reflect
+  "PBCatcher/Tests/data/v3/solution_logging_max_objective.opb"
+  "PBCatcher/Tests/data/scan/max_unequal.pbp"
+
+example := (scan_max_unequal_reflect : PBCatcher.OPBSpec.OPBMaxBounds _ (some 0) (some 2))
+
+veripb_reflect_array scan_max_unequal_array
+  "PBCatcher/Tests/data/v3/solution_logging_max_objective.opb"
+  "PBCatcher/Tests/data/scan/max_unequal.pbp"
+
+example := (scan_max_unequal_array :
+  PBCatcher.Reflect.formulaBounds _ _ (-6) (some (-2)) (some 0))
+
+-- Line breaks CR LF throughout, and tab indentation (with tabs between the
+-- tokens of `output` and `conclusion`): the UNSAT entry point, as in 0.8.0.
+veripb_reflect scan_php21_crlf_reflect
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/scan/php21_crlf.pbp"
+
+example := (scan_php21_crlf_reflect : PBCatcher.OPBSpec.OPBUnsat _)
+
+veripb_reflect_array scan_php21_crlf_array
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/scan/php21_crlf.pbp"
+
+veripb_reflect scan_php21_tabs_reflect
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/scan/php21_tabs.pbp"
+
+example := (scan_php21_tabs_reflect : PBCatcher.OPBSpec.OPBUnsat _)
+
+-- Known difference (a): a body line starts with the variable
+-- `conclusionUNSAT` and the real conclusion does not start its line. Version
+-- 0.8.0 took the body line for the conclusion and used the UNSAT entry point;
+-- the scan uses the claim entry point with `.unsat`. Same statement.
+veripb_reflect scan_cu_var_reflect
+  "PBCatcher/Tests/data/scan/cu_var.opb"
+  "PBCatcher/Tests/data/scan/cu_var.pbp"
+
+example := (scan_cu_var_reflect : PBCatcher.OPBSpec.OPBUnsat _)
+
+veripb_reflect_array scan_cu_var_array
+  "PBCatcher/Tests/data/scan/cu_var.opb"
+  "PBCatcher/Tests/data/scan/cu_var.pbp"
+
+example := (scan_cu_var_array : PBCatcher.Reflect.formulaUnsat _)
+
+-- Known difference (b): a line starts with a variable `outputx` or
+-- `outputNONE`. The note is the one of the real `output` statement: none for
+-- `output NONE` (0.8.0 printed `[output claim x ~yb zc not certified]` and
+-- `[output claim x 1 yb >= 1 : ~ 1 not certified]`), and the note of
+-- `output DERIVABLE FILE` (0.8.0 printed none, misled by `outputNONE`).
+/--
+info: Registered PBCatcher.Tests.Reflect.scan_outputx_sat_reflect : OPBSatisfiable (statement about the OPB text) (checked via reflection)
+-/
+#guard_msgs in
+veripb_reflect scan_outputx_sat_reflect
+  "PBCatcher/Tests/data/scan/outputx.opb"
+  "PBCatcher/Tests/data/scan/outputx_sat.pbp"
+
+/--
+info: Registered PBCatcher.Tests.Reflect.scan_outputx_earlier_reflect : OPBSatisfiable (statement about the OPB text) (checked via reflection)
+-/
+#guard_msgs in
+veripb_reflect scan_outputx_earlier_reflect
+  "PBCatcher/Tests/data/scan/outputx.opb"
+  "PBCatcher/Tests/data/scan/outputx_earlier.pbp"
+
+/--
+info: Registered PBCatcher.Tests.Reflect.scan_outputNONE_derivable_reflect : OPBSatisfiable (statement about the OPB text) [output claim DERIVABLE FILE not certified] (checked via reflection)
+-/
+#guard_msgs in
+veripb_reflect scan_outputNONE_derivable_reflect
+  "PBCatcher/Tests/data/scan/outputNONE.opb"
+  "PBCatcher/Tests/data/scan/outputNONE_derivable.pbp"
+
+-- A lower bound of 47 bytes, above `maxBoundTokenBytes`: no scanned claim,
+-- the path of version 0.8.0 (claim from the checker) accepts it.
+veripb_reflect scan_vc6_long_lb_reflect
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/scan/vc6_long_lb.pbp"
+
+example := (scan_vc6_long_lb_reflect : PBCatcher.OPBSpec.OPBMinBounds _
+  (some (-1000000000000000000000000000000000000000000000)) (some 3))
+
+/-- The theorem `thm` is proved with the soundness theorem `yes` (its proof
+term contains `yes` and not `no`). -/
+private def provedWith (thm yes no : Lean.Name) : Lean.MetaM Bool := do
+  let some (.thmInfo tv) := (← Lean.getEnv).find? thm
+    | throwError "{thm} is not a theorem"
+  let cs := tv.value.getUsedConstants
+  return cs.contains yes && !cs.contains no
+
+-- The entry point of each theorem: `Fast.checkOPBBoolFast_sound` (UNSAT entry
+-- point) or `Fast.checkOPBClaimBoolFast_sound` (claim entry point) for
+-- `veripb_reflect`, `checkProof_sound` or `checkProofClaim_sound` for
+-- `veripb_reflect_array`.
+#eval show Lean.MetaM Unit from do
+  let u := ``PBCatcher.Reflect.Fast.checkOPBBoolFast_sound
+  let c := ``PBCatcher.Reflect.Fast.checkOPBClaimBoolFast_sound
+  let ua := ``PBCatcher.Reflect.checkProof_sound
+  let ca := ``PBCatcher.Reflect.checkProofClaim_sound
+  for (thm, yes, no) in [
+      -- UNSAT, objective constant 0, conclusion at a line start
+      (``php21_reflect, u, c), (``scan_php21_crlf_reflect, u, c),
+      (``scan_php21_tabs_reflect, u, c), (``scan_php21_crlf_array, ua, ca),
+      -- SAT, BOUNDS (min and max), UNSAT with objective constant 7
+      (``sat3_hint_reflect, c, u), (``vc6_bounds_reflect, c, u),
+      (``scan_max_unequal_reflect, c, u), (``scan_max_unequal_array, ca, ua),
+      (``objconst_eobj7_reflect, c, u), (``scan_objconst_eobj7_array, ca, ua),
+      -- UNSAT, conclusion not at a line start
+      (``scan_php21_oneline_reflect, c, u), (``scan_php21_oneline_array, ca, ua),
+      -- known difference (a): 0.8.0 used `u` and `ua` here
+      (``scan_cu_var_reflect, c, u), (``scan_cu_var_array, ca, ua),
+      -- bound token above the limit: the path of version 0.8.0
+      (``scan_vc6_long_lb_reflect, c, u)] do
+    unless ← provedWith thm yes no do
+      throwError "{thm}: not proved with {yes}"
 
 end PBCatcher.Tests.Reflect
