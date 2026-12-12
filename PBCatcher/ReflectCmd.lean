@@ -134,14 +134,10 @@ def mkFormulaUnsatProof (tacName : Name) (constrsExpr numVarsExpr : Expr)
   | some proof => return proof
   | none => throwError "VeriPB reflection checker rejected the proof"
 
-/-- Build a proof of `claim.holds constrs obj offset` from a VeriPB kernel
-proof, by native evaluation of `Fast.checkProofClaimBoolFast` (per-use axiom,
-rewritten with `Fast.StepRefine.checkProofClaimBoolFast_eq` and passed to
-`checkProofClaim_sound`, as in `mkFormulaUnsatProof`). The arguments must be
-closed terms. -/
-def mkClaimProof (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : Expr)
-    (proofStr : String) (claim : Claim) (ref? : Option Syntax := none)
-    (names : List (String × Nat) := []) : MetaM Expr := do
+/-- `mkClaimProof`, returning `none` if the checker rejects the proof. -/
+def mkClaimProof? (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : Expr)
+    (proofStr : String) (claim : Claim) (ref? : Option Syntax)
+    (names : List (String × Nat)) : MetaM (Option Expr) := do
   let constrsExpr ← instantiateMVars constrsExpr
   let numVarsExpr ← instantiateMVars numVarsExpr
   let objExpr ← instantiateMVars objExpr
@@ -155,9 +151,22 @@ def mkClaimProof (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : 
   | .success ax =>
     let verExpr := mkAppN (mkConst ``checkProofClaimBool) args
     let eqThm := mkAppN (mkConst ``Fast.StepRefine.checkProofClaimBoolFast_eq) args
-    return mkAppN (mkConst ``checkProofClaim_sound)
+    return some <| mkAppN (mkConst ``checkProofClaim_sound)
       (args.push (transferEqTrue fastExpr verExpr eqThm ax))
-  | .notTrue => throwError "VeriPB reflection checker rejected the proof"
+  | .notTrue => return none
+
+/-- Build a proof of `claim.holds constrs obj offset` from a VeriPB kernel
+proof, by native evaluation of `Fast.checkProofClaimBoolFast` (per-use axiom,
+rewritten with `Fast.StepRefine.checkProofClaimBoolFast_eq` and passed to
+`checkProofClaim_sound`, as in `mkFormulaUnsatProof`). The arguments must be
+closed terms. -/
+def mkClaimProof (tacName : Name) (constrsExpr numVarsExpr objExpr offsetExpr : Expr)
+    (proofStr : String) (claim : Claim) (ref? : Option Syntax := none)
+    (names : List (String × Nat) := []) : MetaM Expr := do
+  match ← mkClaimProof? tacName constrsExpr numVarsExpr objExpr offsetExpr proofStr claim
+      ref? names with
+  | some proof => return proof
+  | none => throwError "VeriPB reflection checker rejected the proof"
 
 /-- Add the theorem `name : type := value`: type-check the proof term in
 `MetaM` first, then add it with the kernel check run synchronously
@@ -176,6 +185,122 @@ def registerReflectThm (name : Name) (type value : Expr) (what : String) :
       value := value
     }
   Lean.logInfo m!"Registered {name} : {what} (checked via reflection)"
+
+/-! ## The claim of a certificate, read from its end
+
+The commands read the claim to attempt (UNSAT, SAT, `BOUNDS lb ub`) from the
+certificate's `conclusion` statement and evaluate the checker once with that
+claim. The scan only chooses which proposition to attempt: a wrong choice makes
+the native check reject, and the commands then take the claim from the checker
+(`Fast.proofClaimFast?`), as before. The functions below read the text from its
+end, byte by byte, and allocate nothing but the tokens they return. -/
+
+/-- The bytes `9`, `13`, `32` (tab, carriage return, space): the whitespace
+inside a line that `String.trimAscii` removes. -/
+@[inline] private def isLineBlank (b : UInt8) : Bool := b == 32 || b == 9 || b == 13
+
+/-- The start of the line of `s` that ends at byte `b` (the byte after the
+previous line break, or 0). -/
+private def lineStartBefore (s : String) (b : Nat) : Nat := Id.run do
+  let mut a := b
+  while a > 0 && byteAt s (a - 1) != 10 do a := a - 1
+  return a
+
+/-- The last line of `s` (as `s.splitOn "\n"` splits it) whose text, after
+leading blanks, starts with the bytes of `kw`, without the line break; `none`
+if there is none. Reads the lines from the end, so the cost is the length of
+the text after that line. -/
+def lastLineStarting? (s : String) (kw : String) : Option String := Id.run do
+  let n := s.utf8ByteSize
+  let k := kw.utf8ByteSize
+  let mut b := n
+  -- `b` is the end of the current line; `fuel` bounds the number of lines
+  for _ in [0:n + 1] do
+    let a := lineStartBefore s b
+    let mut j := a
+    while j < b && isLineBlank (byteAt s j) do j := j + 1
+    if j + k ≤ b then
+      let mut ok := true
+      for i in [0:k] do
+        if byteAt s (j + i) != byteAt kw i then ok := false
+      if ok then return some (String.Pos.Raw.extract s ⟨a⟩ ⟨b⟩)
+    if a == 0 then return none
+    b := a - 1
+  return none
+
+/-- The byte after the `k`-th last `;` of `s` outside `%` comments (`k ≥ 1`),
+or `none`. A `%` starts a comment up to the end of its line, and a `;` outside
+a comment is a token of its own, as in the certificate parser
+(`PBCatcher.tokenStart`, `tokenStop`): the `k`-th last such byte is the `k`-th
+last `;` token. -/
+def afterLastSemicolon? (s : String) (k : Nat) : Option Nat := Id.run do
+  let n := s.utf8ByteSize
+  let mut left := k
+  let mut b := n
+  for _ in [0:n + 1] do
+    let a := lineStartBefore s b
+    -- the end of the line's text outside a comment
+    let mut c := a
+    while c < b && byteAt s c != 37 do c := c + 1
+    let mut q := c
+    while q > a do
+      q := q - 1
+      if byteAt s q == 59 then
+        left := left - 1
+        if left == 0 then return some (q + 1)
+    if a == 0 then return none
+    b := a - 1
+  return none
+
+/-- A `conclusion BOUNDS` bound token as the parser reads it (`parseBound`):
+`INF` is `none`, otherwise a signed integer. -/
+private def boundTok? (t : String) : Option (Option Int) :=
+  if t == "INF" then some none else (intTokenVal? t).map some
+
+/-- The claim stated by the last `conclusion` statement of the certificate
+`s`: the statement that follows the third-last `;` token (in a certificate
+that ends with `output ... ; conclusion ... ; end pseudo-Boolean proof ;`, the
+form that every accepted certificate has). `conclusion UNSAT` gives `.unsat`,
+`conclusion SAT` gives `.sat`, `conclusion BOUNDS lb [: id] ub` gives
+`.bounds lb ub` (`INF` is `none`), in VeriPB's orientation (the bounds are on
+the normalized min-form objective). The rest of the statement (the constraint
+id, the solution) is not read. `none` if the text does not have this form. -/
+def scanConclusionClaim? (s : String) : Option Claim := do
+  let p ← afterLastSemicolon? s 3
+  let (t1, p) := scanToken s p
+  guard (t1 == some "conclusion")
+  let (t2, p) := scanToken s p
+  match t2 with
+  | some "UNSAT" => return .unsat
+  | some "SAT" => return .sat
+  | some "BOUNDS" =>
+    let (t3, p) := scanToken s p
+    let lb ← boundTok? (← t3)
+    let (t4, p) := scanToken s p
+    let (t5, _) := if t4 == some ":" then
+        -- the constraint id after `:` is skipped
+        let (_, p) := scanToken s p
+        scanToken s p
+      else (t4, p)
+    let ub ← boundTok? (← t5)
+    return .bounds lb ub
+  | _ => none
+
+/-- `Reflect.outputClaimNote` with the tail scan: the note for the last line
+that starts with `output` (same text as `Reflect.outputClaimNote proofStr`, which
+splits the whole text into lines). -/
+def tailOutputClaimNote (proofStr : String) : String :=
+  match lastLineStarting? proofStr "output" with
+  | some line => Reflect.outputClaimNote line
+  | none => ""
+
+/-- `Reflect.lastConclusionIsUnsat` with the tail scan: the last line that
+starts with `conclusion` continues with `UNSAT` (same value as
+`Reflect.lastConclusionIsUnsat proofStr`). -/
+def tailConclusionIsUnsat (proofStr : String) : Bool :=
+  match lastLineStarting? proofStr "conclusion" with
+  | some line => Reflect.lastConclusionIsUnsat line
+  | none => false
 
 /-! ## `veripb_reflect_array`: theorems about the constraint array -/
 
@@ -202,6 +327,9 @@ the normalized objective has constant 0 (or there is no objective), otherwise
 by `Fast.checkProofClaimBoolFast` with the file's constant and the claim
 `.unsat`; the statement is `formulaUnsat F` either way.
 
+The claim to check is read from the certificate's `conclusion` statement, as
+in `veripb_reflect`, with the same fallback.
+
 This was the statement form of `veripb_reflect` before version 0.8.0. The
 statement is about the array, which the OPB parser computed from the file;
 `veripb_reflect` states the theorem about the OPB text instead. -/
@@ -224,19 +352,45 @@ elab "veripb_reflect_array " n:ident
     let numVarsExpr := mkRawNatLit inst.numVars
     let objExpr ← mkObjectiveExpr objective
     let offsetExpr := toExpr offset
-    let maxNote := (if fromMax then
-      " [max: objective, bounds on its negation]" else "") ++
-      Reflect.outputClaimNote proofStr
-    -- UNSAT without solution logging: the fast path through
-    -- `Fast.checkProofBoolFast` (`mkFormulaUnsatProof?`), only when the
-    -- normalized objective's constant is 0, since that entry point reads the
-    -- objective with constant 0; otherwise the claim entry point below, which
-    -- reads the file's constant, decides (`eobj`, `obju` state the constant)
-    if Reflect.lastConclusionIsUnsat proofStr && offset == 0 then
+    let maxNote (note : String) := (if fromMax then
+      " [max: objective, bounds on its negation]" else "") ++ note
+    let what (claim : Claim) (note : String) : String := match claim with
+      | .unsat => "formulaUnsat" ++ note
+      | .sat => "formulaSatisfiable" ++ note
+      | .bounds lb ub =>
+        s!"formulaBounds, {Reflect.showBound lb} ≤ objective ≤ \
+          {Reflect.showBound ub}{maxNote note}"
+    -- First attempt: the claim of the certificate's `conclusion` statement
+    -- (`scanConclusionClaim?`), one native evaluation. UNSAT without solution
+    -- logging goes through `Fast.checkProofBoolFast` (`mkFormulaUnsatProof?`),
+    -- only when the normalized objective's constant is 0, since that entry
+    -- point reads the objective with constant 0, and the last line that starts
+    -- with `conclusion` says UNSAT (the rule of version 0.8.0, so that the
+    -- proof term is the one that version builds); otherwise the claim entry
+    -- point, which reads the file's constant (`eobj`, `obju` state it)
+    let scanned := scanConclusionClaim? proofStr
+    let unsatEntryTried := scanned == some .unsat && offset == 0 &&
+      tailConclusionIsUnsat proofStr
+    if let some claim := scanned then
+      let proof? ← if unsatEntryTried then
+          mkFormulaUnsatProof? `veripb_reflect constrsExpr numVarsExpr proofStr
+            (some (← getRef)) objExpr inst.names
+        else
+          mkClaimProof? `veripb_reflect constrsExpr numVarsExpr objExpr offsetExpr
+            proofStr claim (some (← getRef)) inst.names
+      if let some proof := proof? then
+        registerReflectThm name (Reflect.claimTypeExpr constrsExpr objExpr offsetExpr claim)
+          proof (what claim (tailOutputClaimNote proofStr))
+        return
+    -- Fallback, the path of version 0.8.0 (with the line rule read from the
+    -- end of the text): no claim found, or the checker rejected the scanned
+    -- claim. The UNSAT entry point is not evaluated a second time with the
+    -- same arguments.
+    if !unsatEntryTried && tailConclusionIsUnsat proofStr && offset == 0 then
       if let some proof ← mkFormulaUnsatProof? `veripb_reflect
           constrsExpr numVarsExpr proofStr (some (← getRef)) objExpr inst.names then
         registerReflectThm name (mkApp (mkConst ``formulaUnsat) constrsExpr) proof
-          ("formulaUnsat" ++ Reflect.outputClaimNote proofStr)
+          ("formulaUnsat" ++ tailOutputClaimNote proofStr)
         return
       -- rejected: `proofClaimFast?` below rejects it too (`hasUnsatConclusion`
       -- and the `.unsat` claim use the same footer rule; they can only
@@ -247,14 +401,8 @@ elab "veripb_reflect_array " n:ident
     | some claim =>
       let proof ← mkClaimProof `veripb_reflect constrsExpr numVarsExpr objExpr
         offsetExpr proofStr claim (ref? := some (← getRef)) (names := inst.names)
-      let what := match claim with
-        | .unsat => "formulaUnsat" ++ Reflect.outputClaimNote proofStr
-        | .sat => "formulaSatisfiable" ++ Reflect.outputClaimNote proofStr
-        | .bounds lb ub =>
-          s!"formulaBounds, {Reflect.showBound lb} ≤ objective ≤ \
-            {Reflect.showBound ub}{maxNote}"
       registerReflectThm name (Reflect.claimTypeExpr constrsExpr objExpr offsetExpr claim)
-        proof what
+        proof (what claim (tailOutputClaimNote proofStr))
 
 /-! ## `veripb_reflect`: theorems about the OPB text -/
 
@@ -348,8 +496,12 @@ objective with constant 0, only when the normalized objective has constant 0
 (or there is none); otherwise (`min: 1 x1 7 ;`, or `min: -1 x1 ;`, whose normal
 form `1 ~x1 - 1` has constant -1) it uses `Fast.checkOPBClaimBoolFast` with
 `.unsat`, which checks `eobj` and `obju` against the file's constant; the
-statement is `OPBUnsat text` either way. The certificate text appears only in
-the proof term. Files above
+statement is `OPBUnsat text` either way. The claim `c` is read from the
+certificate's `conclusion` statement at the end of the text
+(`scanConclusionClaim?`), so the checker runs once; if no claim is found there
+or the checker rejects it, the command runs the checker again to find the claim
+(`Fast.proofClaimFast?`) and reports as before. The certificate text appears
+only in the proof term. Files above
 `defaultMaxOPBBytes` bytes (16,000,000) are refused, since the text becomes part
 of the statement and of the `.olean`; the optional trailing argument
 `(maxOPBBytes := n)` sets another limit:
@@ -378,40 +530,59 @@ elab "veripb_reflect " n:ident
       | .ok r => pure r
       | .error e => throwError "OPB parse error: {e}"
     let opbExpr := mkStrLit opbStr
-    let note := Reflect.outputClaimNote proofStr
-    -- UNSAT without solution logging: the entry point `Fast.checkOPBBoolFast`,
-    -- only when the normalized objective's constant is 0 (that entry point
-    -- reads the objective with constant 0); otherwise the claim entry point
-    -- `Fast.checkOPBClaimBoolFast` with `.unsat` below, which reads it
-    if Reflect.lastConclusionIsUnsat proofStr && inst.objOffset == 0 then
+    -- the text claim of a checker claim; `none` for BOUNDS without an objective
+    let toTextClaim? : Claim → Option TextClaim
+      | .unsat => some .unsat
+      | .sat => some .sat
+      | .bounds lb ub => inst.objective.map fun o =>
+        if o.fromMax then .maxBounds (ub.map (- ·)) (lb.map (- ·)) else .minBounds lb ub
+    let register (tc : TextClaim) (proof : Expr) : TermElabM Unit := do
+      let what := match tc with
+        | .unsat => "OPBUnsat"
+        | .sat => "OPBSatisfiable"
+        | .minBounds lb ub =>
+          s!"OPBMinBounds, {Reflect.showBound lb} ≤ min ≤ {Reflect.showBound ub}"
+        | .maxBounds lb ub =>
+          s!"OPBMaxBounds, {showMaxBound lb} ≤ max ≤ {showMaxBound ub}"
+      registerReflectThm name (textClaimTypeExpr opbExpr tc) proof
+        (what ++ " (statement about the OPB text)" ++ tailOutputClaimNote proofStr)
+    -- First attempt: the claim of the certificate's `conclusion` statement
+    -- (`scanConclusionClaim?`), one native evaluation. UNSAT without solution
+    -- logging goes through the entry point `Fast.checkOPBBoolFast`, only when
+    -- the normalized objective's constant is 0 (that entry point reads the
+    -- objective with constant 0) and the last line that starts with
+    -- `conclusion` says UNSAT (the rule of version 0.8.0, so that the proof
+    -- term is the one that version builds); otherwise through
+    -- `Fast.checkOPBClaimBoolFast`, which reads the constant. A BOUNDS claim on
+    -- a file without an objective is left to the fallback, which reports it.
+    let scanned := scanConclusionClaim? proofStr
+    let unsatEntryTried := scanned == some .unsat && inst.objOffset == 0 &&
+      tailConclusionIsUnsat proofStr
+    if let some tc := scanned.bind toTextClaim? then
+      if let some proof ← mkTextProof? `veripb_reflect opbStr proofStr tc unsatEntryTried
+          (some (← getRef)) then
+        register tc proof
+        return
+    -- Fallback, the path of version 0.8.0 (with the line rule read from the
+    -- end of the text): no claim found, a BOUNDS claim without an objective, or
+    -- the checker rejected the scanned claim. The UNSAT entry point is not
+    -- evaluated a second time with the same arguments.
+    if !unsatEntryTried && tailConclusionIsUnsat proofStr && inst.objOffset == 0 then
       if let some proof ← mkTextProof? `veripb_reflect opbStr proofStr .unsat true
           (some (← getRef)) then
-        registerReflectThm name (textClaimTypeExpr opbExpr .unsat) proof
-          ("OPBUnsat (statement about the OPB text)" ++ note)
+        register .unsat proof
         return
     match Fast.proofClaimFast? inst.constrs inst.numVars inst.objTerms inst.objOffset
         inst.names proofStr with
     | none => throwError "VeriPB reflection checker rejected the proof"
     | some claim =>
-      let tc : TextClaim ← match claim, inst.objective with
-        | .unsat, _ => pure .unsat
-        | .sat, _ => pure .sat
-        | .bounds lb ub, some o =>
-          pure (if o.fromMax then .maxBounds (ub.map (- ·)) (lb.map (- ·)) else .minBounds lb ub)
-        | .bounds _ _, none =>
+      let tc ← match toTextClaim? claim with
+        | some tc => pure tc
+        | none =>
           throwError "veripb_reflect: a BOUNDS conclusion about a formula without an \
             objective has no statement about the OPB text; use veripb_reflect_array"
       match ← mkTextProof? `veripb_reflect opbStr proofStr tc false (some (← getRef)) with
       | none => throwError "VeriPB reflection checker rejected the proof"
-      | some proof =>
-        let what := match tc with
-          | .unsat => "OPBUnsat"
-          | .sat => "OPBSatisfiable"
-          | .minBounds lb ub =>
-            s!"OPBMinBounds, {Reflect.showBound lb} ≤ min ≤ {Reflect.showBound ub}"
-          | .maxBounds lb ub =>
-            s!"OPBMaxBounds, {showMaxBound lb} ≤ max ≤ {showMaxBound ub}"
-        registerReflectThm name (textClaimTypeExpr opbExpr tc) proof
-          (what ++ " (statement about the OPB text)" ++ note)
+      | some proof => register tc proof
 
 end PBCatcher.Reflect

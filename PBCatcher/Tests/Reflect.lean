@@ -813,4 +813,142 @@ open PBCatcher.Reflect in
   | .error k => throw (IO.userError s!"vc6_redok: step {k} rejected")
   IO.println "solution logging tests OK"
 
+/-! ## The claim read from the end of the certificate
+
+The commands first evaluate the checker with the claim of the certificate's
+last `conclusion` statement (`scanConclusionClaim?`) and fall back to the
+claim the checker derives (`Fast.proofClaimFast?`) if the scan finds none or
+the checker rejects it. The theorems below have the statements (and, compared
+by `#print` against version 0.8.0, the proof terms) of the command before the
+scan was added. -/
+
+section ClaimScan
+open PBCatcher.Reflect (scanConclusionClaim? tailOutputClaimNote tailConclusionIsUnsat
+  outputClaimNote lastConclusionIsUnsat Claim)
+
+-- the scanner on texts: UNSAT, SAT with and without a solution, BOUNDS with
+-- and without the `: id` hint and a solution, `INF`, signs, a statement over
+-- several lines with comments, a `;` and the word `conclusion` in comments
+#guard scanConclusionClaim? "output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n" ==
+  some .unsat
+#guard scanConclusionClaim? "output NONE ;\nconclusion SAT;\nend pseudo-Boolean proof;" ==
+  some .sat
+#guard scanConclusionClaim? "output NONE ;\nconclusion SAT : x1 ~x2 ;\nend pseudo-Boolean proof;" ==
+  some .sat
+#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS INF : 6 INF;\nend pseudo-Boolean proof;" ==
+  some (.bounds none none)
+#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS -2 : 6 -2 : x1 ~x2;\nend pseudo-Boolean proof;" ==
+  some (.bounds (some (-2)) (some (-2)))
+#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS +3 5 ;\nend pseudo-Boolean proof;" ==
+  some (.bounds (some 3) (some 5))
+#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS 3 : 11 INF : ;\nend pseudo-Boolean proof;" ==
+  some (.bounds (some 3) none)
+#guard scanConclusionClaim?
+    "output NONE ; % x ;\nconclusion % conclusion UNSAT ;\n BOUNDS 3\n : 11\n 4 ;  % ; ;\n\nend pseudo-Boolean proof;\n\n" ==
+  some (.bounds (some 3) (some 4))
+#guard scanConclusionClaim? "output NONE ; conclusion SAT ; end pseudo-Boolean proof ;" == some .sat
+-- no claim: `conclusion NONE`, a bad bound, too few statements, no conclusion
+#guard scanConclusionClaim? "output NONE ;\nconclusion NONE ;\nend pseudo-Boolean proof;" == none
+#guard scanConclusionClaim? "output NONE ;\nconclusion BOUNDS -INF : 6 INF;\nend pseudo-Boolean proof;" ==
+  none
+#guard scanConclusionClaim? "conclusion SAT ;\nend pseudo-Boolean proof;" == none
+#guard scanConclusionClaim? "f 2 ;\noutput NONE ;\nend pseudo-Boolean proof;" == none
+#guard scanConclusionClaim? "" == none
+
+-- the tail forms of the two line rules agree with the line-splitting helpers
+#guard [ "output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n",
+    "output EQUIOPTIMAL FILE;\nconclusion BOUNDS 3 : 11 3;\nend pseudo-Boolean proof;",
+    "  output DERIVABLE FILE ; \r\nconclusion SAT;\nend pseudo-Boolean proof;",
+    "output NONE ; conclusion UNSAT : 6;\nend pseudo-Boolean proof;",
+    "conclusion UNSAT : 1 ;\n% x\nconclusion SAT ;\noutput NONE ;\n",
+    "", "\n\n", "conclusion", "output" ].all fun t =>
+  tailOutputClaimNote t == outputClaimNote t &&
+    tailConclusionIsUnsat t == lastConclusionIsUnsat t
+
+end ClaimScan
+
+-- Comments (with `;` and the word `conclusion`) before and after the
+-- conclusion, blank lines before `end` and at the end of the text.
+veripb_reflect scan_sat3_comments_reflect
+  "PBCatcher/Tests/data/concl/sat3.opb"
+  "PBCatcher/Tests/data/scan/sat3_comments.pbp"
+
+example := (scan_sat3_comments_reflect : PBCatcher.OPBSpec.OPBSatisfiable _)
+
+-- A conclusion over several lines, with the `: id` hint, a comment and a solution.
+veripb_reflect scan_vc6_multiline_reflect
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/scan/vc6_multiline.pbp"
+
+example := (scan_vc6_multiline_reflect : PBCatcher.OPBSpec.OPBMinBounds _ (some 3) (some 3))
+
+veripb_reflect_array scan_vc6_multiline_array
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/scan/vc6_multiline.pbp"
+
+example := (scan_vc6_multiline_array : PBCatcher.Reflect.formulaBounds _ _ 0 (some 3) (some 3))
+
+-- `max:` objective, bounds over two lines: the statement is about `f`, not `-f`.
+veripb_reflect scan_max_multiline_reflect
+  "PBCatcher/Tests/data/v3/solution_logging_max_objective.opb"
+  "PBCatcher/Tests/data/scan/max_multiline.pbp"
+
+example := (scan_max_multiline_reflect : PBCatcher.OPBSpec.OPBMaxBounds _ (some 2) (some 2))
+
+veripb_reflect_array scan_max_multiline_array
+  "PBCatcher/Tests/data/v3/solution_logging_max_objective.opb"
+  "PBCatcher/Tests/data/scan/max_multiline.pbp"
+
+example := (scan_max_multiline_array :
+  PBCatcher.Reflect.formulaBounds _ _ (-6) (some (-2)) (some (-2)))
+
+-- UNSAT with objective constant 7 (`min: 1 x1 7`), conclusion over three lines:
+-- the claim entry point with `.unsat`.
+veripb_reflect scan_objconst_eobj7_reflect
+  "PBCatcher/Tests/data/concl/objconst_off7.opb"
+  "PBCatcher/Tests/data/scan/objconst_eobj7_multiline.pbp"
+
+example := (scan_objconst_eobj7_reflect : PBCatcher.OPBSpec.OPBUnsat _)
+
+veripb_reflect_array scan_objconst_eobj7_array
+  "PBCatcher/Tests/data/concl/objconst_off7.opb"
+  "PBCatcher/Tests/data/scan/objconst_eobj7_multiline.pbp"
+
+example := (scan_objconst_eobj7_array : PBCatcher.Reflect.formulaUnsat _)
+
+-- Output and conclusion on one line: no line starts with `conclusion`, so the
+-- UNSAT entry point is not used (as in version 0.8.0); the scanned claim
+-- `.unsat` goes to the claim entry point.
+veripb_reflect scan_php21_oneline_reflect
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/scan/php21_oneline.pbp"
+
+example := (scan_php21_oneline_reflect : PBCatcher.OPBSpec.OPBUnsat _)
+
+veripb_reflect_array scan_php21_oneline_array
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/scan/php21_oneline.pbp"
+
+example := (scan_php21_oneline_array : PBCatcher.Reflect.formulaUnsat _)
+
+-- Wrong claims: the scanned claim is rejected, the fallback rejects too, with
+-- the message of version 0.8.0.
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect scan_php21_sat_bad
+  "PBCatcher/Tests/data/php21.opb"
+  "PBCatcher/Tests/data/scan/php21_sat_bad.pbp"
+
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect scan_vc6_multiline_lb_bad
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/scan/vc6_multiline_lb_bad.pbp"
+
+/-- error: VeriPB reflection checker rejected the proof -/
+#guard_msgs in
+veripb_reflect_array scan_vc6_multiline_lb_bad_array
+  "PBCatcher/Tests/data/vc6.opb"
+  "PBCatcher/Tests/data/scan/vc6_multiline_lb_bad.pbp"
+
 end PBCatcher.Tests.Reflect
