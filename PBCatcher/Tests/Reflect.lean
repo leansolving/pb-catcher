@@ -823,7 +823,7 @@ by `#print` against version 0.8.0, the proof terms) of the command before the
 scan was added. -/
 
 section ClaimScan
-open PBCatcher.Reflect (scanConclusionClaim? tailOutputClaimNote tailConclusionIsUnsat
+open PBCatcher.Reflect (scanConclusionClaim? scanConclusion? scanOutputNote scanUnsatEntry
   outputClaimNote lastConclusionIsUnsat Claim)
 
 -- the scanner on texts: UNSAT, SAT with and without a solution, BOUNDS with
@@ -855,15 +855,24 @@ open PBCatcher.Reflect (scanConclusionClaim? tailOutputClaimNote tailConclusionI
 #guard scanConclusionClaim? "f 2 ;\noutput NONE ;\nend pseudo-Boolean proof;" == none
 #guard scanConclusionClaim? "" == none
 
--- the tail forms of the two line rules agree with the line-splitting helpers
-#guard [ "output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n",
-    "output EQUIOPTIMAL FILE;\nconclusion BOUNDS 3 : 11 3;\nend pseudo-Boolean proof;",
-    "  output DERIVABLE FILE ; \r\nconclusion SAT;\nend pseudo-Boolean proof;",
-    "output NONE ; conclusion UNSAT : 6;\nend pseudo-Boolean proof;",
-    "conclusion UNSAT : 1 ;\n% x\nconclusion SAT ;\noutput NONE ;\n",
-    "", "\n\n", "conclusion", "output" ].all fun t =>
-  tailOutputClaimNote t == outputClaimNote t &&
-    tailConclusionIsUnsat t == lastConclusionIsUnsat t
+-- the UNSAT entry rule and the output-claim note agree with the line-splitting
+-- helpers of version 0.8.0 on footers of the accepted form: one statement per
+-- line, several lines, comments, an output claim, `output ... CONSTRAINTS`
+-- over several lines, output and conclusion on one line
+#guard [ "f 2 ;\noutput NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;\n",
+    "f 2 ;\noutput EQUIOPTIMAL FILE;\nconclusion BOUNDS 3 : 11 3;\nend pseudo-Boolean proof;",
+    "f 2 ;\n  output DERIVABLE FILE ; \r\nconclusion SAT;\nend pseudo-Boolean proof;",
+    "f 2 ;\noutput NONE ; conclusion UNSAT : 6;\nend pseudo-Boolean proof;",
+    "f 2 ; output NONE ;\nconclusion UNSAT : 6;\nend pseudo-Boolean proof;",
+    "f 2 ; output EQUISATISFIABLE FILE ;\n conclusion UNSAT : 6;\nend pseudo-Boolean proof;",
+    "f 2 ;\noutput NONE ;\nconclusion\n UNSAT : 6 % c\n;\nend pseudo-Boolean proof;",
+    "f 2 ;\noutput NONE ;\n% conclusion UNSAT ;\n  conclusion UNSAT : 6 ; % x ;\nend\npseudo-Boolean proof ;\n\n",
+    "f 2 ;\noutput EQUIOPTIMAL CONSTRAINTS opb min: 1 x1 ;\n 1 x1 >= 1 ;\n 1 x2 >= 1 ;\nend opb ;\nconclusion BOUNDS 1 : 4 1 ;\nend pseudo-Boolean proof;",
+    "output PERMUTATION 1 2 ;\nconclusion SAT ;\nend pseudo-Boolean proof;" ].all fun t =>
+  (scanConclusion? t).isSome &&
+    scanOutputNote t (scanConclusion? t) == outputClaimNote t &&
+    scanUnsatEntry t 0 (scanConclusion? t) ==
+      (lastConclusionIsUnsat t && scanConclusionClaim? t == some .unsat)
 
 end ClaimScan
 
