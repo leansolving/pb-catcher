@@ -209,19 +209,20 @@ On certificates that the checker accepts, the result differs from version 0.8.0
 in two known ways, both about line rules that 0.8.0 applies to the whole text:
 (a) the proof term and its axiom use the claim entry point
 (`Fast.checkOPBClaimBoolFast` with `.unsat`) instead of the UNSAT entry point
-when a line of the certificate body starts, after blanks, with `conclusion`
-followed after blanks by `UNSAT` (a variable named `conclusionUNSAT...`, or
-variables `conclusion` and `UNSAT...` in a `pol` step) and the real
-`conclusion` token does not start its line (0.8.0 took that body line for the
-conclusion; the statement is the same);
-(b) the output-claim note is read from the real `output` statement where the
-0.8.0 rule (the last line that starts with `output`) was fooled by another
-line that starts with `output` (a variable, or for example a continued
-`def_order` name): it printed that line's note, or no note when the real
-`output` token does not start its line.
+when the last line that starts, after blanks, with `conclusion` is a line of
+the certificate body that continues after blanks with `UNSAT` (a variable
+named `conclusionUNSAT...`, or variables `conclusion` and `UNSAT...` in a
+`pol` step) and the real `conclusion` token does not start its line (0.8.0,
+which reads the last line that starts with `conclusion`, took that body line
+for the conclusion; the statement is the same);
+(b) the output-claim note: 0.8.0 took it from the last line that starts with
+`output`, which can be another line (a variable, or for example a continued
+`def_order` name); the scan takes it from the real `output` statement when its
+token starts its line and gives no note otherwise, as 0.8.0 did when no other
+line starts with `output`.
 The messages agree with 0.8.0 otherwise for evaluations that complete
 normally; an exception inside the first native evaluation propagates, as one
-inside 0.8.0's single evaluation does.
+inside an evaluation of 0.8.0 does.
 
 The functions below read no byte before the last `scanBudgetBytes` bytes of
 the text. This module is not precompiled, so they run in the interpreter; the
@@ -237,8 +238,9 @@ loop: at most `log₂ m + 2` regions, since the region length doubles in every
 round), and the token loops read disjoint parts of the regions
 (`lastLineStartingIn?` reads each line of a region once). The whole scan reads `O(m log m)`
 bytes on every input. Measured on a laptop: 4 MiB of comment lines, blanks or
-empty lines cost at most 0.02 s; 4 MiB of one-token lines, the most tokens per
-byte, cost 0.8 s; a byte loop in the interpreter took 1.4 s for 4 MiB. -/
+empty lines cost at most 0.02 s; 4 MiB of one-token lines cost about 1 s; one
+4 MiB line of two-byte tokens, which both backward searches tokenize, about
+2.2 s; a byte loop in the interpreter took 1.4 s for 4 MiB. -/
 
 /-- The number of bytes at the end of a certificate that `scanConclusion?`
 reads at most (4 MiB). A footer that starts further from the end takes the
