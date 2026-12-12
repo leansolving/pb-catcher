@@ -97,6 +97,7 @@ pb-catcher has the following known differences from VeriPB 3 and CakePB in check
 - All `rup` hint ids are resolved before propagation, so a step with an unknown id after the conflicting hint is rejected.
 - A substitution witness that maps a variable twice to different targets is rejected (both reference checkers use the last entry).
 - An OPB objective without terms counts as absent, so `obji`/`eobj`/`obju` on it are rejected (both reference checkers accept).
+- An objective without terms, including one that `obju` reduced to a constant, has no objective goal in `red` and `dom`. pb-catcher then rejects a `proofgoal` for `#k+2`, or for `#2` without an order (VeriPB 3.0.2 and CakePB accept it; CakePB has the goal, and it is trivially true).
 - `scope leq` in a `red` without a loaded order is rejected (VeriPB 3.0.2 accepts it, and CakePB accepts it with no premises).
 - A certificate that names a variable `x<N>` with N greater than a bound is rejected (VeriPB and CakePB accept it). The bound is the OPB parser's variable count plus the number of tokens of the certificate. The variable count is the largest N of an `x<N>` name in the OPB file plus the number of its other variable names; the `#variable=` header is not used. The tokens are the parser's tokens: words separated by blanks and line breaks, each `;` a token of its own; text from `%` to the end of the line is not counted.
 
@@ -122,10 +123,6 @@ pb-catcher accepts these certificates, and the produced theorems are still true:
 - The UNSAT entry points `checkProofBool`, `Fast.checkProofBoolFast` and `Fast.checkOPBBoolFast` (entry points are the Boolean top-level functions of the checkers) read the objective with constant 0.
 - The reflection commands use them only when the normalized objective has constant 0 or there is no objective. Otherwise they check `conclusion UNSAT` with the claim entry point and the file's constant: `min: 1 x1 7 ;` has constant 7, and `min: -1 x1 ;` has the normal form `1 ~x1 - 1` with constant -1. So they reject an `eobj` that omits the constant, such as `eobj 1 x1 ;` for `min: 1 x1 7 ;`, as both reference checkers do.
 - Called directly (by hand or through `mkFormulaUnsatProof`), these entry points still accept such an `eobj`. No false theorem follows, since unsatisfiability does not depend on the objective.
-
-**Verdict of a reference checker not recorded**
-
-- An objective without terms, including one that `obju` reduced to a constant, has no objective goal in `red` and `dom`. pb-catcher then rejects a `proofgoal` for `#k+2`, or for `#2` without an order (CakePB has the goal, and it is trivially true).
 
 ## Trust base
 
@@ -178,5 +175,5 @@ CI runs six scripts that check the axioms of the project's theorems, the code th
 - The Lean compiler, the runtime and the core-library primitives (including the `implemented_by`/`extern` code of the core library) are trusted.
 - The compiler is trusted to apply the seven `@[csimp]` rules as specified.
 - For the theorems of `veripb_reflect` (see [Usage](../README.md#usage)), the specification `PBCatcher/OPBSpecCore.lean` (159 code lines, no imports) is trusted as the meaning of an OPB text, and each such theorem is about the text in its statement, not about a file on disk.
-- For the application commands, the Lean encodings and their statements are trusted.
+- For the application commands, the problem predicate in the statement and the definitions of its instances (such as `hasIndependentSet` and `paley`) are trusted as the meaning of the theorem. The encoding is not trusted: a bridge theorem proved in Lean derives the predicate from the checker's verdict on the encoded instance. The Ramsey predicates are stated through the pair-numbering function `edgeVar`, which is therefore part of the trusted definition.
 - The certificate parser, which both checkers share, is not verified and needs no trust, since its `partial` functions are opaque to the logic and the soundness theorem applies to every parser output.
