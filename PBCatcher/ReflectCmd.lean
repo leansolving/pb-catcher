@@ -58,8 +58,10 @@ function, and the rule only selects equal code for it).
 This module is not precompiled: it imports the refinement proofs
 (`PBCatcher.StepRefine`), which belong to the library `PBCatcher`, and a
 precompiled module must not import a module of another library (see the
-comment in `lakefile.toml`). The commands are cheap; OPB parsing and the
-checker functions run in the precompiled modules. The closed term handed to
+comment in `lakefile.toml`). OPB parsing and the checker functions run in
+the precompiled modules. The claim scan (`scanConclusion?`, below) runs in
+the interpreter on at most the last 4 MiB of the certificate, through
+precompiled token functions. The closed term handed to
 native evaluation (the two texts, the constraint array literal, or an
 application's `encode …` term, applied to the checker) is compiled by
 `nativeEqTrue` itself as an auxiliary definition, and that definition calls
@@ -199,7 +201,8 @@ certificate's `conclusion` statement, read from the end of the text
 (`scanConclusion?`). The scan only chooses which proposition to attempt. It is
 not a footer validator: it reads `x ; conclusion SAT ; y ;` as `.sat`, and the
 native check decides. If the scan finds no claim (or reaches its byte budget),
-the conclusion is BOUNDS on a file without an objective, or the checker rejects
+the conclusion is BOUNDS on a file without an objective (`veripb_reflect`
+only), or the checker rejects
 the scanned claim, the commands run the code of version 0.8.0 (claim from the
 checker, `Reflect.lastConclusionIsUnsat`, `Reflect.outputClaimNote`), unchanged
 except for one skip: its UNSAT entry point is not evaluated again when the
@@ -492,7 +495,8 @@ offset` (normalized nonnegative terms `obj`, constant `offset`). For
 `max: f` the parser negates the objective, so the statement is about `−f`:
 `lb` gives `f ≤ −lb` for every solution and `ub` gives a solution with
 `f ≥ −ub`. An UNSAT conclusion is checked by `Fast.checkProofBoolFast` when
-the normalized objective has constant 0 (or there is no objective), otherwise
+the normalized objective has constant 0 (or there is no objective) and the
+line of the `conclusion` statement starts with `conclusion UNSAT`, otherwise
 by `Fast.checkProofClaimBoolFast` with the file's constant and the claim
 `.unsat`; the statement is `formulaUnsat F` either way.
 
@@ -686,14 +690,17 @@ soundness theorem `Fast.checkOPBBoolFast_sound` or
 `Fast.checkOPBClaimBoolFast_sound` (`PBCatcher/ReflectText.lean`) applied to
 that axiom. `conclusion UNSAT` uses `Fast.checkOPBBoolFast`, which reads the
 objective with constant 0, only when the normalized objective has constant 0
-(or there is none); otherwise (`min: 1 x1 7 ;`, or `min: -1 x1 ;`, whose normal
+(or there is none) and the line of the `conclusion` statement starts with
+`conclusion UNSAT`; otherwise (`min: 1 x1 7 ;`, or `min: -1 x1 ;`, whose normal
 form `1 ~x1 - 1` has constant -1) it uses `Fast.checkOPBClaimBoolFast` with
 `.unsat`, which checks `eobj` and `obju` against the file's constant; the
 statement is `OPBUnsat text` either way. The claim `c` is read from the
 certificate's `conclusion` statement at the end of the text
-(`scanConclusion?`), so the checker runs once; if no claim is found there
-or the checker rejects it, the command runs the code of version 0.8.0
-(the claim from `Fast.proofClaimFast?`) and reports as that version did. The certificate text appears
+(`scanConclusion?`), so the checker runs once. If the scan finds no claim,
+the claim is BOUNDS on a file without an objective, or the checker rejects
+the scanned claim, the command runs the code of version 0.8.0 and reports as
+that version did. That code reads the claim with `Fast.proofClaimFast?` and
+then evaluates the checker natively, so the checker runs again. The certificate text appears
 only in the proof term. Files above
 `defaultMaxOPBBytes` bytes (16,000,000) are refused, since the text becomes part
 of the statement and of the `.olean`; the optional trailing argument

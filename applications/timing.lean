@@ -16,8 +16,8 @@ the checker runs in the IR interpreter (about 17 times slower):
       applications/timing.lean
 
 (`.so` on Linux). `applications/benchmark.py` measures the end-to-end
-`veripb_reflect` command, which adds Lean startup, the compilation of the
-constraint array inside `nativeEqTrue`, and the kernel check.
+`veripb_reflect` command, which adds Lean startup, the claim scan, the OPB
+parse inside the native evaluation, and the kernel check.
 -/
 
 namespace PBCatcher.Timing

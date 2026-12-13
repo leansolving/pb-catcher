@@ -820,12 +820,13 @@ last `conclusion` statement (`scanConclusion?`) and run the code of version
 0.8.0 if the scan finds none (or reaches its byte budget, or reads a bound
 token longer than `maxBoundTokenBytes`) or the checker rejects the claim. The
 statements below are those of version 0.8.0. So are the proof terms, except in
-the two known differences listed in the module docstring of
-`PBCatcher/ReflectCmd.lean` (entry point when the last line that starts,
+known difference (a), and the messages, except in known difference (b); both
+are listed in the module docstring of `PBCatcher/ReflectCmd.lean` ((a) entry
+point when the last line that starts,
 after blanks, with `conclusion` is a body line that continues after blanks with
 `UNSAT`, as a variable `conclusionUNSAT...` or variables `conclusion` and
 `UNSAT...` in a `pol` step, and the real `conclusion` token does not start its
-line; output-claim note when another line starts with `output`), which the
+line; (b) output-claim note when another line starts with `output`), which the
 tests below pin. -/
 
 section ClaimScan

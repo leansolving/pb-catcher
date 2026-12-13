@@ -9,8 +9,9 @@ import PBCatcher.Reflect
 # Fast checker differential test
 
 `PBCatcher.Reflect.checkProofBool` (verified, List-based) has the soundness
-proof; `veripb_reflect` evaluates `PBCatcher.Reflect.Fast.checkProofBoolFast`
-natively and transfers the result with the proved equality
+proof; `veripb_reflect_array` evaluates `PBCatcher.Reflect.Fast.checkProofBoolFast`
+natively (`veripb_reflect` evaluates `Fast.checkOPBBoolFast`, which calls it)
+and transfers the result with the proved equality
 `StepRefine.checkProofBoolFast_eq`. This regression test runs the verified
 step function `execStepsFuel` and the fast step function
 `Fast.execFStepsFuel` side by side, one proof step at a time, and
@@ -181,7 +182,8 @@ def runOneClaimStr (name opbStr proofStr : String) (fullEvery : Nat := 1)
       chk := fast.chk }
   if cSlow != cFast then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, fast {repr cFast}")
-  -- the runtime entry point (what `veripb_reflect` evaluates natively)
+  -- the runtime claim function (the natively evaluated `checkProofClaimBoolFast`
+  -- compares its result with the claim)
   let cRun := Fast.proofClaimFast? constrs inst.numVars obj offset inst.names proofStr
   if cSlow != cRun then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, \
