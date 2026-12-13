@@ -116,6 +116,9 @@ pb-catcher accepts these certificates, and the produced theorems are still true:
 - `sol : v` on an instance without an objective is accepted with `v = 0` (CakePB; VeriPB rejects).
 - An upper bound above the best solution value and `conclusion SAT`/`UNSAT` on an instance with an objective are accepted (as in CakePB; VeriPB rejects them).
 - `conclusion SAT : ;` is read as the all-false assignment, as CakePB does, and accepted when that assignment satisfies the formula. VeriPB 3.0.2 reads it as no hint and rejects it when no solution was logged (it reads an upper bound `ub : ;` likewise).
+- A fresh auxiliary variable of a transitivity proof (`fresh_aux_1`) may have a name without the `$` prefix, such as `x1`, as in CakePB (VeriPB 3.0.2 requires the prefix and reports a syntax error). The fresh variables must still be pairwise distinct and distinct from the variables of the order.
+- If the subproof of a `dom` step closes with `qed : id` on a contradiction, every goal counts as discharged, also when a `proofgoal` stands in a scope that does not fit its goal (CakePB accepts it; VeriPB 3.0.2 rejects the misplaced `proofgoal`).
+- `deld` of an id that no statement has created yet deletes nothing and is accepted, as in CakePB (VeriPB 3.0.2 rejects the id as out of range).
 
 **Other behavior**
 
