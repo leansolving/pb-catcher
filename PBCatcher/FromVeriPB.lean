@@ -767,7 +767,7 @@ def parseSubstPairs (pairs : List (String × String)) (numVars : Nat) :
             else .ok (.negLit j)
           | .error e => .error s!"invalid substitution value '{valStr}': {e}"
         -- a repeated entry with the same target is ignored, a conflicting one is
-        -- an error (CakePB; VeriPB keeps the first)
+        -- an error (VeriPB and CakePB use the last entry)
         match seen[varIdx]? with
         | some sv' =>
           if sv' == sv then go rest seen acc
@@ -3169,7 +3169,7 @@ private def isNilExpr (e : Expr) : Bool :=
     Works under `2*nvars + 1` quantifiers:
     `a₁ .. aₙ : Prop, pv : Nat → Prop, h₁ : pv 0 ↔ a₁, ..., hₙ : pv (n-1) ↔ aₙ`
 
-    Mirrors LRAT's `buildReify` from `FromLRAT.lean`. -/
+    Mirrors `buildReify` from Mathlib's `Mathlib/Tactic/Sat/FromLRAT.lean`. -/
 partial def buildReify (ctx ctx' proof : Expr) (nvars : Nat) : Except String (Expr × Expr) := do
   let (e, pr) ← reifyFmla ctx'
   -- Build: fun (pv : Nat → Prop) (h₁ : pv 0 ↔ a₁) ... (hₙ : pv (n-1) ↔ aₙ) => pr

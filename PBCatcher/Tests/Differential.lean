@@ -9,8 +9,9 @@ import PBCatcher.Reflect
 # Fast checker differential test
 
 `PBCatcher.Reflect.checkProofBool` (verified, List-based) has the soundness
-proof; `veripb_reflect` evaluates `PBCatcher.Reflect.Fast.checkProofBoolFast`
-natively and transfers the result with the proved equality
+proof; `veripb_reflect_array` evaluates `PBCatcher.Reflect.Fast.checkProofBoolFast`
+natively (`veripb_reflect` evaluates `Fast.checkOPBBoolFast`, which calls it)
+and transfers the result with the proved equality
 `StepRefine.checkProofBoolFast_eq`. This regression test runs the verified
 step function `execStepsFuel` and the fast step function
 `Fast.execFStepsFuel` side by side, one proof step at a time, and
@@ -181,7 +182,8 @@ def runOneClaimStr (name opbStr proofStr : String) (fullEvery : Nat := 1)
       chk := fast.chk }
   if cSlow != cFast then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, fast {repr cFast}")
-  -- the runtime entry point (what `veripb_reflect` evaluates natively)
+  -- the runtime claim function (the natively evaluated `checkProofClaimBoolFast`
+  -- compares its result with the claim)
   let cRun := Fast.proofClaimFast? constrs inst.numVars obj offset inst.names proofStr
   if cSlow != cRun then
     throw (IO.userError s!"{name}: claim differs: verified {repr cSlow}, \
@@ -575,7 +577,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
   -- (sound: it is the input constraint 6).
   runOne "polcut_clamp" (pc ++ "polcut.opb") (pc ++ "polcut_clamp.pbp")
   -- Conclusions SAT and BOUNDS, solution values and the objective offset
-  -- (Tests/data/concl). The expected claim is PBLean's verdict; every
+  -- (Tests/data/concl). The expected claim is pb-catcher's verdict; every
   -- verdict agrees with CakePB (cake_pb, CakeML master 2026-10-21), and with
   -- VeriPB 3.0.1 except where noted.
   let cd := d ++ "concl/"
@@ -675,7 +677,7 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 
 -- interactions of the dominance statements (Tests/data/inter).
 -- Verdicts of VeriPB 3.0.1 / CakePB
--- in the comments; PBLean agrees with CakePB everywhere except c1_red and
+-- in the comments; pb-catcher agrees with CakePB everywhere except c1_red and
 -- c1_dom (accept side) and goalid_01_dom, goalid_02_red,
 -- goalid_03_obj (reject side). lex2 is the 2-bit lex order of Tests/data/dom, lex1 the 1-bit one.
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
@@ -761,7 +763,8 @@ open PBCatcher.Tests.Differential PBCatcher.Reflect in
 
 -- repeated witness entries (Tests/data/wit, found by a mutation campaign):
 -- a repeated entry with the same target is accepted (VeriPB and CakePB accept),
--- a conflicting one is rejected (CakePB rejects, VeriPB keeps the first entry)
+-- a conflicting one is rejected (VeriPB and CakePB use the last entry; here
+-- VeriPB accepts by autoproving the goals, CakePB rejects since they have no proof)
 open PBCatcher.Tests.Differential PBCatcher.Reflect in
 #eval show IO Unit from do
   let w := "PBCatcher/Tests/data/wit/"

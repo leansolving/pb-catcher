@@ -1,6 +1,6 @@
 # pb-catcher reference
 
-This file contains the architecture of pb-catcher, the supported VeriPB rules, the known differences to VeriPB 3 and CakePB, and the trust base. Its commands and terms are introduced in the [README](../README.md).
+This file contains the architecture of pb-catcher, the supported VeriPB rules, the known differences from VeriPB 3 and CakePB, and the trust base. Its commands and terms are introduced in the [README](../README.md).
 
 ## Architecture
 
@@ -46,24 +46,24 @@ The trusted components and the guarantees of the CI checks are listed under [Tru
 - `rup` (reverse unit propagation)
 - `ia` (implication)
 - `pbc`/`subproof`/`qed` (proof by contradiction)
-- `red` (redundance-based strengthening with explicit subproofs and proof goals: the obligations of the step, each proved in a nested subproof)
+- `red` (redundance-based strengthening with explicit subproofs and proof goals: the obligations of the step, each proved in a nested subproof); in `red` and `dom` the keyword `begin` is accepted in place of `subproof`
 - `deld`/`delc` (deletion, including checked core deletion `delc id : witness : subproof`; the core is VeriPB's core set, a marked subset of the constraint database)
-- `core`, `strengthening_to_core`
+- `core id` and `core range lo hi` (`core range` adds the constraints with ids from lo to hi - 1 to the core; CakePB does not parse it), `strengthening_to_core`
 - `sol`/`soli`/`obji` (solution logging and objective-improvement assertions)
 - `eobj`/`obju new|diff` (objective equality and objective updates with core-only subproofs)
 - `f` (formula size)
 - `output NONE` and `output DERIVABLE/EQUISATISFIABLE/EQUIOPTIMAL FILE`
 - `conclusion UNSAT/SAT/BOUNDS`. The checker rejects `conclusion UNSAT` after a logged solution, as VeriPB and CakePB do. It also checks the steps of a certificate with `conclusion NONE`, but no theorem follows from such a certificate (see [Usage](../README.md#usage)).
-- `def_order` (spec, transitivity and reflexivity proofs checked, with the conditions listed under the [known differences](#known-differences-to-veripb-3-and-cakepb))
+- `def_order` (spec, transitivity and reflexivity proofs checked, with the conditions listed under the [known differences](#known-differences-from-veripb-3-and-cakepb))
 - `load_order`
-- `dom` (dominance-based strengthening under a loaded order, with `scope leq`/`scope geq` blocks and the conditions listed under the [known differences](#known-differences-to-veripb-3-and-cakepb))
+- `dom` (dominance-based strengthening under a loaded order, with `scope leq`/`scope geq` blocks and the conditions listed under the [known differences](#known-differences-from-veripb-3-and-cakepb))
 - `red`, checked `delc` and `obju` while an order is loaded (`red` and checked `delc` with the conditions listed under the known differences)
 
 `output ... IMPLICIT/PERMUTATION/CONSTRAINTS` is parsed but rejected by the checker.
 
-## Known differences to VeriPB 3 and CakePB
+## Known differences from VeriPB 3 and CakePB
 
-pb-catcher has the following known differences to VeriPB 3 and CakePB in checking certificates. The OPB dialect is described under "Input and limits" in [Usage](../README.md#usage), and the rules that pb-catcher supports under [Supported VeriPB rules](#supported-veripb-rules). VeriPB and CakePB are called the reference checkers below. The verdicts are those of VeriPB 3.0.2, unless an item names another version, and of CakePB at commit `438b8f8`.
+pb-catcher has the following known differences from VeriPB 3 and CakePB in checking certificates. The OPB dialect is described under "Input and limits" in [Usage](../README.md#usage), and the rules that pb-catcher supports under [Supported VeriPB rules](#supported-veripb-rules). VeriPB and CakePB are called the reference checkers below. The verdicts are those of VeriPB 3.0.2, unless an item names another version, and of CakePB at commit `438b8f8`.
 
 **pb-catcher follows CakePB where VeriPB accepts**
 
@@ -71,8 +71,11 @@ pb-catcher has the following known differences to VeriPB 3 and CakePB in checkin
 - `rup C : hints` is checked by verified PB unit propagation in one pass over the hints in order, with the negated target only through an explicit `~`, as CakePB checks it (VeriPB repeats passes over the hints until nothing propagates and propagates the negated target first in every check, so it accepts some hint orders that pb-catcher rejects). `veripb_proof` builds an addition-based proof for `rup` steps instead.
 - Directly before the end line, a `%` comment line that ends with a carriage return without a line feed is rejected (VeriPB 3.0.2 accepts it; CakePB rejects it). Only a line feed ends a comment, so this comment includes the end line.
 - As in CakePB, pb-catcher rejects a `dom` step without a loaded order (VeriPB accepts `dom` without an order). If its subproof closes with `qed : id` on a contradiction, every goal counts as discharged. Otherwise each of its core, order and objective goals must be proved or syntactically discharged, and its strict goal must be proved by an explicit `proofgoal` outside any scope or in `scope geq` (VeriPB autoproves missing goals).
-- Under a loaded order, pb-catcher requires a proof or a syntactic discharge of the order goals and the objective goal of `red` and checked `delc` (VeriPB autoproves them), and for a plain `delc` it requires every constraint to be in the core (CakePB; VeriPB accepts). It does not require the order goals when the substitution witness maps no variable of the loaded literals.
+- Under a loaded order, pb-catcher requires a proof or a syntactic discharge of the order goals and the objective goal of `red` and checked `delc` (VeriPB autoproves them). It does not require the order goals when the substitution witness maps no variable of the loaded literals.
+- Under a loaded order or under `strengthening_to_core`, pb-catcher requires every constraint to be in the core at a plain `delc` (CakePB; VeriPB accepts). Under `strengthening_to_core` this rejects a plain `delc` while the database contains a constraint derived after `on` (VeriPB 3.0.2 accepts it).
 - Under `strengthening_to_core`, pb-catcher adds every constraint to the core at `on` and requires a proof or a syntactic discharge of the `red` goals of core constraints (CakePB; VeriPB only sets a flag and autoproves missing goals).
+- Without a loaded order, each goal of a `red` step that is not syntactically discharged needs a `proofgoal` that ends with `qed : id`, unless the subproof itself ends with `qed : id` on a contradiction. pb-catcher rejects a missing database or objective goal and a `proofgoal` that ends with `qed ;` (CakePB rejects both; VeriPB 3.0.2 autoproves the missing goals and accepts the `proofgoal`).
+- `ia` without the hint `: id` is parsed and rejected (CakePB rejects it at parse time; VeriPB 3.0.2 accepts it).
 - `scope geq` in a `red` is rejected, as by CakePB (VeriPB 3.0.2 accepts an empty `scope geq` there).
 - The order's aux variables must not occur in the database, the constraint, the objective or the image of the substitution witness at any `dom`, and at a `red` or checked `delc` that uses a scope or touches the loaded literals and does not close with `qed : id` (CakePB; VeriPB checks none of these conditions and accepts such certificates).
 - A `def_order` without a reflexivity block is rejected (CakePB; VeriPB accepts it when every reflexivity goal is trivial).
@@ -94,6 +97,8 @@ pb-catcher has the following known differences to VeriPB 3 and CakePB in checkin
 - All `rup` hint ids are resolved before propagation, so a step with an unknown id after the conflicting hint is rejected.
 - A substitution witness that maps a variable twice to different targets is rejected (both reference checkers use the last entry).
 - An OPB objective without terms counts as absent, so `obji`/`eobj`/`obju` on it are rejected (both reference checkers accept).
+- An objective without terms, including one that `obju` reduced to a constant, has no objective goal in `red` and `dom`. pb-catcher then rejects a `proofgoal` for `#k+2`, or for `#2` without an order (VeriPB 3.0.2 and CakePB accept it; CakePB has the goal, and it is trivially true).
+- `scope leq` in a `red` without a loaded order is rejected (VeriPB 3.0.2 accepts it, and CakePB accepts it with no premises).
 - A certificate that names a variable `x<N>` with N greater than a bound is rejected (VeriPB and CakePB accept it). The bound is the OPB parser's variable count plus the number of tokens of the certificate. The variable count is the largest N of an `x<N>` name in the OPB file plus the number of its other variable names; the `#variable=` header is not used. The tokens are the parser's tokens: words separated by blanks and line breaks, each `;` a token of its own; text from `%` to the end of the line is not counted.
 
 **pb-catcher accepts, a reference checker rejects**
@@ -107,22 +112,19 @@ pb-catcher accepts these certificates, and the produced theorems are still true:
 - A database goal of `red` or a core goal of `dom` may be discharged by equality with any proved goal of compatible scope, also one whose own goal CakePB skips as trivial (CakePB rejects it; VeriPB accepts it).
 - In the strict goal of `dom` and in the numbered database and core goals, an id with a leading zero is matched by its number (`#02`, `07`) (CakePB accepts them; VeriPB 3.0.2 rejects them as a syntax error).
 - Blanks, tabs and line breaks after the end line are accepted (CakePB rejects an empty or blank line there). Any other text, a `%` comment included, is a parse error, as in VeriPB 3.0.2.
-- The output line is `output NONE ;` or an output claim `output DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL FILE ;`. Output claims `output G FILE` are accepted without the output formula when CakePB's bound-side conditions hold (CakePB rejects `EQUISATISFIABLE`/`EQUIOPTIMAL` without the file). The claim about the output formula is not certified, and the command says so in its message. The produced theorem states only the claim of the `conclusion` line.
+- The output line is `output NONE ;` or an output claim `output DERIVABLE|EQUISATISFIABLE|EQUIOPTIMAL FILE ;`. Output claims `output G FILE` are accepted without the output formula when CakePB's bound-side conditions hold (CakePB rejects `EQUISATISFIABLE`/`EQUIOPTIMAL` without the file). The claim about the output formula is not certified. The command says so in its message when the `output` statement starts its line. The produced theorem states only the claim of the `conclusion` line.
 - `sol : v` on an instance without an objective is accepted with `v = 0` (CakePB; VeriPB rejects).
 - An upper bound above the best solution value and `conclusion SAT`/`UNSAT` on an instance with an objective are accepted (as in CakePB; VeriPB rejects them).
+- `conclusion SAT : ;` is read as the all-false assignment, as CakePB does, and accepted when that assignment satisfies the formula. VeriPB 3.0.2 reads it as no hint and rejects it when no solution was logged (it reads an upper bound `ub : ;` likewise).
 
 **Other behavior**
 
 - A `red` step without `: subproof` takes two constraint ids in pb-catcher (the negated constraint, then the constraint) and one in VeriPB, so the ids of later constraints differ by one (CakePB does not parse a `red` without `: subproof`).
 - The UNSAT entry points `checkProofBool`, `Fast.checkProofBoolFast` and `Fast.checkOPBBoolFast` (entry points are the Boolean top-level functions of the checkers) read the objective with constant 0.
-- The reflection commands use them only when the normalized objective has constant 0 or there is no objective. Otherwise they check `conclusion UNSAT` with the claim entry point and the file's constant: `min: 1 x1 7 ;` has constant 7, and `min: -1 x1 ;` has the normal form `1 ~x1 - 1` with constant -1. So they reject an `eobj` that omits the constant, such as `eobj 1 x1 ;` for `min: 1 x1 7 ;`, as both reference checkers do.
+- The reflection commands use them only when the normalized objective has constant 0 or there is no objective, and `veripb_reflect` and `veripb_reflect_array` only when, in addition, the line of the `conclusion` statement starts with `conclusion UNSAT`. Otherwise they check `conclusion UNSAT` with the claim entry point and the file's constant: `min: 1 x1 7 ;` has constant 7, and `min: -1 x1 ;` has the normal form `1 ~x1 - 1` with constant -1. So they reject an `eobj` that omits the constant, such as `eobj 1 x1 ;` for `min: 1 x1 7 ;`, as both reference checkers do.
 - Called directly (by hand or through `mkFormulaUnsatProof`), these entry points still accept such an `eobj`. No false theorem follows, since unsatisfiability does not depend on the objective.
-
-**Verdict of a reference checker not recorded**
-
-- `scope leq` in a `red` without a loaded order is rejected (CakePB accepts it with no premises).
-- An objective without terms, including one that `obju` reduced to a constant, has no objective goal in `red` and `dom`. pb-catcher then rejects a `proofgoal` for `#k+2`, or for `#2` without an order (CakePB has the goal, and it is trivially true).
-- `conclusion SAT : ;` is read as the all-false assignment, as CakePB does. VeriPB reads it as no hint (it reads an upper bound `ub : ;` likewise).
+- `veripb_reflect` and `veripb_reflect_array` read the claim from the `conclusion` statement in the last 4 MiB of the certificate and evaluate the checker once. The scan only selects the claim: a wrong claim makes the native check fail. If the scan finds no claim, a bound token is longer than 40 bytes, or the checker rejects the claim, the commands run the code of version 0.8.0. The scan runs in the interpreter and reads O(m log m) bytes, where m is at most 4 MiB. On a laptop it took at most 2.2 s (one 4 MiB line of two-byte tokens) and 0.02 s on 4 MiB of comment or blank lines.
+- On accepted certificates the statements of these two commands equal those of version 0.8.0. The proof term uses the claim entry point with `.unsat` when a body line starts with `conclusion` followed by `UNSAT` and the real `conclusion` token does not start its line. The output-claim note comes from the real `output` statement.
 
 ## Trust base
 
@@ -175,5 +177,5 @@ CI runs six scripts that check the axioms of the project's theorems, the code th
 - The Lean compiler, the runtime and the core-library primitives (including the `implemented_by`/`extern` code of the core library) are trusted.
 - The compiler is trusted to apply the seven `@[csimp]` rules as specified.
 - For the theorems of `veripb_reflect` (see [Usage](../README.md#usage)), the specification `PBCatcher/OPBSpecCore.lean` (159 code lines, no imports) is trusted as the meaning of an OPB text, and each such theorem is about the text in its statement, not about a file on disk.
-- For the application commands, the Lean encodings and their statements are trusted.
+- For the application commands, the problem predicate in the statement and the definitions of its instances (such as `hasIndependentSet` and `paley`) are trusted as the meaning of the theorem. The encoding is not trusted: a bridge theorem proved in Lean derives the predicate from the checker's verdict on the encoded instance. The Ramsey predicates are stated through the pair-numbering function `edgeVar`, which is therefore part of the trusted definition.
 - The certificate parser, which both checkers share, is not verified and needs no trust, since its `partial` functions are opaque to the logic and the soundness theorem applies to every parser output.

@@ -18,8 +18,8 @@ import PBCatcher.VertexCover
 import PBCatcher.Chromatic
 
 /-!
-# VeriPB: Verified Pseudo-Boolean Proof Checking
+# pb-catcher: Verified Pseudo-Boolean Proof Checking
 
-This is the root import file for the VeriPB library, which provides
+This is the root import file for the pb-catcher library, which provides
 kernel-verified checking of VeriPB pseudo-Boolean proofs in Lean 4.
 -/

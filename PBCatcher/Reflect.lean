@@ -6252,8 +6252,9 @@ theorem proofClaim?_sound (constrs : Array Constr) (numVars : Nat)
       | none => simp [hlast] at h
     | none => simp [hexec] at h
 
-/-- Soundness of the Boolean entry point used by `veripb_reflect` and the
-application commands (`mkClaimProof`) for every claim kind, originally for SAT
+/-- Soundness of the Boolean entry point used by `veripb_reflect_array` and the
+application commands (`mkClaimProof`), and inside
+`Fast.checkOPBClaimBoolFast_sound`, for every claim kind, originally for SAT
 and BOUNDS conclusions. -/
 theorem checkProofClaim_sound (constrs : Array Constr) (numVars : Nat)
     (objective : Objective) (offset : Int) (names : List (String × Nat))
