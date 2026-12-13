@@ -1,5 +1,5 @@
 name = "PBCatcher"
-version = "0.8.0"
+version = "0.8.1"
 defaultTargets = ["PBCatcher", "PBCatcherAudit"]
 
 [leanOptions]
