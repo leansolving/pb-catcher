@@ -1,7 +1,7 @@
 # pb-catcher: VeriPB Proof Certificates for Lean 4
 
 [![CI](https://github.com/leansolving/pb-catcher/actions/workflows/ci.yml/badge.svg)](https://github.com/leansolving/pb-catcher/actions/workflows/ci.yml)
-[![Lean](https://img.shields.io/badge/Lean-v4.36.0-blue)](https://github.com/leanprover/lean4/releases/tag/v4.36.0)
+[![Lean](https://img.shields.io/badge/Lean-v4.37.0-blue)](https://github.com/leanprover/lean4/releases/tag/v4.37.0)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 **pb-catcher** provides verified pseudo-Boolean (PB) proof checking in Lean 4 (a pseudo-Boolean constraint is a linear inequality over 0/1 literals). It reads certificates in the kernel format of [VeriPB](https://gitlab.com/MIAOresearch/software/VeriPB) and produces Lean theorems. VeriPB is a checker of pseudo-Boolean certificates of unsatisfiability, satisfiability and optimality bounds. pb-catcher is analogous to `Std.Tactic.BVDecide` (the library of Lean's `bv_decide` tactic, which checks LRAT certificates), but for pseudo-Boolean reasoning. VeriPB's kernel format is the fully elaborated proof format produced by `veripb --elaborate`, in which every inference step is made explicit; in this README, a file in this format is called a certificate. The checker runs as compiled native code (see [Trust](#trust)). The command `veripb_reflect` states its theorems about the text of the OPB file (the input instance in the OPB text format of pseudo-Boolean solvers). pb-catcher is a standalone Lean 4 project with no Mathlib dependency.

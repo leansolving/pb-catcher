@@ -60,7 +60,7 @@ def bl (l : List Char) : Nat := (bytes l).length
 theorem enc_length (c : Char) : (String.utf8EncodeChar c).length = c.utf8Size := by simp
 
 theorem toByteArray_eq (s : String) : s.toByteArray = (bytes s.toList).toByteArray := by
-  rw [← String.utf8Encode_toList]; rfl
+  rw [← String.utf8Encode_toList, List.utf8Encode_eq_toByteArray]; rfl
 
 theorem utf8ByteSize_eq (s : String) : s.utf8ByteSize = (bytes s.toList).length := by
   simp [String.utf8ByteSize, toByteArray_eq]
